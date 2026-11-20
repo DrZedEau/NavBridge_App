@@ -349,7 +349,7 @@ fn settings_rows_are_chosen_with_left_right_and_enter_opens_or_switches_them() {
     assert_eq!(selected_setting(&state), Setting::DefaultPhone);
     press(&mut state, KeyAction::Left, false);
     press(&mut state, KeyAction::Left, false);
-    // The last row, the UI box's last.
+    // The last row, the App box's last.
     assert_eq!(selected_setting(&state), Setting::AutoSwitch);
     press(&mut state, KeyAction::Right, false);
     assert_eq!(selected_setting(&state), Setting::Hotspot);
@@ -777,7 +777,7 @@ fn settings_fill_four_boxes_in_the_keys_order() {
             ("WIRELESS", vec![Hotspot, DefaultPhone, Disconnect]),
             ("PROJECTION", vec![Dpi, Codec]),
             ("AUDIO", vec![Volume, CallVolume, Microphone]),
-            ("UI", vec![Theme, AspectRatio, AutoSwitch]),
+            ("APP", vec![Theme, AspectRatio, AutoSwitch]),
         ]
     );
 }
@@ -790,8 +790,8 @@ fn the_automatic_switch_flips_at_once_for_the_cores_next_start() {
         core_connected: true,
         ..UiState::default()
     };
-    // Off unless chosen, as a switch in the UI's box.
-    assert_eq!(section(Setting::AutoSwitch), "UI");
+    // Off unless chosen, as a switch in the App box.
+    assert_eq!(section(Setting::AutoSwitch), "APP");
     assert_eq!(
         setting_text(&state, Setting::AutoSwitch).0,
         "Automatic switch"
@@ -875,7 +875,7 @@ fn the_theme_steps_through_amber_blue_and_green_and_outlasts_the_core() {
         ..UiState::default()
     };
     // In its own section, after the hotspot's.
-    assert_eq!(section(Setting::Theme), "UI");
+    assert_eq!(section(Setting::Theme), "APP");
     assert_eq!(setting_text(&state, Setting::Theme).1, "Amber");
     tap_setting(&mut state, place(Setting::Theme), 0, &tx);
     assert_eq!(selected_setting(&state), Setting::Theme);
@@ -920,7 +920,7 @@ fn the_aspect_ratio_switches_the_layout_and_the_frames_at_once() {
             other => panic!("unexpected {other:?}"),
         }
     };
-    assert_eq!(section(Setting::AspectRatio), "UI");
+    assert_eq!(section(Setting::AspectRatio), "APP");
     let text = |state: &UiState| setting_text(state, Setting::AspectRatio);
     assert_eq!(text(&state), ("Aspect ratio", "16:9".into()));
     // A tap switches it at once, and the touches follow.

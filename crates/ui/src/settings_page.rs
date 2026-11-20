@@ -226,7 +226,7 @@ pub(crate) fn section(row: Setting) -> &'static str {
         Setting::Hotspot | Setting::DefaultPhone | Setting::Disconnect => "WIRELESS",
         Setting::Dpi | Setting::Codec => "PROJECTION",
         Setting::Volume | Setting::CallVolume | Setting::Microphone => "AUDIO",
-        Setting::Theme | Setting::AspectRatio | Setting::AutoSwitch => "UI",
+        Setting::Theme | Setting::AspectRatio | Setting::AutoSwitch => "APP",
     }
 }
 

@@ -25,7 +25,7 @@ the car's panel shows the same layout at 400x240. The data is sample data.
 
 | Settings | A phone asking to pair |
 | --- | --- |
-| ![Settings: the Wireless, Audio, Projection and UI boxes](docs/screenshots/settings.png) | ![The Bluetooth pairing code to compare, with Pair and Refuse](docs/screenshots/pairing.png) |
+| ![Settings: the Wireless, Audio, Projection and App boxes](docs/screenshots/settings.png) | ![The Bluetooth pairing code to compare, with Pair and Refuse](docs/screenshots/pairing.png) |
 
 | System: Compute Module and USB devices | System: video and audio |
 | --- | --- |
@@ -38,7 +38,7 @@ the car's panel shows the same layout at 400x240. The data is sample data.
 ## A 4:3 panel
 
 NavBridge also runs on a 4:3 panel of 320x240. Choose it with Aspect ratio, in
-Settings' UI box: it switches at once between 4:3 and 16:9, the name Settings
+Settings' App box: it switches at once between 4:3 and 16:9, the name Settings
 gives the 400x240 layout (which is really 5:3), and the choice survives a
 restart. The panel's timing stays in the Pi's `/boot/firmware/config.txt`, which
 NavBridge never changes.
@@ -352,7 +352,7 @@ at once, and Enter or Back close the row again.
 | Audio | Speakers | 0-100%, 1% steps | The codec's `Speaker` level; held keys repeat |
 | | Calls | -12 to +18 dB, 1 dB steps | How much louder than Speakers calls play, 0 dB at first; held keys repeat |
 | | Microphone | 0-100%, 1% steps | The codec's `Mic` capture gain; held keys repeat |
-| UI | Theme | Amber / Blue / Green | The UI's colours, on black; at once |
+| App | Theme | Amber / Blue / Green | The UI's colours, on black; at once |
 | | Aspect ratio | 16:9 / 4:3 | The UI's shape, 400x240 or 320x240, at once; a phone in a session starts it again (see [A 4:3 panel](#a-43-panel)) |
 | | Automatic switch | Switch, off / on; off at first | On, the core asks the board for NavBridge's picture when it starts (see [The car's buttons](#the-cars-buttons)); off, the screen stays on the factory navigation until the telephone button. It applies at the next start; on a 4:3 panel the row reads Auto switch |
 
