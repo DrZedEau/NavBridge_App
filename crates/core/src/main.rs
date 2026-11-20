@@ -41,7 +41,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = CoreConfig::load(&args.config)?;
     // Before any thread starts, so that every thread inherits the blocked signals.
     let stop = stop_requests()?;
-    let mut server = IpcServer::bind(&config.socket_path, config.android_auto.dpi)?;
+    let mut server = IpcServer::bind(&config.socket_path, config.projection.dpi)?;
     // Choices made in Settings, which survive a restart.
     let settings = Arc::new(Settings::new(settings::PATH));
     server.set_aspect_ratio(settings.load().aspect_ratio);
@@ -337,7 +337,7 @@ fn parse_args() -> Result<Args, Box<dyn std::error::Error>> {
             "--wireless" => wireless = true,
             "-h" | "--help" => {
                 println!(
-                    "NavBridge Core\n\nUsage: navbridge-core [--config PATH] [--wireless]\n\n  --wireless  start with wireless Android Auto on (the hotspot replaces the home Wi-Fi)\n\nMedia session: 800x480; DPI from android_auto.dpi (default 160), codec from android_auto.codec (default h264)"
+                    "NavBridge Core\n\nUsage: navbridge-core [--config PATH] [--wireless]\n\n  --wireless  start with wireless Android Auto on (the hotspot replaces the home Wi-Fi)\n\nMedia session: 800x480; DPI from projection.dpi (default 160), codec from projection.codec (default h264)"
                 );
                 std::process::exit(0);
             }

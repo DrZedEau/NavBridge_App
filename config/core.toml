@@ -1,7 +1,12 @@
 socket_path = "/run/navbridge/core.sock"
 snapshot_interval_ms = 500
 
-[android_auto]
+# The phone's picture, for Android Auto and, once it starts, CarPlay. A
+# core.toml from before has these keys in [android_auto], where they are still
+# read; a key set here too wins.
+[projection]
+# How large the phone draws its screen, as Android Auto's DPI: Settings offers
+# 160 and 140, and its choice replaces this one.
 dpi = 160
 # The video codec the phone is asked for: "h264", or "h265", which a phone
 # without it ignores. Settings' choice replaces this one.
@@ -10,7 +15,10 @@ codec = "h264"
 # the HEVC one of the Pi 4 and 5, else software, as for H.264 on the Pi 5 /
 # CM5; "software" never tries the hardware one.
 decoder = "auto"
+# Which side the driver sits, which the phone's screen is laid out for.
 left_hand_drive = true
+
+[android_auto]
 # Optional paired PEM files for a custom AA accessory identity:
 # certificate = "/opt/navbridge/config/headunit.crt"
 # private_key = "/opt/navbridge/config/headunit.key"

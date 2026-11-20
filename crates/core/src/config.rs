@@ -3,12 +3,20 @@ use crate::services::ibus::Button;
 use navbridge_common::{InputAction, VideoCodec, DEFAULT_SOCKET_PATH, MEDIA_DPI};
 use serde::{de::IgnoredAny, Deserialize};
 use std::{collections::BTreeMap, fs, net::SocketAddr, path::Path};
+use tracing::warn;
 // Unknown keys are rejected so that a typo stops the core instead of being ignored.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CoreConfig {
     pub socket_path: String,
     pub snapshot_interval_ms: u64,
+    /// `[projection]` as core.toml has it, each key there or not.
+    #[serde(rename = "projection")]
+    projection_keys: ProjectionKeys,
+    /// Not read as such: `[projection]`'s keys, else those a core.toml from
+    /// before it has in `[android_auto]`, else the built-in ones.
+    #[serde(skip)]
+    pub projection: ProjectionConfig,
     pub android_auto: AndroidAutoConfig,
     pub audio: AudioConfig,
     pub ibus: IbusConfig,
@@ -20,6 +28,8 @@ impl Default for CoreConfig {
         Self {
             socket_path: DEFAULT_SOCKET_PATH.into(),
             snapshot_interval_ms: 500,
+            projection_keys: Default::default(),
+            projection: Default::default(),
             android_auto: Default::default(),
             audio: Default::default(),
             ibus: Default::default(),
@@ -30,10 +40,25 @@ impl Default for CoreConfig {
 }
 impl CoreConfig {
     pub fn load(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        let mut s: Self = toml::from_str(&fs::read_to_string(path)?)?;
+        Self::parse(&fs::read_to_string(path)?)
+    }
+
+    /// core.toml's text, checked, with what one section takes from another.
+    fn parse(text: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut s: Self = toml::from_str(text)?;
+        // The installer keeps a board's own core.toml, which may be older.
+        let older = s.android_auto.older_projection();
+        if older != ProjectionKeys::default() {
+            warn!(
+                "core.toml has dpi, codec, decoder or left_hand_drive in [android_auto]: \
+                 they now go in [projection], whose own keys win"
+            );
+        }
+        s.projection = s.projection_keys.or(older);
+        s.android_auto.projection = s.projection;
         s.android_auto.phone_keys = s.ibus.phone_keys();
-        if s.android_auto.dpi == 0 || s.android_auto.dpi > 1000 {
-            return Err("android_auto.dpi must be 1..1000".into());
+        if s.projection.dpi == 0 || s.projection.dpi > 1000 {
+            return Err("projection.dpi must be 1..1000".into());
         }
         if s.android_auto.certificate.is_some() != s.android_auto.private_key.is_some() {
             return Err("certificate and private_key must be supplied together".into());
@@ -91,18 +116,70 @@ impl WirelessConfig {
         Ok(())
     }
 }
+/// `[projection]`: the phone's picture, which Android Auto sends, and CarPlay
+/// will.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProjectionConfig {
+    /// How large the phone draws its screen, as Android Auto's DPI.
+    pub dpi: u32,
+    /// The codec the phone is asked for.
+    pub codec: VideoCodec,
+    /// Which decoder shows the picture.
+    pub decoder: DecoderChoice,
+    /// Whether the driver sits on the left.
+    pub left_hand_drive: bool,
+}
+impl Default for ProjectionConfig {
+    fn default() -> Self {
+        Self {
+            dpi: MEDIA_DPI,
+            codec: VideoCodec::H264,
+            decoder: DecoderChoice::Auto,
+            left_hand_drive: true,
+        }
+    }
+}
+/// The keys a core.toml sets in `[projection]`, or, from before it, in
+/// `[android_auto]`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+struct ProjectionKeys {
+    dpi: Option<u32>,
+    codec: Option<VideoCodec>,
+    decoder: Option<DecoderChoice>,
+    left_hand_drive: Option<bool>,
+}
+impl ProjectionKeys {
+    /// Each key set here, else in `older`, else the built-in one.
+    fn or(self, older: Self) -> ProjectionConfig {
+        let built_in = ProjectionConfig::default();
+        ProjectionConfig {
+            dpi: self.dpi.or(older.dpi).unwrap_or(built_in.dpi),
+            codec: self.codec.or(older.codec).unwrap_or(built_in.codec),
+            decoder: self.decoder.or(older.decoder).unwrap_or(built_in.decoder),
+            left_hand_drive: self
+                .left_hand_drive
+                .or(older.left_hand_drive)
+                .unwrap_or(built_in.left_hand_drive),
+        }
+    }
+}
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AndroidAutoConfig {
-    pub dpi: u32,
     /// No longer read: the phone is always asked for 60 frames a second. A
     /// core.toml from before still loads.
     #[serde(rename = "fps")]
     _fps: IgnoredAny,
-    /// The codec the phone is asked for.
-    pub codec: VideoCodec,
-    pub decoder: DecoderChoice,
-    pub left_hand_drive: bool,
+    /// `[projection]`'s keys, where a core.toml from before it has them,
+    /// which `[projection]`'s own replace.
+    dpi: Option<u32>,
+    codec: Option<VideoCodec>,
+    decoder: Option<DecoderChoice>,
+    left_hand_drive: Option<bool>,
+    /// Not from [android_auto]: [projection], which the session reads.
+    #[serde(skip)]
+    pub projection: ProjectionConfig,
     pub certificate: Option<String>,
     pub private_key: Option<String>,
     /// Development: the phone's head unit server (Android Auto developer
@@ -120,16 +197,28 @@ pub struct AndroidAutoConfig {
 impl Default for AndroidAutoConfig {
     fn default() -> Self {
         Self {
-            dpi: MEDIA_DPI,
             _fps: IgnoredAny,
-            codec: VideoCodec::H264,
-            decoder: DecoderChoice::Auto,
-            left_hand_drive: true,
+            dpi: None,
+            codec: None,
+            decoder: None,
+            left_hand_drive: None,
+            projection: ProjectionConfig::default(),
             certificate: None,
             private_key: None,
             head_unit_server: None,
             margin_width: 0,
             phone_keys: Vec::new(),
+        }
+    }
+}
+impl AndroidAutoConfig {
+    /// The `[projection]` keys a core.toml from before it has here.
+    fn older_projection(&self) -> ProjectionKeys {
+        ProjectionKeys {
+            dpi: self.dpi,
+            codec: self.codec,
+            decoder: self.decoder,
+            left_hand_drive: self.left_hand_drive,
         }
     }
 }
@@ -230,10 +319,15 @@ mod tests {
     use super::*;
     #[test]
     fn shipped_config_parses_and_unknown_keys_are_rejected() {
-        let c: CoreConfig = toml::from_str(include_str!("../../../config/core.toml")).unwrap();
-        assert_eq!(c.android_auto.dpi, 160);
-        assert_eq!(c.android_auto.codec, VideoCodec::H264);
-        assert_eq!(c.android_auto.decoder, DecoderChoice::Auto);
+        let c = CoreConfig::parse(include_str!("../../../config/core.toml")).unwrap();
+        // The shipped picture is the built-in one, which Android Auto gets.
+        assert_eq!(
+            (c.projection.dpi, c.projection.codec, c.projection.decoder),
+            (160, VideoCodec::H264, DecoderChoice::Auto)
+        );
+        assert!(c.projection.left_hand_drive);
+        assert_eq!(c.projection, ProjectionConfig::default());
+        assert_eq!(c.android_auto.projection, c.projection);
         assert!(c.ibus.enabled);
         assert_eq!(c.ibus.device, IbusConfig::default().device);
         // The shipped table is the built-in one.
@@ -299,14 +393,26 @@ mod tests {
                     .to_string();
             assert!(error.contains("line 2"), "{error}");
         }
-        let c: CoreConfig = toml::from_str("[android_auto]\ndecoder = \"software\"").unwrap();
-        assert_eq!(c.android_auto.decoder, DecoderChoice::Software);
-        let c: CoreConfig = toml::from_str("[android_auto]\ncodec = \"h265\"").unwrap();
-        assert_eq!(c.android_auto.codec, VideoCodec::H265);
-        assert!(toml::from_str::<CoreConfig>("[android_auto]\ncodec = \"vp9\"").is_err());
+        let c = CoreConfig::parse("[projection]\ndecoder = \"software\"").unwrap();
+        assert_eq!(c.projection.decoder, DecoderChoice::Software);
+        let c =
+            CoreConfig::parse("[projection]\ncodec = \"h265\"\nleft_hand_drive = false").unwrap();
+        assert_eq!(c.projection.codec, VideoCodec::H265);
+        assert!(!c.projection.left_hand_drive);
+        assert_eq!(c.android_auto.projection, c.projection);
+        // A value it cannot take, in [projection] or where it was before.
+        for wrong in [
+            "codec = \"vp9\"",
+            "decoder = \"gpu\"",
+            "left_hand_drive = 1",
+        ] {
+            for section in ["projection", "android_auto"] {
+                let text = format!("[{section}]\n{wrong}");
+                assert!(toml::from_str::<CoreConfig>(&text).is_err(), "{text}");
+            }
+        }
         // The frame rate, from before it was always 60, is still accepted.
         assert!(toml::from_str::<CoreConfig>("[android_auto]\nfps = 30").is_ok());
-        assert!(toml::from_str::<CoreConfig>("[android_auto]\ndecoder = \"gpu\"").is_err());
         let c: CoreConfig =
             toml::from_str("[android_auto]\nhead_unit_server = \"127.0.0.1:5277\"").unwrap();
         assert_eq!(
@@ -316,6 +422,10 @@ mod tests {
         for typo in [
             "[carplay]\ndpi = 240",
             "[android_auto]\nfsp = 60",
+            "[projection]\ndpl = 160",
+            // Android Auto's own keys stay in [android_auto].
+            "[projection]\nfps = 60",
+            "[projection]\nhead_unit_server = \"127.0.0.1:5277\"",
             "[ibus]\nport = \"/dev/ttyACM0\"",
             "[ibus.buttons]\npreset_7 = \"home\"",
             "[ibus.buttons]\npreset_1 = \"jump\"",
@@ -336,6 +446,44 @@ mod tests {
             "[wireless]\nchanel = 44",
         ] {
             assert!(toml::from_str::<CoreConfig>(typo).is_err(), "{typo}");
+        }
+    }
+    #[test]
+    fn an_older_core_toml_keeps_the_picture_it_set_in_android_auto() {
+        // As a board's own core.toml has it, which the installer keeps.
+        let c = CoreConfig::parse(
+            "[android_auto]\ndpi = 140\ncodec = \"h265\"\ndecoder = \"software\"\n\
+             left_hand_drive = false",
+        )
+        .unwrap();
+        let older = ProjectionConfig {
+            dpi: 140,
+            codec: VideoCodec::H265,
+            decoder: DecoderChoice::Software,
+            left_hand_drive: false,
+        };
+        assert_eq!(c.projection, older);
+        assert_eq!(c.android_auto.projection, older);
+        // Where both have a key, [projection]'s wins; the others still come
+        // from before.
+        let c = CoreConfig::parse(
+            "[projection]\ndpi = 160\ndecoder = \"auto\"\n\
+             [android_auto]\ndpi = 140\ndecoder = \"software\"\nleft_hand_drive = false",
+        )
+        .unwrap();
+        assert_eq!(
+            c.projection,
+            ProjectionConfig {
+                dpi: 160,
+                codec: VideoCodec::H264,
+                decoder: DecoderChoice::Auto,
+                left_hand_drive: false,
+            }
+        );
+        // The DPI is checked wherever it is.
+        for text in ["[android_auto]\ndpi = 0", "[projection]\ndpi = 1001"] {
+            let error = CoreConfig::parse(text).unwrap_err().to_string();
+            assert!(error.contains("dpi must be 1..1000"), "{text}: {error}");
         }
     }
     #[test]

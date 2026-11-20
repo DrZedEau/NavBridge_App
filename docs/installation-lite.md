@@ -120,7 +120,7 @@ iPhone CarPlay is not present in this release. Wireless Android Auto is switched
 on from Settings, or at every start by adding `--wireless` to the
 core's `ExecStart` (`sudo systemctl edit navbridge-core`); phones pair over
 Bluetooth, with a code shown on screen, then connect over NavBridge's 5 GHz
-hotspot. Configure `[android_auto]`
+hotspot. Configure `[projection]` and `[android_auto]`
 in core.toml; unknown settings stop
 the core with an error. Music, navigation and assistant audio use the USB codec.
 A paired phone's calls play on the car's speakers and microphone over Bluetooth

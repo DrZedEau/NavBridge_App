@@ -116,7 +116,7 @@ pub(super) fn runner(
     }
     let video = VideoPipeline::start(
         frame_path,
-        config.decoder == DecoderChoice::Auto,
+        config.projection.decoder == DecoderChoice::Auto,
         frame_size.clone(),
     )?;
     video.decoder_changed();
@@ -199,8 +199,8 @@ pub(super) fn runner(
         let result = (|| -> Result<(), String> {
             let config = {
                 let mut config = config.clone();
-                config.dpi = dpi;
-                config.codec = codec;
+                config.projection.dpi = dpi;
+                config.projection.codec = codec;
                 config.margin_width = margin_width;
                 config
             };

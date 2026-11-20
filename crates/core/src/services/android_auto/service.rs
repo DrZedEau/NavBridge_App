@@ -58,8 +58,8 @@ impl ProjectionService {
         let saved = settings.load();
         let state = Arc::new(RwLock::new(State {
             projection: ProjectionSnapshot {
-                dpi: saved.dpi.unwrap_or(config.dpi),
-                codec: saved.video_codec.unwrap_or(config.codec),
+                dpi: saved.dpi.unwrap_or(config.projection.dpi),
+                codec: saved.video_codec.unwrap_or(config.projection.codec),
                 ..Default::default()
             },
             usb: Default::default(),

@@ -22,7 +22,9 @@ impl Session {
     pub(super) fn video_codec(&self, media_codec_type: u32) -> Option<VideoCodec> {
         match media_codec_type {
             codec::H264 => Some(VideoCodec::H264),
-            codec::H265 if self.config.codec == VideoCodec::H265 => Some(VideoCodec::H265),
+            codec::H265 if self.config.projection.codec == VideoCodec::H265 => {
+                Some(VideoCodec::H265)
+            }
             _ => None,
         }
     }

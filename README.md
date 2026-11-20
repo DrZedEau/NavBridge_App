@@ -158,7 +158,7 @@ See [installation guide](docs/installation-lite.md) for releases and systemd.
 socket_path = "/run/navbridge/core.sock"
 snapshot_interval_ms = 500
 
-[android_auto]
+[projection]
 dpi = 160
 codec = "h264"
 decoder = "auto"
@@ -183,6 +183,12 @@ Android Auto, and its 5 GHz channel: 36, 40, 44 and 48 need no radar detection,
 and which others an access point may use depends on the country. A hotspot
 created earlier moves to a changed interface or channel at its next start,
 keeping its name and password; the core logs `the hotspot follows core.toml`.
+
+`[projection]` sets the phone's picture, for Android Auto now and CarPlay once
+the core starts it: `dpi`, `codec`, `decoder`, and `left_hand_drive`, which
+side the driver sits. A core.toml from before has them in `[android_auto]`,
+where they are still read, and the core logs that they now go in
+`[projection]`; a key set in both takes `[projection]`'s.
 
 `codec` is the video codec the phone is asked for: `"h264"`, which every phone
 encodes, or `"h265"`. A phone without H.265 stays on H.264, and video decodes

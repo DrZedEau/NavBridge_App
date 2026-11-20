@@ -23,7 +23,7 @@ pub fn discovery(
     d.set_car_model("BMW".into());
     d.set_car_year("".into());
     d.set_car_serial("NavBridge".into());
-    d.set_left_hand_drive_vehicle(config.left_hand_drive);
+    d.set_left_hand_drive_vehicle(config.projection.left_hand_drive);
     d.set_headunit_manufacturer("NavBridge".into());
     d.set_headunit_model("CM5".into());
     d.set_sw_build("wired-rust".into());
@@ -81,9 +81,9 @@ pub fn discovery(
             vc.set_video_fps(1);
             vc.set_margin_width(config.margin_width);
             vc.set_margin_height(0);
-            vc.set_dpi(config.dpi);
+            vc.set_dpi(config.projection.dpi);
             // H.264 goes unnamed, as before H.265 was offered.
-            if config.codec == VideoCodec::H265 {
+            if config.projection.codec == VideoCodec::H265 {
                 vc.set_video_codec_type(codec::H265);
             }
             av.video_configs.push(vc);
