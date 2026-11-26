@@ -108,6 +108,8 @@ fn preview() {
         low_beam: Some(false),
         reverse: Some(false),
     };
+    // The Pi's clock is synchronized: Set car clock shows the time it gives.
+    snapshot.clock_synced = true;
     for (name, screen, page) in [
         // Each Phone page follows another screen, so that its switch is
         // drawn as it ends up, not as its animation starts.
@@ -187,15 +189,16 @@ fn preview() {
     for x in [100.0, 258.0, 348.0] {
         tap(x, 52.0);
     }
-    // The automatic switch, alone on its page.
+    // The automatic switch, and Set car clock below it.
     open_settings_page(&mut state, SettingsPage::Ibus);
     render_state(&ui, &state);
     tap(200.0, 52.0);
+    tap(200.0, 92.0);
     assert_eq!(
         *taps.borrow(),
         [
             "tile 1", "back", "page 0", "page 1", "page 2", "page 3", "page 4", "row 2 0",
-            "row 3 0", "row 4 0", "back", "row 5 0", "row 5 -1", "row 5 1", "row 10 0"
+            "row 3 0", "row 4 0", "back", "row 5 0", "row 5 -1", "row 5 1", "row 10 0", "row 11 0"
         ]
     );
     state.settings_page = None;

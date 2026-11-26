@@ -245,10 +245,15 @@ pressed, held or released, and maps them through `[ibus.buttons]` to the UI's
 actions. Each press becomes a tap for the UI (holds and releases are not used
 yet), sent through an event channel that wakes the main loop, which passes it on as
 `ServerEvent::Input`; the UI handles it as a key, alongside the keyboard's.
-The board gets one command at most: with Settings' Automatic switch on
+The board gets two commands. With Settings' Automatic switch on
 (`auto_switch` in settings.toml, passed in `IbusConfig`), `RGB RPI` the first
 time the port opens after the core starts; the switch applies at the next
-start, and a port that opens again later gets nothing. The board says
+start, and a port that opens again later gets nothing. And at Settings' Set
+car clock (`ClientCommand::SetCarClock`), `TIME YYYY-MM-DD HH:MM:SS`, the Pi's
+local time when the line goes: the main loop checks that the clock is
+synchronized (`adjtimex`, as `timedatectl` does) and asks the service, which
+raises a flag that the reading thread sends on, between reads, while the port
+is open. The board's `TIME ...` and `ERROR ...` replies are logged. The board says
 which picture the screen shows, `RGB RPI` (NavBridge's) or `RGB NAV` (the
 factory navigation's), on opening and at each change; the
 state keeps the last one until the interface goes away, and buttons count only

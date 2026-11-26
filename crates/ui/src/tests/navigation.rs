@@ -898,7 +898,7 @@ fn each_settings_page_has_its_rows_in_the_keys_order() {
             ("Wireless", vec![Hotspot, DefaultPhone, Disconnect]),
             ("Audio", vec![Volume, CallVolume, Microphone]),
             ("Video", vec![Dpi, Codec]),
-            ("IBUS Integration", vec![AutoSwitch]),
+            ("IBUS Integration", vec![AutoSwitch, CarClock]),
         ]
     );
     // Every row is on the page it names, and on no other.
@@ -963,6 +963,58 @@ fn the_automatic_switch_flips_at_once_for_the_cores_next_start() {
         .filter(|&row| setting_switch(&state, row).is_some())
         .collect();
     assert_eq!(switches, [Setting::Hotspot, Setting::AutoSwitch]);
+}
+
+#[test]
+fn set_car_clock_acts_at_once_with_the_board_and_a_synchronized_clock() {
+    let (tx, rx) = mpsc::channel();
+    let mut state = UiState {
+        screen: Screen::Settings,
+        core_connected: true,
+        ..UiState::default()
+    };
+    // Below the automatic switch, on the IBUS Integration page.
+    assert_eq!(page(Setting::CarClock), SettingsPage::Ibus);
+    open_settings_page(&mut state, SettingsPage::Ibus);
+    let row = place(Setting::CarClock);
+    // Without the board, there is no car to give the time.
+    assert_eq!(
+        setting_text(&state, Setting::CarClock),
+        ("Set car clock", "n/a".into())
+    );
+    tap_setting(&mut state, row, 0, &tx);
+    assert!(rx.try_recv().is_err());
+    // Nor while the Pi's clock is not synchronized.
+    state.snapshot.vehicle.interface = true;
+    assert_eq!(setting_text(&state, Setting::CarClock).1, "Not synced");
+    tap_setting(&mut state, row, 0, &tx);
+    assert!(rx.try_recv().is_err());
+    // Ready, it shows the time it gives, and a tap gives it at once.
+    state.snapshot.clock_synced = true;
+    let shape: String = setting_text(&state, Setting::CarClock)
+        .1
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '9' } else { c })
+        .collect();
+    assert_eq!(shape, "99:99");
+    tap_setting(&mut state, row, 0, &tx);
+    assert!(matches!(rx.try_recv(), Ok(ClientCommand::SetCarClock)));
+    assert_eq!(selected_setting(&state), Setting::CarClock);
+    assert!(!state.settings_editing, "a tap acts at once");
+    assert_eq!(setting_text(&state, Setting::CarClock).1, "Sent");
+    // Enter too, without opening the row, once per press.
+    handle_key_event(&mut state, KeyAction::Select, true, false, &tx);
+    handle_key_event(&mut state, KeyAction::Select, true, true, &tx);
+    assert!(!state.settings_editing);
+    assert!(matches!(rx.try_recv(), Ok(ClientCommand::SetCarClock)));
+    assert!(rx.try_recv().is_err(), "a held key set it twice");
+    // "Sent" for a moment only.
+    state.car_clock_sent = Some(Instant::now() - std::time::Duration::from_secs(5));
+    assert_ne!(setting_text(&state, Setting::CarClock).1, "Sent");
+    // Without the core, nothing.
+    state.core_connected = false;
+    tap_setting(&mut state, row, 0, &tx);
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]

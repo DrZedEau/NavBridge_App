@@ -66,6 +66,8 @@ pub(crate) enum Setting {
     AspectRatio,
     /// Whether the core asks the board for NavBridge's picture when it starts.
     AutoSwitch,
+    /// Gives the car's clock the Pi's time, through the board.
+    CarClock,
     Dpi,
     /// The video codec the phone is asked for.
     Codec,
@@ -76,7 +78,7 @@ pub(crate) enum Setting {
 }
 
 /// Every row, page by page in the list's order.
-pub(crate) const SETTINGS: [Setting; 11] = [
+pub(crate) const SETTINGS: [Setting; 12] = [
     Setting::Theme,
     Setting::AspectRatio,
     Setting::Hotspot,
@@ -88,7 +90,11 @@ pub(crate) const SETTINGS: [Setting; 11] = [
     Setting::Dpi,
     Setting::Codec,
     Setting::AutoSwitch,
+    Setting::CarClock,
 ];
+
+/// How long Set car clock reads "Sent" after a press.
+const CAR_CLOCK_SENT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The themes Settings offers, in the order it steps through them.
 pub(crate) const THEMES: [navbridge_common::Theme; 3] = [
@@ -127,8 +133,9 @@ pub(crate) fn place(row: Setting) -> usize {
 /// Changes the open row's value, up or down: the hotspot, the DPI and the
 /// video codec switch, the audio codec's levels move by 1%, the call volume by
 /// 1 dB, the theme and the default phone step to the next or previous one, the
-/// aspect ratio and the automatic switch switch, and Disconnect ends the
-/// wireless session, or once ended calls phones again.
+/// aspect ratio and the automatic switch switch, Disconnect ends the
+/// wireless session, or once ended calls phones again, and Set car clock
+/// gives the car the Pi's time.
 pub(crate) fn change_setting(
     state: &mut UiState,
     up: bool,
@@ -236,6 +243,38 @@ pub(crate) fn change_setting(
             let _ = commands.send(ClientCommand::SetAutoSwitch { enabled });
             snapshot.auto_switch = enabled;
         }
+        // Only with the board connected and the Pi's clock synchronized, as
+        // the core checks too.
+        Setting::CarClock => {
+            if car_clock_ready(snapshot) {
+                let _ = commands.send(ClientCommand::SetCarClock);
+                state.car_clock_sent = Some(std::time::Instant::now());
+            }
+        }
+    }
+}
+
+/// Set car clock can act: the board is connected and the Pi's clock
+/// synchronized.
+fn car_clock_ready(snapshot: &navbridge_common::AppSnapshot) -> bool {
+    snapshot.vehicle.interface && snapshot.clock_synced
+}
+
+/// What Set car clock shows: the time it gives the car, "Sent" just after a
+/// press, or why it cannot.
+fn car_clock_value(state: &UiState) -> String {
+    let snapshot = &state.snapshot;
+    if !snapshot.vehicle.interface {
+        "n/a".into()
+    } else if !snapshot.clock_synced {
+        "Not synced".into()
+    } else if state
+        .car_clock_sent
+        .is_some_and(|at| at.elapsed() < CAR_CLOCK_SENT)
+    {
+        "Sent".into()
+    } else {
+        crate::render::clock_text()
     }
 }
 
@@ -273,7 +312,7 @@ pub(crate) fn page(row: Setting) -> SettingsPage {
         Setting::Hotspot | Setting::DefaultPhone | Setting::Disconnect => SettingsPage::Wireless,
         Setting::Volume | Setting::CallVolume | Setting::Microphone => SettingsPage::Audio,
         Setting::Dpi | Setting::Codec => SettingsPage::Video,
-        Setting::AutoSwitch => SettingsPage::Ibus,
+        Setting::AutoSwitch | Setting::CarClock => SettingsPage::Ibus,
     }
 }
 
@@ -353,6 +392,7 @@ pub(crate) fn setting_text(state: &UiState, row: Setting) -> (&'static str, Stri
         ),
         Setting::AspectRatio => ("Aspect ratio", state.aspect_ratio().name().into()),
         Setting::AutoSwitch => ("Automatic switch", String::new()),
+        Setting::CarClock => ("Set car clock", car_clock_value(state)),
     }
 }
 

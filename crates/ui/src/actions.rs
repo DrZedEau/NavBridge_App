@@ -121,9 +121,9 @@ pub(crate) fn answer_pairing(state: &mut UiState, accept: bool, commands: &Comma
 
 /// A row of the open Settings page tapped, its place in `SETTINGS`: the
 /// hotspot, the default phone, the theme, the aspect ratio, the automatic
-/// switch, the DPI and the codec change at once, and Disconnect acts; a level
-/// opens, then its value's halves (`half` -1 and 1) step it down and up, and a
-/// tap on its label closes it.
+/// switch, the DPI and the codec change at once, and Disconnect and Set car
+/// clock act; a level opens, then its value's halves (`half` -1 and 1) step it
+/// down and up, and a tap on its label closes it.
 pub(crate) fn tap_setting(state: &mut UiState, index: usize, half: i32, commands: &Commands) {
     if state.screen != Screen::Settings || pairing_shown(state) {
         return;
@@ -153,7 +153,8 @@ pub(crate) fn tap_setting(state: &mut UiState, index: usize, half: i32, commands
         | Setting::Codec
         | Setting::Theme
         | Setting::AspectRatio
-        | Setting::AutoSwitch => change_setting(state, true, commands),
+        | Setting::AutoSwitch
+        | Setting::CarClock => change_setting(state, true, commands),
         Setting::Volume | Setting::CallVolume | Setting::Microphone => {
             state.settings_editing = true
         }
@@ -300,8 +301,9 @@ pub(crate) fn handle_action(
         }
         // A page: Left/Right choose a row and Enter opens it; then Left/Right
         // change its value and Enter or Back close it again. Enter flips a
-        // switch, the hotspot's or the automatic switch's, at once, and
-        // disconnects or connects the phone. Back returns to the list.
+        // switch, the hotspot's or the automatic switch's, at once,
+        // disconnects or connects the phone, and sets the car's clock. Back
+        // returns to the list.
         Screen::Settings => {
             let places = state.settings_page.map_or(0..1, |page| page.places());
             let (first, rows) = (places.start, places.len().max(1));
@@ -316,7 +318,10 @@ pub(crate) fn handle_action(
                 (false, KeyAction::Select) if state.core_connected => {
                     if matches!(
                         selected_setting(state),
-                        Setting::Hotspot | Setting::AutoSwitch | Setting::Disconnect
+                        Setting::Hotspot
+                            | Setting::AutoSwitch
+                            | Setting::Disconnect
+                            | Setting::CarClock
                     ) {
                         change_setting(state, true, commands)
                     } else {

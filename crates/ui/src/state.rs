@@ -49,6 +49,9 @@ pub(crate) struct UiState {
     /// Enter opened it to change it.
     pub(crate) settings_index: usize,
     pub(crate) settings_editing: bool,
+    /// When Set car clock last gave the car its time, which it says for a
+    /// moment.
+    pub(crate) car_clock_sent: Option<Instant>,
     pub(crate) system_page: usize,
     pub(crate) core_connected: bool,
     pub(crate) projection_hidden_by_phone: bool,
@@ -76,6 +79,7 @@ impl Default for UiState {
             settings_page: None,
             settings_index: 0,
             settings_editing: false,
+            car_clock_sent: None,
             system_page: 0,
             core_connected: false,
             projection_hidden_by_phone: false,

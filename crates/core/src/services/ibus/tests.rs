@@ -167,6 +167,56 @@ fn with_the_automatic_switch_on_the_board_is_asked_for_navbridges_picture_once()
 }
 
 #[test]
+fn the_clocks_command_is_the_local_date_and_time() {
+    // SAFETY: a tm of integers, all zero until set.
+    let mut time: libc::tm = unsafe { std::mem::zeroed() };
+    (time.tm_year, time.tm_mon, time.tm_mday) = (126, 10, 26);
+    (time.tm_hour, time.tm_min, time.tm_sec) = (9, 5, 3);
+    assert_eq!(clock_command(&time), "TIME 2026-11-26 09:05:03");
+}
+
+#[test]
+fn the_cars_clock_is_set_only_while_the_board_is_connected() {
+    let (mut board, device) = pseudo_terminal();
+    // Off in core.toml, there is no board to ask.
+    let off = IbusService::start(IbusConfig::default());
+    assert!(!off.set_car_clock());
+    let ibus = IbusService::start(IbusConfig {
+        enabled: true,
+        device: device.display().to_string(),
+        ..IbusConfig::default()
+    });
+    wait_for(&ibus, |v| v.interface);
+    assert_eq!(sent_to_board(&mut board), "", "nothing until asked");
+    // Asked, one line with the time as it is when it goes.
+    assert!(ibus.set_car_clock());
+    let sent = sent_to_board(&mut board);
+    let line = sent
+        .strip_suffix('\n')
+        .unwrap_or_else(|| panic!("{sent:?}"));
+    let time = line
+        .strip_prefix("TIME ")
+        .unwrap_or_else(|| panic!("{line:?}"));
+    let shape = time
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '9' } else { c })
+        .collect::<String>();
+    assert_eq!(shape, "9999-99-99 99:99:99");
+    // The board's replies are neither frames nor damaged lines.
+    board
+        .write_all(b"TIME OK\r\nERROR unknown command\r\nIBUS1 RX 2 8004BF110329\r\n")
+        .unwrap();
+    wait_for(&ibus, |v| v.ignition == Some(Ignition::On));
+    assert_eq!(ibus.snapshot().bad_lines, 0);
+    // Once is once.
+    assert_eq!(sent_to_board(&mut board), "");
+    // Unplugged, the board is not asked.
+    drop(board);
+    wait_for(&ibus, |v| !v.interface);
+    assert!(!ibus.set_car_clock());
+}
+
+#[test]
 fn the_ignition_off_starts_the_shutdown_delay_and_coming_back_ends_it() {
     let start = Instant::now();
     let at = |seconds: u64| start + Duration::from_secs(seconds);

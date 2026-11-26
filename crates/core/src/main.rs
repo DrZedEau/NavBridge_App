@@ -161,6 +161,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     settings.update(|saved| saved.theme = chosen);
                     next_snapshot = Instant::now();
                 }
+                // Only a synchronized clock goes to the car, so that a Pi
+                // that started with the wrong time does not pass it on.
+                ClientCommand::SetCarClock => {
+                    if !services::ibus::clock_synced() {
+                        warn!("the Pi's clock is not synchronized: the car's clock stays as it is");
+                    } else if !ibus.set_car_clock() {
+                        warn!("the board is not connected: the car's clock stays as it is");
+                    }
+                }
                 // For the next start: the picture shown now stays.
                 ClientCommand::SetAutoSwitch { enabled } => {
                     info!(enabled, "automatic switch to NavBridge's picture at start");
@@ -251,6 +260,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 vehicle,
                 theme,
                 auto_switch,
+                clock_synced: services::ibus::clock_synced(),
             };
             server.broadcast_snapshot(snapshot);
 

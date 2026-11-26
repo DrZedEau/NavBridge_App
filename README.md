@@ -300,7 +300,7 @@ PC window works alongside the keyboard:
 - **Settings**: a tap on a line of the list opens its page, and a tap on the
   page's title (‹ Wireless, say) goes back to the list. On a page, a tap
   switches Hotspot, Default phone, Theme, Aspect ratio, Automatic switch, DPI
-  and Codec, and Disconnect or Connect acts at once. A tap
+  and Codec, and Disconnect or Connect and Set car clock act at once. A tap
   opens a level (Speakers, Calls, Microphone); then a tap on
   the left or right half of its value steps it (by 1%, or 1 dB for Calls),
   repeating while held, and a tap on its label closes it.
@@ -324,7 +324,7 @@ returns:
   for wireless Android Auto, the phone it connects and the end of its session;
   the audio codec's speaker volume and microphone gain, and the call volume;
   the phone's DPI and video codec; and whether the screen switches to
-  NavBridge when it starts (see below).
+  NavBridge when it starts, and the car's clock (see below).
 - **System**: the System pages.
 
 Lights are green when on and red when off. CORE: the UI is connected to the
@@ -340,8 +340,8 @@ Back returns to the menu.
 
 A page shows its rows, the width of the screen, under its name. Left/Right
 (or Up/Down) choose a row. Enter flips
-a switch, Hotspot or Automatic switch, and disconnects or connects the phone,
-at once; on the
+a switch, Hotspot or Automatic switch, disconnects or connects the phone, and
+sets the car's clock, at once; on the
 other rows, it opens the row: it is outlined
 and its value takes arrows. Left/Right then change the value, which takes effect
 at once, and Enter or Back close the row again. Back on a closed row returns
@@ -361,6 +361,7 @@ anywhere.
 | Video | DPI | 160 / 140 | The phone gets it when it next connects |
 | | Codec | H.264 / H.265 | The phone is asked for it when it next connects |
 | IBUS Integration | Automatic switch | Switch, off / on; off at first | On, the core asks the board for NavBridge's picture when it starts (see [The car's buttons](#the-cars-buttons)); off, the screen stays on the factory navigation until the telephone button. It applies at the next start |
+| | Set car clock | The time it gives, Sent, Not synced or n/a | Gives the car's clock the Pi's local time, through the board (see [The car's buttons](#the-cars-buttons)); only with the board connected (else n/a) and the Pi's clock synchronized, by GNSS or the network (else Not synced) |
 
 The DPI and the codec apply when a phone next connects. A phone that cannot
 encode H.265 stays on H.264; System's Video box shows the decoder that runs
@@ -543,8 +544,19 @@ on, the core sends it `RGB RPI` the first time it opens the port after it
 starts, and logs `asked the board for NavBridge's picture`; the board replies
 with its `RGB RPI` line. A port that comes back later, as when the board is
 unplugged, gets nothing, and with the switch off the core sends the board
-nothing. Its firmware types no keys, so a USB keyboard acts alongside the
-car's buttons without any of them acting twice.
+nothing at start. Its firmware types no keys, so a USB keyboard acts alongside
+the car's buttons without any of them acting twice.
+
+Settings' Set car clock sends the board the Pi's local date and time, 24-hour,
+as it is when the line goes, within half a second of the press:
+`TIME 2026-11-26 19:45:30`. The board's firmware puts it on the car's I-Bus for
+the car's clock; the seconds let it wait for the next minute, as the car's
+clock takes hours and minutes. The core logs `asked the board to set the car's
+clock` with the line, and `the board replied` with any `TIME ...` or
+`ERROR ...` line that comes back (a firmware without the command answers
+`ERROR unknown command`). It sends nothing unless the board is connected and
+the Pi's clock is synchronized (see GNSS), so that a Pi that started with the
+wrong time does not pass it on to the car.
 
 With `RUST_LOG=debug`, the core logs `I-Bus button` with each one it decodes,
 pressed, held or released, to check the codes in the car, and `I-Bus button

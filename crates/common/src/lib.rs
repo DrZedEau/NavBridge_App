@@ -317,6 +317,10 @@ pub struct AppSnapshot {
     /// for NavBridge's picture when it starts.
     #[serde(default)]
     pub auto_switch: bool,
+    /// The Pi's clock is synchronized, by GNSS or the network: only then does
+    /// Settings' Set car clock give the car its time.
+    #[serde(default)]
+    pub clock_synced: bool,
 }
 
 /// The UI's colours: amber, blue or green on black.
@@ -487,6 +491,9 @@ pub enum ClientCommand {
     /// Ends the wireless session, and calls no phone until ConnectPhone.
     DisconnectPhone,
     ConnectPhone,
+    /// Gives the car's clock the Pi's local time, through the carrier board,
+    /// which puts it on the I-Bus.
+    SetCarClock,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

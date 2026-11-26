@@ -1,8 +1,10 @@
 //! The car's I-Bus, through the carrier board's microcontroller, which passes
-//! on each frame it hears as a line on its USB serial port. Nothing is ever
-//! sent towards the car. The board gets one command at most: with Settings'
+//! on each frame it hears as a line on its USB serial port. The core sends no
+//! frame towards the car itself; the board gets two commands. With Settings'
 //! Automatic switch on, "RGB RPI", for NavBridge's picture, the first time its
-//! port opens after the core starts.
+//! port opens after the core starts. And at Settings' Set car clock, the Pi's
+//! local date and time, "TIME 2026-11-26 19:45:30", which the board's firmware
+//! puts on the car's I-Bus for its clock.
 //!
 //! The car's buttons become UI inputs, as from keys, but only while the board
 //! says the display shows NavBridge's picture ("RGB RPI"). While it shows the
@@ -81,6 +83,9 @@ pub struct IbusService {
     events: EventReceiver<Event>,
     /// How long after the ignition goes off the Pi shuts down, if it does.
     shutdown_delay: Option<Duration>,
+    /// Settings asked to set the car's clock, which the I-Bus thread does as
+    /// soon as it can.
+    clock: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
@@ -88,6 +93,7 @@ pub struct IbusService {
 impl IbusService {
     pub fn start(config: IbusConfig) -> Self {
         let state = Arc::new(Mutex::new(State::default()));
+        let clock = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         let (sender, events) = events::channel().expect("create the I-Bus event channel");
         let shutdown_delay = config
@@ -96,7 +102,7 @@ impl IbusService {
         state.lock().unwrap().shutdown_delay = shutdown_delay;
         let worker = if config.enabled {
             state.lock().unwrap().problem = Some("Opening the interface".into());
-            let (shared, stopped) = (state.clone(), stop.clone());
+            let (shared, asked, stopped) = (state.clone(), clock.clone(), stop.clone());
             let device = PathBuf::from(config.device);
             let buttons = Buttons {
                 bindings: config.buttons,
@@ -105,7 +111,7 @@ impl IbusService {
             let auto_switch = config.auto_switch;
             let worker = thread::Builder::new()
                 .name("ibus".into())
-                .spawn(move || run(&device, &shared, &stopped, &buttons, auto_switch))
+                .spawn(move || run(&device, &shared, &asked, &stopped, &buttons, auto_switch))
                 .expect("start the I-Bus thread");
             Some(worker)
         } else {
@@ -116,6 +122,7 @@ impl IbusService {
             state,
             events,
             shutdown_delay,
+            clock,
             stop,
             worker,
         }
@@ -123,6 +130,17 @@ impl IbusService {
 
     pub fn snapshot(&self) -> VehicleSnapshot {
         self.state.lock().unwrap().snapshot(Instant::now())
+    }
+
+    /// Asks the board to set the car's clock to the Pi's local time, which
+    /// it reads when it sends the command, within half a second. Returns
+    /// false, asking nothing, while the board's port is not open.
+    pub fn set_car_clock(&self) -> bool {
+        let open = self.worker.is_some() && self.state.lock().unwrap().problem.is_none();
+        if open {
+            self.clock.store(true, Ordering::Relaxed);
+        }
+        open
     }
 
     /// The ignition has been off for the shutdown delay, and stayed off: time
@@ -168,10 +186,11 @@ impl Drop for IbusService {
 /// Keeps the interface open, opening it again whenever it is missing or goes
 /// away, until the core stops. With `auto_switch`, the first time it opens,
 /// asks the board for NavBridge's picture; later openings leave the picture
-/// as it is.
+/// as it is. While it is open, sets the car's clock when `clock` asks.
 fn run(
     device: &Path,
     state: &Mutex<State>,
+    clock: &AtomicBool,
     stop: &AtomicBool,
     buttons: &Buttons,
     mut auto_switch: bool,
@@ -182,6 +201,8 @@ fn run(
         let problem = match serial::Port::open(device) {
             Ok(mut port) => {
                 info!(device = %device.display(), "reading the I-Bus");
+                // Only asked while it is open, as now.
+                clock.store(false, Ordering::Relaxed);
                 state.lock().unwrap().opened();
                 // The board replies with the picture's line, as at each change.
                 if auto_switch {
@@ -194,7 +215,7 @@ fn run(
                         Err(e) => warn!(%e, "could not ask the board for NavBridge's picture"),
                     }
                 }
-                let Some(e) = listen(&mut port, state, stop, &mut undecoded, buttons) else {
+                let Some(e) = listen(&mut port, state, clock, stop, &mut undecoded, buttons) else {
                     return;
                 };
                 warn!(%e, "I-Bus interface lost");
@@ -227,10 +248,11 @@ fn unavailable(e: &io::Error) -> String {
 }
 
 /// Reads lines until the interface goes away, which returns why, or the core
-/// stops.
+/// stops, and sets the car's clock when `clock` asks.
 fn listen(
     port: &mut serial::Port,
     state: &Mutex<State>,
+    clock: &AtomicBool,
     stop: &AtomicBool,
     undecoded: &mut HashSet<(u8, u8, u8)>,
     buttons: &Buttons,
@@ -238,6 +260,14 @@ fn listen(
     let mut pending = Vec::new();
     let mut chunk = [0u8; 1024];
     while !stop.load(Ordering::Relaxed) {
+        // The time as it is now, not when Settings asked.
+        if clock.swap(false, Ordering::Relaxed) {
+            let command = clock_command(&local_time());
+            match port.send(&command) {
+                Ok(()) => info!(%command, "asked the board to set the car's clock"),
+                Err(e) => warn!(%e, "could not ask the board to set the car's clock"),
+            }
+        }
         let n = match port.read(&mut chunk, READ_WAIT) {
             Ok(n) => n,
             Err(e) => return Some(e),
@@ -270,6 +300,13 @@ fn received(
         if state.lock().unwrap().picture.replace(picture) != Some(picture) {
             info!(?picture, "the display's picture");
         }
+        return;
+    }
+    // The board's answer to the clock's command, or to one it does not know,
+    // as a firmware from before it says.
+    let reply = line.trim();
+    if reply.starts_with("TIME") || reply.starts_with("ERROR") {
+        info!(reply, "the board replied");
         return;
     }
     match frame::parse_line(line) {
@@ -311,6 +348,43 @@ fn received(
             debug!(%e, line, "damaged I-Bus line");
             state.lock().unwrap().bad_lines += 1;
         }
+    }
+}
+
+/// The board's command that sets the car's clock: a local date and time, as
+/// "TIME 2026-11-26 19:45:30", 24-hour. The seconds let the firmware wait for
+/// the next minute, as the car's clock takes hours and minutes.
+fn clock_command(time: &libc::tm) -> String {
+    format!(
+        "TIME {:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        time.tm_year + 1900,
+        time.tm_mon + 1,
+        time.tm_mday,
+        time.tm_hour,
+        time.tm_min,
+        time.tm_sec
+    )
+}
+
+/// The Pi's local time now, in its time zone.
+fn local_time() -> libc::tm {
+    // SAFETY: localtime_r fills the tm it is given, from the current time.
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut local: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut local);
+        local
+    }
+}
+
+/// The Pi's clock is synchronized, by chrony or systemd-timesyncd, from GNSS
+/// or the network, as `timedatectl` reports it.
+pub fn clock_synced() -> bool {
+    // SAFETY: with no mode bits, adjtimex only reads the kernel's clock state
+    // into the timex it is given.
+    unsafe {
+        let mut timex: libc::timex = std::mem::zeroed();
+        libc::adjtimex(&mut timex) >= 0 && timex.status & libc::STA_UNSYNC == 0
     }
 }
 
