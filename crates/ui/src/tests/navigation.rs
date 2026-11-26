@@ -1087,7 +1087,7 @@ fn car_steps_through_the_listed_models_and_default() {
     let press = |state: &mut UiState, action| handle_key_event(state, action, true, false, &tx);
     press(&mut state, KeyAction::Select);
     assert!(state.settings_editing);
-    for _ in 0..5 {
+    for _ in 0..6 {
         press(&mut state, KeyAction::Right);
     }
     press(&mut state, KeyAction::Left);
@@ -1106,11 +1106,12 @@ fn car_steps_through_the_listed_models_and_default() {
             CarModel::E46,
             CarModel::E38,
             CarModel::E39,
+            CarModel::E83,
             CarModel::Default,
-            CarModel::E39
+            CarModel::E83
         ]
     );
-    assert_eq!(setting_text(&state, Setting::CarModel).1, "E39");
+    assert_eq!(setting_text(&state, Setting::CarModel).1, "E83");
     // Without the core, it does nothing.
     state.core_connected = false;
     tap_setting(&mut state, row, 0, &tx);

@@ -144,6 +144,13 @@ fn preview() {
         ("menu-green", Screen::Menu, 0),
         ("reverse", Screen::Phone, 0),
         ("reverse-camera", Screen::Phone, 0),
+        // The PDC's page with each model's own drawing.
+        ("reverse-e85", Screen::Phone, 0),
+        ("reverse-e86", Screen::Phone, 0),
+        ("reverse-e46", Screen::Phone, 0),
+        ("reverse-e38", Screen::Phone, 0),
+        ("reverse-e39", Screen::Phone, 0),
+        ("reverse-e83", Screen::Phone, 0),
         ("pairing", Screen::Menu, 0),
     ] {
         stage(&mut state, name);
@@ -365,15 +372,19 @@ fn stage(state: &mut UiState, name: &str) {
     // camera's while it has no picture.
     state.snapshot.vehicle.reverse = Some(name.starts_with("reverse"));
     state.snapshot.reverse_view = match name {
-        "reverse" => ReverseView::Pdc,
         "reverse-camera" | "settings-ibus" => ReverseView::Camera,
+        _ if name.starts_with("reverse") => ReverseView::Pdc,
         _ => ReverseView::None,
     };
-    // A car of the list, on the IBUS Integration page.
-    state.snapshot.car_model = if name == "settings-ibus" {
-        navbridge_common::CarModel::E39
-    } else {
-        navbridge_common::CarModel::Default
+    // A car of the list, on the IBUS Integration page; on the PDC's page,
+    // each model's own drawing, reverse-e39 the E39's.
+    use navbridge_common::CarModel;
+    state.snapshot.car_model = match name {
+        "settings-ibus" => CarModel::E39,
+        _ => CarModel::ALL
+            .into_iter()
+            .find(|model| name == format!("reverse-{}", model.name().to_lowercase()))
+            .unwrap_or(CarModel::Default),
     };
     state.snapshot.bluetooth.confirm =
         (name == "pairing").then(|| navbridge_common::PairingRequest {

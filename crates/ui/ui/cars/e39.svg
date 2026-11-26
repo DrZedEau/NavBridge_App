@@ -1,32 +1,142 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 160" width="360" height="160">
-  <!-- PLACEHOLDER for the E39 5 Series, a copy of default.svg until its own drawing
-       replaces it: Settings' Car shows this file for the E39 5 Series.
-       NavBridge's car for the PDC page: seen from above, front to the left,
-       drawn as lines. The page colours every line in the theme's colour, so
-       any SVG drawn the same way, front to the left, can stand in for another
-       car model: frontend.toml's pdc_car names it. -->
-  <g fill="none" stroke="#ffffff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
-    <!-- The body. -->
-    <path d="M 60 14 C 34 14 16 26 11 50 C 8 64 8 96 11 110 C 16 134 34 146 60 146
-             L 296 146 C 326 146 346 136 350 114 C 353 96 353 64 350 46 C 346 24 326 14 296 14 Z"/>
-    <!-- The front bumper and the bonnet's creases. -->
-    <path d="M 22 46 C 18 64 18 96 22 114"/>
-    <path d="M 40 40 C 70 52 90 56 112 58"/>
-    <path d="M 40 120 C 70 108 90 104 112 102"/>
-    <!-- The headlights. -->
-    <path d="M 20 36 L 34 24 L 48 21 L 34 36 Z"/>
-    <path d="M 20 124 L 34 136 L 48 139 L 34 124 Z"/>
-    <!-- The glasshouse: windscreen, roof and rear window. -->
-    <path d="M 116 26 C 150 20 230 20 268 26 C 276 60 276 100 268 134
-             C 230 140 150 140 116 134 C 108 100 108 60 116 26 Z"/>
-    <path d="M 148 30 C 142 60 142 100 148 130"/>
-    <path d="M 240 30 C 246 60 246 100 240 130"/>
-    <!-- The door mirrors. -->
-    <path d="M 128 24 L 122 8 C 128 6 136 6 140 8 L 142 22"/>
-    <path d="M 128 136 L 122 152 C 128 154 136 154 140 152 L 142 138"/>
-    <!-- The boot lid and the rear lights. -->
-    <path d="M 296 30 C 304 60 304 100 296 130"/>
-    <path d="M 328 20 C 338 24 345 30 348 40"/>
-    <path d="M 328 140 C 338 136 345 130 348 120"/>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="248" viewBox="0 0 512 248" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="e39-title e39-description" color="#ffffff">
+  <title id="e39-title">BMW 5 Series Sedan (E39) · PDC top view</title>
+  <desc id="e39-description">Overhead outline of the four-door BMW E39 5 Series sedan, front facing up.</desc>
+  <!-- Turned a quarter to the left for the PDC page (front left, the car's left side down), with white strokes the page recolours; the paths are as drawn front up. -->
+  <g transform="translate(0 248) rotate(-90)">
+  <g id="e39-vehicle" transform="translate(124 10.5)">
+    <path id="e39-body-and-mirrors" stroke-width="3.4" d="M 0 0
+        C 28.9 0 57.5 2 74.4 8.7
+        C 85.7 13.2 89.9 21.7 91 35.6
+        C 92.5 57.2 92.6 82.6 92.4 110.8
+        L 92 164.4
+        Q 94.2 165.5 97.8 167.4
+        Q 101.1 169.4 101.6 173.8
+        L 101.9 179.4
+        Q 96.8 179 91.9 177.2
+        C 91.4 212.8 91.6 256.4 92 300.8
+        C 92.5 338.6 92.7 373.4 91.8 401.9
+        C 91.1 424.9 88 448.1 84.7 463.8
+        C 82.6 474.3 77.1 480.4 67 483.8
+        C 48.3 489.4 22.5 491 0 491
+        C -22.5 491 -48.3 489.4 -67 483.8
+        C -77.1 480.4 -82.6 474.3 -84.7 463.8
+        C -88 448.1 -91.1 424.9 -91.8 401.9
+        C -92.7 373.4 -92.5 338.6 -92 300.8
+        C -91.6 256.4 -91.4 212.8 -91.9 177.2
+        Q -96.8 179 -101.9 179.4
+        L -101.6 173.8
+        Q -101.1 169.4 -97.8 167.4
+        Q -94.2 165.5 -92 164.4
+        L -92.4 110.8
+        C -92.6 82.6 -92.5 57.2 -91 35.6
+        C -89.9 21.7 -85.7 13.2 -74.4 8.7
+        C -57.5 2 -28.9 0 0 0
+        Z" />
+    <path id="e39-mirror-joints" stroke-width="1.65" d="M 92 164.4
+        L 91.9 177.2
+        M -92 164.4
+        L -91.9 177.2" />
+    <path id="e39-kidney-grilles" stroke-width="2" d="M 4.1 6.8
+        Q 13.4 5.9 24.5 6.6
+        Q 27.6 6.9 27.6 9.1
+        L 26.8 12.1
+        Q 26.3 14.7 23.5 15
+        Q 13.2 15.9 6.5 14.7
+        Q 4.3 14.3 4.1 12
+        Z
+        M -4.1 6.8
+        Q -13.4 5.9 -24.5 6.6
+        Q -27.6 6.9 -27.6 9.1
+        L -26.8 12.1
+        Q -26.3 14.7 -23.5 15
+        Q -13.2 15.9 -6.5 14.7
+        Q -4.3 14.3 -4.1 12
+        Z" />
+    <path id="e39-bonnet-badge" stroke-width="1.5" d="M 3.8 22 A 3.8 2.65 0 1 0 -3.8 22 A 3.8 2.65 0 1 0 3.8 22 Z" />
+    <path id="e39-headlamps" d="M 32.7 10.9
+        C 46.8 11.8 64.1 14.1 76.1 17.5
+        Q 81.5 19.1 83.3 23.1
+        L 85 28.6
+        C 73.1 23.8 55.4 20.8 39.7 19.4
+        Q 35.1 18.8 33.5 15.5
+        L 32.7 10.9
+        Z
+        M -32.7 10.9
+        C -46.8 11.8 -64.1 14.1 -76.1 17.5
+        Q -81.5 19.1 -83.3 23.1
+        L -85 28.6
+        C -73.1 23.8 -55.4 20.8 -39.7 19.4
+        Q -35.1 18.8 -33.5 15.5
+        L -32.7 10.9
+        Z" />
+    <path id="e39-bonnet-folds" stroke-width="1.8" d="M 26.8 12.1
+        C 39.4 32.7 55.4 70.1 65.6 104.9
+        C 69.7 119.1 72.1 131.1 71.9 142.7
+        M -26.8 12.1
+        C -39.4 32.7 -55.4 70.1 -65.6 104.9
+        C -69.7 119.1 -72.1 131.1 -71.9 142.7" />
+    <path id="e39-windscreen" d="M 0 130.6
+        C 25.8 130.6 48.3 131.5 61.9 136
+        C 70.2 138.7 75.3 145.6 77.7 155.1
+        C 75.2 174.2 65.9 202.7 59.4 218.2
+        C 41.4 213.5 20.9 210.7 0 210.7
+        C -20.9 210.7 -41.4 213.5 -59.4 218.2
+        C -65.9 202.7 -75.2 174.2 -77.7 155.1
+        C -75.3 145.6 -70.2 138.7 -61.9 136
+        C -48.3 131.5 -25.8 130.6 0 130.6
+        Z" />
+    <path id="e39-side-windows" d="M 77.7 155.1
+        C 81.6 168.1 84 190.2 84 216.2
+        L 84.2 321.4
+        C 84.2 345.6 82.5 362.9 78.5 372.8
+        Q 76.6 377.6 74 377.6
+        Q 70.9 377 66.2 367.9
+        C 60.9 357.2 57.9 340.6 56.7 319.1
+        C 55.3 288.5 56.2 244.1 59.4 218.2
+        M -77.7 155.1
+        C -81.6 168.1 -84 190.2 -84 216.2
+        L -84.2 321.4
+        C -84.2 345.6 -82.5 362.9 -78.5 372.8
+        Q -76.6 377.6 -74 377.6
+        Q -70.9 377 -66.2 367.9
+        C -60.9 357.2 -57.9 340.6 -56.7 319.1
+        C -55.3 288.5 -56.2 244.1 -59.4 218.2" />
+    <path id="e39-door-and-quarter-glass-dividers" stroke-width="1.8" d="M 84.1 262.2
+        L 56.2 271.1
+        M 83.9 337.2
+        L 60.6 350.7
+        M -84.1 262.2
+        L -56.2 271.1
+        M -83.9 337.2
+        L -60.6 350.7" />
+    <path id="e39-rear-window" d="M 0 364.6
+        C 20.8 364.6 39.9 363.1 52.7 358
+        Q 55 357 56.2 360.4
+        C 60.2 373.4 64.1 399.8 66.2 419.2
+        Q 66.6 422 63.8 424.2
+        C 49.7 433.7 24.5 437.8 0 437.8
+        C -24.5 437.8 -49.7 433.7 -63.8 424.2
+        Q -66.6 422 -66.2 419.2
+        C -64.1 399.8 -60.2 373.4 -56.2 360.4
+        Q -55 357 -52.7 358
+        C -39.9 363.1 -20.8 364.6 0 364.6
+        Z" />
+    <path id="e39-boot-lid" stroke-width="1.8" d="M 66.2 420.4
+        C 65.9 437.3 65 455.9 63.2 469.3
+        Q 62.8 473.1 61.8 476.7
+        C 44.2 481.5 20.1 482.7 0 482.7
+        C -20.1 482.7 -44.2 481.5 -61.8 476.7
+        Q -62.8 473.1 -63.2 469.3
+        C -65 455.9 -65.9 437.3 -66.2 420.4" />
+    <path id="e39-rear-lamps" d="M 63.2 469.3
+        C 72.8 467.5 78.9 461.1 82.3 452.4
+        C 81.3 461.7 79.8 468.1 74.8 472.2
+        Q 69.9 475.3 61.8 476.7
+        M -63.2 469.3
+        C -72.8 467.5 -78.9 461.1 -82.3 452.4
+        C -81.3 461.7 -79.8 468.1 -74.8 472.2
+        Q -69.9 475.3 -61.8 476.7" />
+  </g>
   </g>
 </svg>

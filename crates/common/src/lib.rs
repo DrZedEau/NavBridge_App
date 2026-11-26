@@ -365,17 +365,20 @@ pub enum CarModel {
     E38,
     /// 5 Series.
     E39,
+    /// X3.
+    E83,
 }
 
 impl CarModel {
     /// Settings' order.
-    pub const ALL: [CarModel; 6] = [
+    pub const ALL: [CarModel; 7] = [
         CarModel::Default,
         CarModel::E85,
         CarModel::E86,
         CarModel::E46,
         CarModel::E38,
         CarModel::E39,
+        CarModel::E83,
     ];
 
     pub fn name(self) -> &'static str {
@@ -386,6 +389,7 @@ impl CarModel {
             CarModel::E46 => "E46",
             CarModel::E38 => "E38",
             CarModel::E39 => "E39",
+            CarModel::E83 => "E83",
         }
     }
 }

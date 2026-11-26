@@ -13,8 +13,8 @@ pub(crate) const PDC_NOTHING: u8 = 0xFF;
 /// The distance at a field's outer edge, in cm; anything further sits there.
 const FIELD_RANGE_CM: f32 = 150.0;
 
-/// The default drawing's length to its width.
-const CAR_ASPECT: f32 = 2.25;
+/// The drawings' length to their width: 512 by 248, front to the left.
+const CAR_ASPECT: f32 = 512.0 / 248.0;
 
 /// A band's depth, in the page's pixels.
 const BAND: f32 = 6.0;

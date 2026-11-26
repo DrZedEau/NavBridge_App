@@ -370,7 +370,7 @@ anywhere.
 | | Codec | H.264 / H.265 | The phone is asked for it when it next connects |
 | IBUS Integration | Automatic switch | Switch, off / on; off at first | On, the core asks the board for NavBridge's picture when it starts (see [The car's buttons](#the-cars-buttons)); off, the screen stays on the factory navigation until the telephone button. It applies at the next start |
 | | Reverse | None / Camera / PDC; None at first | What the screen shows in reverse: nothing, the reverse camera, or the PDC's car and sensors (see [Reverse](#reverse)); at once |
-| | Car | Default / E85 / E86 / E46 / E38 / E39; Default at first | The car the PDC's page draws: the model's own drawing, or Default's for any other (see [Reverse](#reverse)); at once |
+| | Car | Default / E85 / E86 / E46 / E38 / E39 / E83; Default at first | The car the PDC's page draws: the model's own drawing, or Default's for any other (see [Reverse](#reverse)); at once |
 | | Set car clock | The time it gives, Sent, Not synced or n/a | Gives the car's clock the Pi's local time, through the board (see [The car's buttons](#the-cars-buttons)); only with the board connected (else n/a) and the Pi's clock synchronized, by GNSS or the network (else Not synced) |
 
 The DPI and the codec apply when a phone next connects. A phone that cannot
@@ -522,14 +522,17 @@ while the car is in reverse:
   Distances older than 2 seconds are dropped. The units and the order are
   BlueBus's; they have not been checked in a car yet.
 
-  Settings' Car chooses the drawing. The E85 (Z4 Roadster), E86 (Z4
-  Coupé), E46, E38 and E39 each have their own, built into the UI from
-  `crates/ui/ui/cars/e85.svg` and so on; until each model's drawing is
-  made, they are copies of the default one. Default, for any other car, is
-  the generic `crates/ui/ui/cars/default.svg`, or the SVG that `pdc_car` in
-  frontend.toml names. Every drawing is seen from above, front to the left,
-  as lines on a transparent background, such as one traced from a blueprint;
-  the page draws every line in the theme's colour, fitted to the car's place.
+  Settings' Car chooses the drawing. The E86 (Z4 Coupé), E46 (3 Series),
+  E38 (7 Series), E39 (5 Series) and E83 (X3) each have their own, built
+  into the UI from `crates/ui/ui/cars/e86.svg` and so on; the E85 (Z4
+  Roadster) shows the E86's until it has its own. Default, for any other
+  car, is the E46's (`crates/ui/ui/cars/default.svg`), or the SVG that
+  `pdc_car` in frontend.toml names. Every drawing is seen from above, front
+  to the left, as lines on a transparent background, 512 by 248 for the
+  car to fill its place; the page draws every line in the theme's colour.
+  A drawing made front up, 248 by 512, goes in turned a quarter to the left
+  inside the SVG (`<g transform="translate(0 248) rotate(-90)">` around
+  it), as the built-in ones are.
 
 With Camera or PDC, the reverse page covers every screen and takes no keys or
 taps except day/night and the parking brake; it goes when the gearbox leaves
