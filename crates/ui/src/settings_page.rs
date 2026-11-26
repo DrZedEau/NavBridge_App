@@ -2,7 +2,9 @@
 //! changing one sends the core.
 
 use crate::state::UiState;
-use navbridge_common::{AspectRatio, ClientCommand, ReverseView, VideoCodec, CALL_VOLUME_DB};
+use navbridge_common::{
+    AspectRatio, CarModel, ClientCommand, ReverseView, VideoCodec, CALL_VOLUME_DB,
+};
 
 /// The projection DPIs Settings offers.
 pub(crate) const DPI_CHOICES: [u32; 2] = [160, 140];
@@ -68,6 +70,8 @@ pub(crate) enum Setting {
     AutoSwitch,
     /// What the screen shows in reverse: nothing, the camera or the PDC.
     Reverse,
+    /// The car the PDC's page draws: one of the listed models, or Default.
+    CarModel,
     /// Gives the car's clock the Pi's time, through the board.
     CarClock,
     Dpi,
@@ -80,7 +84,7 @@ pub(crate) enum Setting {
 }
 
 /// Every row, page by page in the list's order.
-pub(crate) const SETTINGS: [Setting; 13] = [
+pub(crate) const SETTINGS: [Setting; 14] = [
     Setting::Theme,
     Setting::AspectRatio,
     Setting::Hotspot,
@@ -93,6 +97,7 @@ pub(crate) const SETTINGS: [Setting; 13] = [
     Setting::Codec,
     Setting::AutoSwitch,
     Setting::Reverse,
+    Setting::CarModel,
     Setting::CarClock,
 ];
 
@@ -261,6 +266,18 @@ pub(crate) fn change_setting(
             let _ = commands.send(ClientCommand::SetReverseView { view });
             snapshot.reverse_view = view;
         }
+        // The next model, or the one before; past either end, round again.
+        Setting::CarModel => {
+            let models = CarModel::ALL;
+            let n = models.len();
+            let i = models
+                .iter()
+                .position(|&m| m == snapshot.car_model)
+                .unwrap_or(0);
+            let model = models[if up { i + 1 } else { i + n - 1 } % n];
+            let _ = commands.send(ClientCommand::SetCarModel { model });
+            snapshot.car_model = model;
+        }
         // Only with the board connected and the Pi's clock synchronized, as
         // the core checks too.
         Setting::CarClock => {
@@ -330,7 +347,9 @@ pub(crate) fn page(row: Setting) -> SettingsPage {
         Setting::Hotspot | Setting::DefaultPhone | Setting::Disconnect => SettingsPage::Wireless,
         Setting::Volume | Setting::CallVolume | Setting::Microphone => SettingsPage::Audio,
         Setting::Dpi | Setting::Codec => SettingsPage::Video,
-        Setting::AutoSwitch | Setting::Reverse | Setting::CarClock => SettingsPage::Ibus,
+        Setting::AutoSwitch | Setting::Reverse | Setting::CarModel | Setting::CarClock => {
+            SettingsPage::Ibus
+        }
     }
 }
 
@@ -410,6 +429,7 @@ pub(crate) fn setting_text(state: &UiState, row: Setting) -> (&'static str, Stri
         ),
         Setting::AspectRatio => ("Aspect ratio", state.aspect_ratio().name().into()),
         Setting::AutoSwitch => ("Automatic switch", String::new()),
+        Setting::CarModel => ("Car", snapshot.car_model.name().into()),
         Setting::Reverse => (
             "Reverse",
             match snapshot.reverse_view {

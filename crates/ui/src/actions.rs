@@ -125,7 +125,7 @@ pub(crate) fn answer_pairing(state: &mut UiState, accept: bool, commands: &Comma
 
 /// A row of the open Settings page tapped, its place in `SETTINGS`: the
 /// hotspot, the default phone, the theme, the aspect ratio, the automatic
-/// switch, the reverse view, the DPI and the codec change at once, and
+/// switch, the reverse view, the car, the DPI and the codec change at once, and
 /// Disconnect and Set car clock act; a level opens, then its value's halves
 /// (`half` -1 and 1) step it down and up, and a tap on its label closes it.
 pub(crate) fn tap_setting(state: &mut UiState, index: usize, half: i32, commands: &Commands) {
@@ -159,6 +159,7 @@ pub(crate) fn tap_setting(state: &mut UiState, index: usize, half: i32, commands
         | Setting::AspectRatio
         | Setting::AutoSwitch
         | Setting::Reverse
+        | Setting::CarModel
         | Setting::CarClock => change_setting(state, true, commands),
         Setting::Volume | Setting::CallVolume | Setting::Microphone => {
             state.settings_editing = true

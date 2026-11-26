@@ -343,6 +343,51 @@ pub struct AppSnapshot {
     /// says while it has no picture.
     #[serde(default)]
     pub camera: String,
+    /// Settings' Car: the model the PDC's page draws.
+    #[serde(default)]
+    pub car_model: CarModel,
+}
+
+/// The car, as Settings' Car names it, whose drawing the PDC's page shows;
+/// Default for any other.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CarModel {
+    #[default]
+    Default,
+    /// Z4 Roadster.
+    E85,
+    /// Z4 Coupé.
+    E86,
+    /// 3 Series.
+    E46,
+    /// 7 Series.
+    E38,
+    /// 5 Series.
+    E39,
+}
+
+impl CarModel {
+    /// Settings' order.
+    pub const ALL: [CarModel; 6] = [
+        CarModel::Default,
+        CarModel::E85,
+        CarModel::E86,
+        CarModel::E46,
+        CarModel::E38,
+        CarModel::E39,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            CarModel::Default => "Default",
+            CarModel::E85 => "E85",
+            CarModel::E86 => "E86",
+            CarModel::E46 => "E46",
+            CarModel::E38 => "E38",
+            CarModel::E39 => "E39",
+        }
+    }
 }
 
 /// What the screen shows while the car is in reverse, as Settings chose it.
@@ -541,6 +586,10 @@ pub enum ClientCommand {
     /// What the screen shows while the car is in reverse.
     SetReverseView {
         view: ReverseView,
+    },
+    /// The car the PDC's page draws.
+    SetCarModel {
+        model: CarModel,
     },
 }
 

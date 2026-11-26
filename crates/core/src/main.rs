@@ -83,6 +83,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // for its distances, only for the view chosen. The camera's frames follow
     // the UI's size, as the projection's do.
     let mut reverse_view = settings.load().reverse_view;
+    // Settings' Car, which the PDC's page draws.
+    let mut car_model = settings.load().car_model;
     ibus.set_pdc(reverse_view == ReverseView::Pdc);
     let camera_frames = camera_frame_path(&config.socket_path);
     let start_camera = |view: ReverseView| {
@@ -188,6 +190,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     } else if !ibus.set_car_clock() {
                         warn!("the board is not connected: the car's clock stays as it is");
                     }
+                }
+                ClientCommand::SetCarModel { model } => {
+                    info!(?model, "the car the PDC's page draws");
+                    car_model = model;
+                    settings.update(|saved| saved.car_model = model);
+                    next_snapshot = Instant::now();
                 }
                 // The camera starts or stops with its view, at once.
                 ClientCommand::SetReverseView { view } => {
@@ -297,6 +305,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 auto_switch,
                 clock_synced: navbridge_common::clock_synced(),
                 reverse_view,
+                car_model,
                 camera: camera
                     .as_ref()
                     .map(|camera| camera.state().text())

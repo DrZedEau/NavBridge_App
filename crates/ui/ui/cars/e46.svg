@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 160" width="360" height="160">
+  <!-- PLACEHOLDER for the E46 3 Series, a copy of default.svg until its own drawing
+       replaces it: Settings' Car shows this file for the E46 3 Series.
+       NavBridge's car for the PDC page: seen from above, front to the left,
+       drawn as lines. The page colours every line in the theme's colour, so
+       any SVG drawn the same way, front to the left, can stand in for another
+       car model: frontend.toml's pdc_car names it. -->
+  <g fill="none" stroke="#ffffff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+    <!-- The body. -->
+    <path d="M 60 14 C 34 14 16 26 11 50 C 8 64 8 96 11 110 C 16 134 34 146 60 146
+             L 296 146 C 326 146 346 136 350 114 C 353 96 353 64 350 46 C 346 24 326 14 296 14 Z"/>
+    <!-- The front bumper and the bonnet's creases. -->
+    <path d="M 22 46 C 18 64 18 96 22 114"/>
+    <path d="M 40 40 C 70 52 90 56 112 58"/>
+    <path d="M 40 120 C 70 108 90 104 112 102"/>
+    <!-- The headlights. -->
+    <path d="M 20 36 L 34 24 L 48 21 L 34 36 Z"/>
+    <path d="M 20 124 L 34 136 L 48 139 L 34 124 Z"/>
+    <!-- The glasshouse: windscreen, roof and rear window. -->
+    <path d="M 116 26 C 150 20 230 20 268 26 C 276 60 276 100 268 134
+             C 230 140 150 140 116 134 C 108 100 108 60 116 26 Z"/>
+    <path d="M 148 30 C 142 60 142 100 148 130"/>
+    <path d="M 240 30 C 246 60 246 100 240 130"/>
+    <!-- The door mirrors. -->
+    <path d="M 128 24 L 122 8 C 128 6 136 6 140 8 L 142 22"/>
+    <path d="M 128 136 L 122 152 C 128 154 136 154 140 152 L 142 138"/>
+    <!-- The boot lid and the rear lights. -->
+    <path d="M 296 30 C 304 60 304 100 296 130"/>
+    <path d="M 328 20 C 338 24 345 30 348 40"/>
+    <path d="M 328 140 C 338 136 345 130 348 120"/>
+  </g>
+</svg>

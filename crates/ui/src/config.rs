@@ -17,9 +17,9 @@ pub struct UiConfig {
     /// 1 for the panel's own size; 2 draws the UI twice as large on a PC, with
     /// Android Auto's video at its full size.
     pub scale: u32,
-    /// The car the PDC's page draws, for another model than the built-in
-    /// drawing's: an SVG (or PNG) seen from above, front to the left, whose
-    /// lines the page colours in the theme's colour.
+    /// The car the PDC's page draws while Settings' Car is Default, for a
+    /// model the list does not have: an SVG (or PNG) seen from above, front to
+    /// the left, whose lines the page colours in the theme's colour.
     pub pdc_car: Option<PathBuf>,
 }
 

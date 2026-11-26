@@ -322,8 +322,11 @@ each a band at its sensor's distance (150 cm at the field's edge), coloured by
 how close it is; none while the PDC does not answer. They go to Slint as SVG
 path commands in the page's pixels (`Path`, which the software renderer draws
 with the `software-renderer-path` feature). Over them, the car: an SVG seen
-from above, front to the left, `cars/default.svg` or frontend.toml's
-`pdc_car`, coloured with the theme's text colour (`colorize`).
+from above, front to the left, coloured with the theme's text colour
+(`colorize`). Settings' Car (`car_model` in settings.toml, `CarModel`,
+`AppSnapshot.car_model`) picks it: each listed model's `cars/<model>.svg`,
+built in, or for Default `cars/default.svg` or frontend.toml's `pdc_car`,
+loaded at start.
 
 ## CarPlay (prepared, not started yet)
 

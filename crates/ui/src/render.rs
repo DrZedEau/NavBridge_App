@@ -125,6 +125,7 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
     let zones = pdc::zones(state.ui_width(), state.snapshot.vehicle.pdc);
     ui.set_pdc_zones(slint::ModelRc::new(slint::VecModel::from(zones)));
     ui.set_pdc_car_box(pdc::car_box(state.ui_width()));
+    ui.set_car_model(pdc::drawing(state.snapshot.car_model));
     if let Some(request) = pairing {
         ui.set_pairing_device(request.device.clone().into());
         ui.set_pairing_code(spaced(&request.code).into());

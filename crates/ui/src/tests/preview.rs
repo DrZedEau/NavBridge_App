@@ -200,10 +200,10 @@ fn preview() {
     for x in [100.0, 258.0, 348.0] {
         tap(x, 52.0);
     }
-    // The automatic switch, Reverse and Set car clock.
+    // The automatic switch, Reverse, Car and Set car clock.
     open_settings_page(&mut state, SettingsPage::Ibus);
     render_state(&ui, &state);
-    for y in [52.0, 92.0, 132.0] {
+    for y in [52.0, 92.0, 132.0, 172.0] {
         tap(200.0, y);
     }
     assert_eq!(
@@ -211,7 +211,7 @@ fn preview() {
         [
             "tile 1", "back", "page 0", "page 1", "page 2", "page 3", "page 4", "row 2 0",
             "row 3 0", "row 4 0", "back", "row 5 0", "row 5 -1", "row 5 1", "row 10 0", "row 11 0",
-            "row 12 0"
+            "row 12 0", "row 13 0"
         ]
     );
     state.settings_page = None;
@@ -368,6 +368,12 @@ fn stage(state: &mut UiState, name: &str) {
         "reverse" => ReverseView::Pdc,
         "reverse-camera" | "settings-ibus" => ReverseView::Camera,
         _ => ReverseView::None,
+    };
+    // A car of the list, on the IBUS Integration page.
+    state.snapshot.car_model = if name == "settings-ibus" {
+        navbridge_common::CarModel::E39
+    } else {
+        navbridge_common::CarModel::Default
     };
     state.snapshot.bluetooth.confirm =
         (name == "pairing").then(|| navbridge_common::PairingRequest {

@@ -331,11 +331,13 @@ export component AppWindow inherits Window {
     in property <string> camera-status: "";
     // The PDC's page: its sensors' fields and bands, none while it does not
     // answer, and the car, a drawing seen from above, front to the left,
-    // whose lines take the theme's colour: frontend.toml's pdc_car, else this
-    // one.
+    // whose lines take the theme's colour. Settings' Car chooses it: 0
+    // Default, frontend.toml's pdc_car, else the built-in one; then E85, E86,
+    // E46, E38 and E39, each its own cars/<model>.svg.
     in property <[PdcZone]> pdc-zones;
     in property <PdcCarBox> pdc-car-box;
     in property <image> pdc-car: @image-url("cars/default.svg");
+    in property <int> car-model: 0;
     in property <string> cpu-usage: "n/a";
     in property <string> ram-usage: "n/a";
     in property <string> cpu-temperature: "n/a";
@@ -885,7 +887,12 @@ export component AppWindow inherits Window {
             Image {
                 x: root.pdc-car-box.x; y: root.pdc-car-box.y;
                 width: root.pdc-car-box.width; height: root.pdc-car-box.height;
-                source: root.pdc-car;
+                source: root.car-model == 1 ? @image-url("cars/e85.svg")
+                    : root.car-model == 2 ? @image-url("cars/e86.svg")
+                    : root.car-model == 3 ? @image-url("cars/e46.svg")
+                    : root.car-model == 4 ? @image-url("cars/e38.svg")
+                    : root.car-model == 5 ? @image-url("cars/e39.svg")
+                    : root.pdc-car;
                 image-fit: contain;
                 colorize: Palette.text;
             }

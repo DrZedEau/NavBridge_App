@@ -5,7 +5,7 @@
 //! PDC never looks like a clear road.
 
 use crate::{PdcCarBox, PdcZone};
-use navbridge_common::{PdcDistances, UI_HEIGHT, UI_WIDTH};
+use navbridge_common::{CarModel, PdcDistances, UI_HEIGHT, UI_WIDTH};
 
 /// What a sensor gives when it sees nothing.
 pub(crate) const PDC_NOTHING: u8 = 0xFF;
@@ -66,6 +66,13 @@ fn layout(ui_width: u32) -> Layout {
         inner: inset + 6.0,
         depth: ((width - car_length) / 2.0 - 18.0).min(55.0),
     }
+}
+
+/// Which drawing the page shows for Settings' Car, as the page numbers them:
+/// 0 Default's (frontend.toml's `pdc_car`, else the built-in one), then each
+/// model's own, `cars/<model>.svg`, in Settings' order.
+pub(crate) fn drawing(model: CarModel) -> i32 {
+    CarModel::ALL.iter().position(|&m| m == model).unwrap_or(0) as i32
 }
 
 /// Where the car's drawing goes.

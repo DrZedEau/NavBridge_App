@@ -900,7 +900,10 @@ fn each_settings_page_has_its_rows_in_the_keys_order() {
             ("Wireless", vec![Hotspot, DefaultPhone, Disconnect]),
             ("Audio", vec![Volume, CallVolume, Microphone]),
             ("Video", vec![Dpi, Codec]),
-            ("IBUS Integration", vec![AutoSwitch, Reverse, CarClock]),
+            (
+                "IBUS Integration",
+                vec![AutoSwitch, Reverse, CarModel, CarClock]
+            ),
         ]
     );
     // Every row is on the page it names, and on no other.
@@ -1056,6 +1059,62 @@ fn reverse_gear_covers_every_screen_and_takes_its_keys() {
     state.snapshot.vehicle.reverse = Some(true);
     state.core_connected = false;
     assert!(!reversing(&state));
+}
+
+#[test]
+fn car_steps_through_the_listed_models_and_default() {
+    use navbridge_common::CarModel;
+    let (tx, rx) = mpsc::channel();
+    let mut state = UiState {
+        screen: Screen::Settings,
+        core_connected: true,
+        ..UiState::default()
+    };
+    // Below Reverse, on the IBUS Integration page; Default at first.
+    assert_eq!(page(Setting::CarModel), SettingsPage::Ibus);
+    assert_eq!(
+        setting_text(&state, Setting::CarModel),
+        ("Car", "Default".into())
+    );
+    open_settings_page(&mut state, SettingsPage::Ibus);
+    let row = place(Setting::CarModel);
+    assert_eq!(row, place(Setting::Reverse) + 1);
+    // A tap steps on at once.
+    tap_setting(&mut state, row, 0, &tx);
+    assert!(!state.settings_editing, "a tap changes it at once");
+    assert_eq!(setting_text(&state, Setting::CarModel).1, "E85");
+    // Enter opens it; then Right steps on, round to Default, and Left back.
+    let press = |state: &mut UiState, action| handle_key_event(state, action, true, false, &tx);
+    press(&mut state, KeyAction::Select);
+    assert!(state.settings_editing);
+    for _ in 0..5 {
+        press(&mut state, KeyAction::Right);
+    }
+    press(&mut state, KeyAction::Left);
+    let chosen: Vec<_> = rx
+        .try_iter()
+        .map(|command| match command {
+            ClientCommand::SetCarModel { model } => model,
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        chosen,
+        [
+            CarModel::E85,
+            CarModel::E86,
+            CarModel::E46,
+            CarModel::E38,
+            CarModel::E39,
+            CarModel::Default,
+            CarModel::E39
+        ]
+    );
+    assert_eq!(setting_text(&state, Setting::CarModel).1, "E39");
+    // Without the core, it does nothing.
+    state.core_connected = false;
+    tap_setting(&mut state, row, 0, &tx);
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]

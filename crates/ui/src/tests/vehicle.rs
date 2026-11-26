@@ -122,6 +122,24 @@ fn the_pdcs_fields_show_only_while_it_answers_with_a_band_per_object() {
 }
 
 #[test]
+fn each_car_model_has_its_drawing_and_default_its_own() {
+    use navbridge_common::CarModel;
+    // The page's numbers: 0 Default's drawing, then each model's
+    // cars/<model>.svg, in Settings' order, as app.slint picks them.
+    assert_eq!(CarModel::ALL.map(pdc::drawing), [0, 1, 2, 3, 4, 5]);
+    assert_eq!(
+        CarModel::ALL.map(CarModel::name),
+        ["Default", "E85", "E86", "E46", "E38", "E39"]
+    );
+    // Each listed model's drawing is in the source, where app.slint finds it.
+    let slint = include_str!("../../ui/app.slint");
+    for model in &CarModel::ALL[1..] {
+        let file = format!("cars/{}.svg", model.name().to_lowercase());
+        assert!(slint.contains(&file), "{file}");
+    }
+}
+
+#[test]
 fn a_sector_is_a_closed_ring_piece() {
     let path = pdc::sector((100.0, 100.0), 10.0, 20.0, 0.0, 90.0);
     assert_eq!(
