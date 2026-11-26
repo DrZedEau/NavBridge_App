@@ -35,6 +35,10 @@ the car's panel shows the same layout at 400x240. The data is sample data.
 | --- | --- |
 | ![The GNSS receiver, fix, satellites, position, altitude, speed, HDOP and time](docs/screenshots/system-gnss.png) | ![Speed, engine speed, coolant and outside temperatures, range and consumption](docs/screenshots/system-ibus.png) |
 
+| Reverse: the PDC |
+| --- |
+| ![The car from above, front to the left, with its four front and four rear sensor fields, and bands where they see something](docs/screenshots/reverse-pdc.png) |
+
 ## A 4:3 panel
 
 NavBridge also runs on a 4:3 panel of 320x240. Choose it with Aspect ratio, on
@@ -299,7 +303,7 @@ PC window works alongside the keyboard:
   launcher returns to the menu.
 - **Settings**: a tap on a line of the list opens its page, and a tap on the
   page's title (‹ Wireless, say) goes back to the list. On a page, a tap
-  switches Hotspot, Default phone, Theme, Aspect ratio, Automatic switch, DPI
+  switches Hotspot, Default phone, Theme, Aspect ratio, Automatic switch, Reverse, DPI
   and Codec, and Disconnect or Connect and Set car clock act at once. A tap
   opens a level (Speakers, Calls, Microphone); then a tap on
   the left or right half of its value steps it (by 1%, or 1 dB for Calls),
@@ -324,7 +328,8 @@ returns:
   for wireless Android Auto, the phone it connects and the end of its session;
   the audio codec's speaker volume and microphone gain, and the call volume;
   the phone's DPI and video codec; and whether the screen switches to
-  NavBridge when it starts, and the car's clock (see below).
+  NavBridge when it starts, what it shows in reverse, and the car's clock (see
+  below).
 - **System**: the System pages.
 
 Lights are green when on and red when off. CORE: the UI is connected to the
@@ -361,6 +366,7 @@ anywhere.
 | Video | DPI | 160 / 140 | The phone gets it when it next connects |
 | | Codec | H.264 / H.265 | The phone is asked for it when it next connects |
 | IBUS Integration | Automatic switch | Switch, off / on; off at first | On, the core asks the board for NavBridge's picture when it starts (see [The car's buttons](#the-cars-buttons)); off, the screen stays on the factory navigation until the telephone button. It applies at the next start |
+| | Reverse | None / Camera / PDC; None at first | What the screen shows in reverse: nothing, the reverse camera, or the PDC's car and sensors (see [Reverse](#reverse)); at once |
 | | Set car clock | The time it gives, Sent, Not synced or n/a | Gives the car's clock the Pi's local time, through the board (see [The car's buttons](#the-cars-buttons)); only with the board connected (else n/a) and the Pi's clock synchronized, by GNSS or the network (else Not synced) |
 
 The DPI and the codec apply when a phone next connects. A phone that cannot
@@ -470,11 +476,52 @@ on. While the I-Bus is read, the parking brake keys and buttons do nothing.
 
 The same sensor status gives reverse gear (the second data byte's high half,
 `1` in reverse), with a manual gearbox as with an automatic one: tested in a
-car with a manual gearbox. In reverse, a REVERSE page covers every screen and
-takes no keys or taps except day/night and the parking brake; it goes when the
-gearbox leaves reverse. Until the board that takes a reverse camera, it only
-says "No reverse camera function yet". The core logs `reverse gear` with each
-change.
+car with a manual gearbox. The core logs `reverse gear` with each change. What
+the screen shows then is Settings' Reverse (see [Reverse](#reverse)).
+
+### Reverse
+
+Settings' Reverse, on the IBUS Integration page, chooses what the screen shows
+while the car is in reverse:
+
+- **None** (at first): nothing; the screen stays as it is, and keys and taps
+  act as ever.
+- **Camera**: the reverse camera, the whole screen, through a USB 2.0 video
+  grabber for an analog camera. The core runs the camera only while this is
+  chosen, and streams it only in reverse, so that it starts within a picture or
+  two. It takes the first USB capture device (`/dev/v4l/by-id/usb-*-video-index0`),
+  or the one `[camera] device` names in core.toml, and looks for it again every
+  2 seconds while it is missing. It reads YUYV or UYVY, as grabbers such as the
+  UTV007 ("EasyCap", `usbtv`), the STK1160 and MacroSilicon's UVC ones give; one
+  offering only MJPEG is refused. Of an interlaced picture only the top field
+  is shown. The page shows no text but `No camera connected`, while there is
+  no camera it can use; it stays black while one starts. The core logs
+  `reverse camera found`, and `reverse camera unavailable` with the reason.
+- **PDC**: the park distance control. The car, seen from above with its front
+  to the left, is a line drawing in the theme's colour; around each bumper,
+  four fields, one per sensor, each with a band where the sensor sees
+  something, nearer the car the closer it is: yellow from 60 cm, orange from
+  30 cm, red closer. No distances are written. The fields show only while
+  the PDC answers, so that a silent one never looks like a clear road.
+  The PDC module (`60`) gives its distances
+  only when asked: in reverse, the core asks it four times a second, as
+  BlueBus does, through the board's `IBUS SEND 1 3F03601B47`, which puts the
+  question `3F 03 60 1B` on the car's I-Bus; the core logs `asking the PDC for
+  its distances`. Its answer (`A0`) holds rear left, rear right, rear centre
+  left and right, front left, front right, front centre left and right, in
+  that order, in cm up to 150 at a field's edge, 255 for nothing seen.
+  Distances older than 2 seconds are dropped. The units and the order are
+  BlueBus's; they have not been checked in a car yet.
+
+  The built-in drawing is a generic car (`crates/ui/ui/cars/default.svg`).
+  For another model, `pdc_car` in frontend.toml names an SVG drawn the same
+  way: seen from above, front to the left, as lines on a transparent
+  background, such as one traced from a blueprint. The page draws every line
+  in the theme's colour, fitted to the car's place.
+
+With Camera or PDC, the reverse page covers every screen and takes no keys or
+taps except day/night and the parking brake; it goes when the gearbox leaves
+reverse.
 
 The light module (`D0`) reports the lamps (`5B`, the first data byte's `0x02`
 bit is the low beam) at each change and every 30 seconds while they are on,

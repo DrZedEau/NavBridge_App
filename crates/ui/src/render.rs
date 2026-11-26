@@ -1,14 +1,15 @@
 //! Puts the UI's state on screen: each page's texts, lights and values.
 
 use crate::actions::reversing;
-use crate::projection::{read_frame_header, refresh_projection};
+use crate::pdc;
+use crate::projection::{read_frame_header, refresh_camera, refresh_projection};
 use crate::settings_page::{
     default_phone, setting_switch, setting_text, settings_choice, settings_index, SETTINGS,
     SETTINGS_PAGES,
 };
 use crate::state::{Screen, UiState, VideoSettings, USB_ROWS};
 use crate::{AppWindow, LedState, Palette, SettingsRow, Theme};
-use navbridge_common::{AppSnapshot, StreamFormat, VehicleSnapshot, UI_HEIGHT};
+use navbridge_common::{AppSnapshot, ReverseView, StreamFormat, VehicleSnapshot, UI_HEIGHT};
 use slint::{ComponentHandle, Image};
 
 pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
@@ -118,6 +119,12 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
     let pairing = state.snapshot.bluetooth.confirm.as_ref();
     ui.set_pairing_request(pairing.is_some());
     ui.set_reversing(reversing(state));
+    // The reverse page: the camera, or the PDC's car and its sensors' fields.
+    ui.set_reverse_camera(state.snapshot.reverse_view == ReverseView::Camera);
+    ui.set_camera_status(state.snapshot.camera.clone().into());
+    let zones = pdc::zones(state.ui_width(), state.snapshot.vehicle.pdc);
+    ui.set_pdc_zones(slint::ModelRc::new(slint::VecModel::from(zones)));
+    ui.set_pdc_car_box(pdc::car_box(state.ui_width()));
     if let Some(request) = pairing {
         ui.set_pairing_device(request.device.clone().into());
         ui.set_pairing_code(spaced(&request.code).into());
@@ -134,6 +141,7 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
     // Frames that arrive while projection cannot be shown are skipped; pick up
     // the newest one as soon as it can be, without waiting for the phone.
     refresh_projection(ui, state);
+    refresh_camera(ui, state);
 }
 
 pub(crate) fn available(value: &str) -> String {

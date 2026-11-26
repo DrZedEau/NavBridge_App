@@ -3,6 +3,7 @@ mod config;
 mod frame_watch;
 mod input;
 mod ipc;
+mod pdc;
 mod projection;
 mod render;
 mod settings_page;
@@ -23,11 +24,12 @@ use crate::actions::{
 use crate::config::{KeyboardConfig, UiConfig};
 use crate::input::KeyMap;
 use crate::ipc::IpcEvent;
-use crate::projection::{refresh_projection, touch_projection};
+use crate::projection::{refresh_camera, refresh_projection, touch_projection};
 use crate::render::{clock_text, render_state};
 use crate::state::{Commands, Screen, UiState, VideoSettings};
 use navbridge_common::{
-    video_frame_path, ProjectionEvent, ServerEvent, MEDIA_HEIGHT, MEDIA_WIDTH, UI_HEIGHT, UI_WIDTH,
+    camera_frame_path, video_frame_path, ProjectionEvent, ServerEvent, MEDIA_HEIGHT, MEDIA_WIDTH,
+    UI_HEIGHT, UI_WIDTH,
 };
 use slint::Image;
 use tracing_subscriber::EnvFilter;
@@ -67,11 +69,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let ui = AppWindow::new()?;
     ui.window().set_fullscreen(ui_config.fullscreen);
     ui.set_double_size(ui_config.scale > 1);
+    // Another car model's drawing for the PDC's page; the built-in one if it
+    // cannot be read.
+    if let Some(path) = &ui_config.pdc_car {
+        match Image::load_from_path(path) {
+            Ok(car) => ui.set_pdc_car(car),
+            Err(e) => {
+                tracing::warn!(path = %path.display(), ?e, "cannot read pdc_car; drawing the built-in car")
+            }
+        }
+    }
 
     let frame_path = video_frame_path(&ui_config.socket_path);
+    let camera_path = camera_frame_path(&ui_config.socket_path);
     let state = Rc::new(RefCell::new(UiState {
         frame_size,
         frame_path: frame_path.clone(),
+        camera_path: camera_path.clone(),
         ..UiState::default()
     }));
     render_state(&ui, &state.borrow());
@@ -303,6 +317,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let weak = ui.as_weak();
     frame_watch::spawn(&frame_path, move || {
         let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_frame_ready());
+    })?;
+    // The reverse camera's frames, beside them, the same way.
+    {
+        let state = Rc::clone(&state);
+        let weak = ui.as_weak();
+        ui.on_camera_ready(move || {
+            if let Some(ui) = weak.upgrade() {
+                refresh_camera(&ui, &state.borrow());
+            }
+        });
+    }
+    let weak = ui.as_weak();
+    frame_watch::spawn(&camera_path, move || {
+        let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_camera_ready());
     })?;
 
     ui.run()?;

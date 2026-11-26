@@ -7,7 +7,7 @@ use crate::settings_page::{
     SETTINGS, SETTINGS_PAGES,
 };
 use crate::state::{Commands, Screen, UiState, MENU_ITEMS, SYSTEM_PAGES};
-use navbridge_common::{AspectRatio, ClientCommand, NavigationKey, TouchKind};
+use navbridge_common::{AspectRatio, ClientCommand, NavigationKey, ReverseView, TouchKind};
 
 pub(crate) fn navigation_key(action: KeyAction) -> Option<NavigationKey> {
     match action {
@@ -57,9 +57,13 @@ pub(crate) fn pairing_shown(state: &UiState) -> bool {
     state.snapshot.bluetooth.confirm.is_some()
 }
 
-/// The car is in reverse, as the core reports it from the I-Bus.
+/// The reverse page covers the screen: the car is in reverse, as the core
+/// reports it from the I-Bus, and Settings' Reverse shows the camera or the
+/// PDC. With None, the screen stays as it is.
 pub(crate) fn reversing(state: &UiState) -> bool {
-    state.core_connected && state.snapshot.vehicle.reverse == Some(true)
+    state.core_connected
+        && state.snapshot.vehicle.reverse == Some(true)
+        && state.snapshot.reverse_view != ReverseView::None
 }
 
 /// A menu tile: chosen and opened, as Enter does.
@@ -121,9 +125,9 @@ pub(crate) fn answer_pairing(state: &mut UiState, accept: bool, commands: &Comma
 
 /// A row of the open Settings page tapped, its place in `SETTINGS`: the
 /// hotspot, the default phone, the theme, the aspect ratio, the automatic
-/// switch, the DPI and the codec change at once, and Disconnect and Set car
-/// clock act; a level opens, then its value's halves (`half` -1 and 1) step it
-/// down and up, and a tap on its label closes it.
+/// switch, the reverse view, the DPI and the codec change at once, and
+/// Disconnect and Set car clock act; a level opens, then its value's halves
+/// (`half` -1 and 1) step it down and up, and a tap on its label closes it.
 pub(crate) fn tap_setting(state: &mut UiState, index: usize, half: i32, commands: &Commands) {
     if state.screen != Screen::Settings || pairing_shown(state) {
         return;
@@ -154,6 +158,7 @@ pub(crate) fn tap_setting(state: &mut UiState, index: usize, half: i32, commands
         | Setting::Theme
         | Setting::AspectRatio
         | Setting::AutoSwitch
+        | Setting::Reverse
         | Setting::CarClock => change_setting(state, true, commands),
         Setting::Volume | Setting::CallVolume | Setting::Microphone => {
             state.settings_editing = true

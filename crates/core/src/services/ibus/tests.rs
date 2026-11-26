@@ -216,6 +216,83 @@ fn the_cars_clock_is_set_only_while_the_board_is_connected() {
     assert!(!ibus.set_car_clock());
 }
 
+/// A frame's line on the car's I-Bus, its length and checksum worked out.
+fn car_line(source: u8, destination: u8, message: &[u8]) -> String {
+    let mut bytes = vec![source, (message.len() + 2) as u8, destination];
+    bytes.extend_from_slice(message);
+    bytes.push(bytes.iter().fold(0, |sum, byte| sum ^ byte));
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
+    format!("IBUS1 RX 1 {hex}")
+}
+
+/// The PDC's answer: rear left 45, rear centre 60 and 80, rear right and the
+/// front corners seeing nothing, front centre left 120.
+const PDC_ANSWER: [u8; 11] = [0xA0, 0x00, 45, 0xFF, 60, 80, 0xFF, 0xFF, 120, 0xFF, 0x01];
+const PDC_DISTANCES: PdcDistances = PdcDistances {
+    front: [0xFF, 120, 0xFF, 0xFF],
+    rear: [45, 60, 80, 0xFF],
+};
+
+#[test]
+fn the_pdcs_answer_gives_its_sensors_left_to_right() {
+    // Asked as BlueBus asks it, from the diagnosis address.
+    assert_eq!(pdc_question(), "3F03601B47");
+    assert_eq!(
+        read(&car_line(0x60, 0x3F, &PDC_ANSWER)),
+        Some(Reading::Pdc(PDC_DISTANCES))
+    );
+    // Too short, or from another module, it is not one.
+    assert_eq!(read(&car_line(0x60, 0x3F, &PDC_ANSWER[..9])), None);
+    assert_eq!(read(&car_line(0x68, 0x3F, &PDC_ANSWER)), None);
+}
+
+#[test]
+fn the_pdc_is_asked_only_in_reverse_while_its_view_is_chosen() {
+    let (mut board, device) = pseudo_terminal();
+    let ibus = IbusService::start(IbusConfig {
+        enabled: true,
+        device: device.display().to_string(),
+        ..IbusConfig::default()
+    });
+    wait_for(&ibus, |v| v.interface);
+    // In reverse, but with another view: nothing.
+    board
+        .write_all(b"IBUS1 RX 6 800ABF130111000000004670\r\n")
+        .unwrap();
+    wait_for(&ibus, |v| v.reverse == Some(true));
+    assert_eq!(sent_to_board(&mut board), "");
+    // With the PDC's view, the question, again and again.
+    ibus.set_pdc(true);
+    let asked = sent_to_board(&mut board);
+    assert!(asked.starts_with("IBUS SEND 1 3F03601B47\n"), "{asked:?}");
+    assert!(sent_to_board(&mut board).starts_with("IBUS SEND 1 3F03601B47\n"));
+    // Its answer shows, while it keeps coming.
+    board
+        .write_all(format!("{}\r\n", car_line(0x60, 0x3F, &PDC_ANSWER)).as_bytes())
+        .unwrap();
+    wait_for(&ibus, |v| v.pdc == Some(PDC_DISTANCES));
+    // Out of reverse, it is no longer asked.
+    board
+        .write_all(b"IBUS1 RX 7 800ABF1302B00000000047D3\r\n")
+        .unwrap();
+    wait_for(&ibus, |v| v.reverse == Some(false));
+    thread::sleep(PDC_INTERVAL * 2);
+    while !sent_to_board(&mut board).is_empty() {}
+    assert_eq!(sent_to_board(&mut board), "");
+}
+
+#[test]
+fn the_pdcs_distances_go_stale_without_an_answer() {
+    let start = Instant::now();
+    let mut state = State::default();
+    state.frame(None, start);
+    assert!(state.frame(Some(Reading::Pdc(PDC_DISTANCES)), start));
+    assert!(!state.frame(Some(Reading::Pdc(PDC_DISTANCES)), start));
+    assert_eq!(state.snapshot(start).pdc, Some(PDC_DISTANCES));
+    state.frame(None, start + PDC_EXPIRY);
+    assert_eq!(state.snapshot(start + PDC_EXPIRY).pdc, None);
+}
+
 #[test]
 fn the_ignition_off_starts_the_shutdown_delay_and_coming_back_ends_it() {
     let start = Instant::now();

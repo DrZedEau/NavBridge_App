@@ -5,6 +5,10 @@
 //! (aarch64 and x86_64); the tests check them against the kernel's ioctl
 //! numbers, which encode each structure's size.
 
+// The kernel's names are kept together, as it gives them: the tests check
+// some that the camera does not use yet, such as MJPEG and G_FMT.
+#![allow(dead_code)]
+
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd};
 

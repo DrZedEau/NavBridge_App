@@ -301,8 +301,7 @@ fn wait_for(service: &CameraService, wanted: impl Fn(&CameraState) -> bool) -> C
 #[test]
 fn a_missing_camera_is_reported_and_stops_promptly() {
     let config = CameraConfig {
-        enabled: true,
-        device: PathBuf::from("/dev/navbridge-no-such-camera"),
+        device: Some(PathBuf::from("/dev/navbridge-no-such-camera")),
     };
     let service = CameraService::start(config, temporary("missing"), FrameSize::default());
     service.set_reverse(true);
@@ -318,10 +317,52 @@ fn a_missing_camera_is_reported_and_stops_promptly() {
 #[test]
 fn a_device_that_is_no_camera_is_reported_as_failed() {
     let config = CameraConfig {
-        enabled: true,
-        device: PathBuf::from("/dev/null"),
+        device: Some(PathBuf::from("/dev/null")),
     };
     let service = CameraService::start(config, temporary("null"), FrameSize::default());
     let state = wait_for(&service, |s| matches!(s, CameraState::Failed(_)));
     assert!(matches!(state, CameraState::Failed(_)), "{state:?}");
+}
+
+#[test]
+fn without_a_device_the_first_usb_grabbers_capture_node_is_used() {
+    let dir = std::env::temp_dir().join(format!("navbridge-camera-by-id-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    assert_eq!(first_usb_camera(&dir), None);
+    for name in [
+        // A grabber's metadata node, and a platform device's: neither is it.
+        "usb-MACROSILICON_AV_TO_USB2.0-video-index1",
+        "platform-1f00128000.csi-video-index0",
+        "usb-MACROSILICON_AV_TO_USB2.0-video-index0",
+        "usb-fushicai_usbtv007_300000000002-video-index0",
+    ] {
+        fs::write(dir.join(name), "").unwrap();
+    }
+    assert_eq!(
+        first_usb_camera(&dir),
+        Some(dir.join("usb-MACROSILICON_AV_TO_USB2.0-video-index0"))
+    );
+    // A device named in core.toml is used as it is.
+    let named = CameraConfig {
+        device: Some(PathBuf::from("/dev/video0")),
+    };
+    assert_eq!(named.device().unwrap(), Path::new("/dev/video0"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_camera_says_what_it_does_while_it_has_no_picture() {
+    let ready = CameraState::Ready {
+        name: "usbtv".into(),
+        format: "720x480 YUYV, interlaced".into(),
+    };
+    assert_eq!(CameraState::Missing.text(), "No camera connected");
+    // One it cannot use is none, as far as the page goes; the log says why.
+    assert_eq!(
+        CameraState::Failed("the camera offers no YUYV or UYVY picture, only MJPG".into()).text(),
+        "No camera connected"
+    );
+    // Starting, the page stays black until its first picture.
+    assert_eq!(ready.text(), "");
 }

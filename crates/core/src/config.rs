@@ -1,3 +1,4 @@
+use crate::services::camera::CameraConfig;
 use crate::services::carplay::CarPlayConfig;
 use crate::services::ibus::Button;
 use navbridge_common::{InputAction, VideoCodec, DEFAULT_SOCKET_PATH, MEDIA_DPI};
@@ -22,6 +23,7 @@ pub struct CoreConfig {
     pub ibus: IbusConfig,
     pub wireless: WirelessConfig,
     pub carplay: CarPlayConfig,
+    pub camera: CameraConfig,
 }
 impl Default for CoreConfig {
     fn default() -> Self {
@@ -35,6 +37,7 @@ impl Default for CoreConfig {
             ibus: Default::default(),
             wireless: Default::default(),
             carplay: Default::default(),
+            camera: Default::default(),
         }
     }
 }
@@ -341,6 +344,16 @@ mod tests {
         assert_eq!(c.carplay.mfi_bus, CarPlayConfig::default().mfi_bus);
         assert_eq!(c.carplay.mfi_addresses(), [0x10]);
         assert!(!c.carplay.enabled);
+        // No camera named: the first USB grabber, while Reverse is Camera.
+        assert_eq!(c.camera, CameraConfig::default());
+        assert_eq!(c.camera.device, None);
+        let c: CoreConfig =
+            toml::from_str("[camera]\ndevice = \"/dev/v4l/by-id/usb-grabber-video-index0\"")
+                .unwrap();
+        assert_eq!(
+            c.camera.device.as_deref(),
+            Some(Path::new("/dev/v4l/by-id/usb-grabber-video-index0"))
+        );
         // The shipped Wi-Fi is the Pi's own, on the channel used so far.
         assert_eq!(c.wireless, WirelessConfig::default());
         assert_eq!(
@@ -444,6 +457,8 @@ mod tests {
             // An address, not a host name: resolving one could stall startup.
             "[android_auto]\nhead_unit_server = \"phone:5277\"",
             "[wireless]\nchanel = 44",
+            // Settings' Reverse switches the camera, not core.toml.
+            "[camera]\nenabled = true",
         ] {
             assert!(toml::from_str::<CoreConfig>(typo).is_err(), "{typo}");
         }

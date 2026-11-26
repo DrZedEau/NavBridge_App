@@ -253,7 +253,13 @@ car clock (`ClientCommand::SetCarClock`), `TIME YYYY-MM-DD HH:MM:SS`, the Pi's
 local time when the line goes: the main loop checks that the clock is
 synchronized (`adjtimex`, as `timedatectl` does) and asks the service, which
 raises a flag that the reading thread sends on, between reads, while the port
-is open. The board's `TIME ...` and `ERROR ...` replies are logged. The board says
+is open. The board's `TIME ...` and `ERROR ...` replies are logged. And with
+Settings' Reverse on PDC (`IbusService::set_pdc`), while the state says
+reverse, the reading thread sends `IBUS SEND 1 3F03601B47` every 250 ms,
+shortening its read wait to keep time: the board puts that frame, from the
+diagnosis address, on the car's I-Bus, and the PDC (`60`) answers with `A0`
+and its eight distances, which the state keeps for 2 seconds
+(`VehicleSnapshot.pdc`). The board says
 which picture the screen shows, `RGB RPI` (NavBridge's) or `RGB NAV` (the
 factory navigation's), on opening and at each change; the
 state keeps the last one until the interface goes away, and buttons count only
@@ -279,24 +285,42 @@ when pressed, because Android acts on the release; they have no long press.
 
 Both use the same `app.slint`.
 
-## Reverse camera (prepared, not started yet)
+## Reverse
 
-`services/camera` captures a V4L2 device: a USB (UVC) camera, giving YUYV, or
-an analog camera through an ADV7280-M decoder on the CSI-2 port (the kernel's
-`adv7180` driver), giving UYVY fields. The device is opened and its format
-agreed as soon as it is there, and looked for again every 2 seconds while it
-is missing; it streams memory-mapped buffers only while the I-Bus reports
-reverse. Each picture is scaled through the projection's scaler
-(`services/frames.rs`) to the UI's frame size and replaces `camera.rgba`,
-beside `video.rgba` and in its format; the file is removed when reverse ends.
-Of an interlaced picture only the top field is shown: it holds the 240 lines
-the UI has, so no deinterlacer is needed and nothing combs.
+Settings' Reverse (`reverse_view` in settings.toml, `ClientCommand::SetReverseView`,
+`AppSnapshot.reverse_view`) chooses the reverse page: none, the camera or the
+PDC. The UI covers every screen with it while the snapshot says reverse and
+the view is not None.
 
-Still to do: `[camera]` in core.toml, the core starting the service and handing
-it the reverse state and the frame size, and the UI's reverse page showing
-`camera.rgba` (and the System page the camera's state). The capture path has
-not yet run on a camera; the V4L2 structures are checked against the kernel's
-ioctl numbers.
+`services/camera` captures a V4L2 device: a USB 2.0 grabber for an analog
+camera (UVC, or the kernel's `usbtv` or `stk1160`), giving YUYV or UYVY, or an
+analog camera through an ADV7280-M decoder on the CSI-2 port (the kernel's
+`adv7180` driver), giving UYVY fields. The main loop starts the service while
+the view is Camera, and drops it otherwise, with `[camera] device` from
+core.toml or, without one, the first `/dev/v4l/by-id/usb-*-video-index0`, and
+the projection's `FrameSize`, so that its frames follow the UI's size. The
+device is opened and its format agreed as soon as it is there, and looked for
+again every 2 seconds while it is missing; it streams memory-mapped buffers
+only while the I-Bus reports reverse, which the main loop passes on at each
+snapshot (a change of gear makes one at once). Each picture is scaled through
+the projection's scaler (`services/frames.rs`) to the UI's frame size and
+replaces `camera.rgba`, beside `video.rgba` and in its format; the file is
+removed when reverse ends. Of an interlaced picture only the top field is
+shown: it holds the 240 lines the UI has, so no deinterlacer is needed and
+nothing combs. The UI watches `camera.rgba` as it does the projection's
+frame, and until a picture comes shows `AppSnapshot.camera`: `No camera
+connected` while there is none it can use, nothing while one starts. The capture path has not yet run on a camera; the V4L2 structures are
+checked against the kernel's ioctl numbers.
+
+The PDC's page draws from `VehicleSnapshot.pdc` (see the I-Bus above), in
+the UI's `pdc.rs`: around each bumper four fields, ring sectors turning about
+a point inside the car so that the corner ones reach round its corners, and in
+each a band at its sensor's distance (150 cm at the field's edge), coloured by
+how close it is; none while the PDC does not answer. They go to Slint as SVG
+path commands in the page's pixels (`Path`, which the software renderer draws
+with the `software-renderer-path` feature). Over them, the car: an SVG seen
+from above, front to the left, `cars/default.svg` or frontend.toml's
+`pdc_car`, coloured with the theme's text colour (`colorize`).
 
 ## CarPlay (prepared, not started yet)
 

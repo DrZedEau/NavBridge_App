@@ -283,6 +283,9 @@ pub struct VehicleSnapshot {
     /// reported it.
     #[serde(default)]
     pub reverse: Option<bool>,
+    /// The park distance control's distances, while its module answers.
+    #[serde(default)]
+    pub pdc: Option<PdcDistances>,
 }
 
 /// The ignition key's position, as the instrument cluster reports it.
@@ -321,6 +324,35 @@ pub struct AppSnapshot {
     /// Settings' Set car clock give the car its time.
     #[serde(default)]
     pub clock_synced: bool,
+    /// Settings' Reverse: what the screen shows while the car is in reverse.
+    #[serde(default)]
+    pub reverse_view: ReverseView,
+    /// The reverse camera, while Reverse is Camera: what it does, as its page
+    /// says while it has no picture.
+    #[serde(default)]
+    pub camera: String,
+}
+
+/// What the screen shows while the car is in reverse, as Settings chose it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReverseView {
+    /// Nothing: the screen stays as it is.
+    #[default]
+    None,
+    /// The reverse camera, through a USB video grabber.
+    Camera,
+    /// The park distance control: the car, its sensors and their distances.
+    Pdc,
+}
+
+/// The park distance control's sensors as its module last gave them, left to
+/// right as seen from above the car, in its own units (centimetres, as far as
+/// is known); 255 where a sensor sees nothing.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct PdcDistances {
+    pub front: [u8; 4],
+    pub rear: [u8; 4],
 }
 
 /// The UI's colours: amber, blue or green on black.
@@ -494,6 +526,10 @@ pub enum ClientCommand {
     /// Gives the car's clock the Pi's local time, through the carrier board,
     /// which puts it on the I-Bus.
     SetCarClock,
+    /// What the screen shows while the car is in reverse.
+    SetReverseView {
+        view: ReverseView,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

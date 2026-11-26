@@ -4,11 +4,12 @@
 use std::io::{self, Read};
 use std::time::Instant;
 
-use crate::actions::release_navigation;
+use crate::actions::{release_navigation, reversing};
 use crate::state::{Commands, UiState};
 use crate::AppWindow;
 use navbridge_common::{
-    ClientCommand, TouchKind, MEDIA_HEIGHT, UI_HEIGHT, VIDEO_FRAME_HEADER_SIZE, VIDEO_FRAME_MAGIC,
+    ClientCommand, ReverseView, TouchKind, MEDIA_HEIGHT, UI_HEIGHT, VIDEO_FRAME_HEADER_SIZE,
+    VIDEO_FRAME_MAGIC,
 };
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
@@ -96,6 +97,39 @@ pub(crate) fn refresh_projection(ui: &AppWindow, state: &UiState) -> bool {
         Err(_) => {
             ui.set_video_active(false);
             ui.set_projection_frame(Image::default());
+            false
+        }
+    }
+}
+
+/// Shows the reverse camera's newest frame, while its page shows and the core
+/// publishes one; without one, the page says what the camera does. Returns
+/// whether a new frame went on screen.
+pub(crate) fn refresh_camera(ui: &AppWindow, state: &UiState) -> bool {
+    if !(reversing(state) && state.snapshot.reverse_view == ReverseView::Camera) {
+        if ui.get_camera_active() {
+            ui.set_camera_active(false);
+            ui.set_camera_frame(Image::default());
+        }
+        state.camera_sequence.set(None);
+        return false;
+    }
+    let previous = state.camera_sequence.get();
+    let result = std::fs::File::open(&state.camera_path)
+        .and_then(|mut file| read_projection(&mut file, previous, state.frame_size));
+    match result {
+        Ok(Some((sequence, pixels))) => {
+            state.camera_sequence.set(Some(sequence));
+            ui.set_camera_frame(Image::from_rgba8(pixels));
+            ui.set_camera_active(true);
+            true
+        }
+        Ok(None) => false,
+        // None yet, or none any more.
+        Err(_) => {
+            state.camera_sequence.set(None);
+            ui.set_camera_active(false);
+            ui.set_camera_frame(Image::default());
             false
         }
     }

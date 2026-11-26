@@ -14,9 +14,12 @@ use std::time::{Duration, Instant};
 
 use config::{CoreConfig, IbusConfig};
 use ipc::IpcServer;
-use navbridge_common::{video_frame_path, AppSnapshot, ClientCommand, ServerEvent};
+use navbridge_common::{
+    camera_frame_path, video_frame_path, AppSnapshot, ClientCommand, ReverseView, ServerEvent,
+};
 use services::android_auto::{CarBluetooth, ProjectionService};
 use services::audio::mixer::Gain;
+use services::camera::CameraService;
 use services::system::SystemService;
 use settings::{Settings, Unsaved};
 use tracing::{info, warn};
@@ -76,6 +79,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         auto_switch,
         ..config.ibus.clone()
     });
+    // Settings' Reverse: in reverse, the camera streams, or the PDC is asked
+    // for its distances, only for the view chosen. The camera's frames follow
+    // the UI's size, as the projection's do.
+    let mut reverse_view = settings.load().reverse_view;
+    ibus.set_pdc(reverse_view == ReverseView::Pdc);
+    let camera_frames = camera_frame_path(&config.socket_path);
+    let start_camera = |view: ReverseView| {
+        (view == ReverseView::Camera).then(|| {
+            CameraService::start(
+                config.camera.clone(),
+                camera_frames.clone(),
+                projection.frame_size(),
+            )
+        })
+    };
+    let mut camera = start_camera(reverse_view);
     // While bluez-alsa takes a phone's calls, they play in the car, at the
     // call volume Settings last chose.
     let calls = config.audio.enabled.then(|| {
@@ -170,6 +189,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         warn!("the board is not connected: the car's clock stays as it is");
                     }
                 }
+                // The camera starts or stops with its view, at once.
+                ClientCommand::SetReverseView { view } => {
+                    info!(?view, "the screen in reverse");
+                    reverse_view = view;
+                    settings.update(|saved| saved.reverse_view = view);
+                    ibus.set_pdc(view == ReverseView::Pdc);
+                    if (view == ReverseView::Camera) != camera.is_some() {
+                        camera = start_camera(view);
+                    }
+                    next_snapshot = Instant::now();
+                }
                 // For the next start: the picture shown now stays.
                 ClientCommand::SetAutoSwitch { enabled } => {
                     info!(enabled, "automatic switch to NavBridge's picture at start");
@@ -239,6 +269,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             bluetooth.update(wireless.enabled, wireless.hotspot, session);
             let vehicle = ibus.snapshot();
             projection.set_vehicle(&vehicle);
+            // A change of gear makes a snapshot at once, so the camera starts
+            // within a picture or two.
+            if let Some(camera) = &camera {
+                camera.set_reverse(vehicle.reverse == Some(true));
+            }
             // The ignition off (for long enough): the Pi shuts down, which
             // stops this core first.
             if !powering_off && ibus.shutdown_due() {
@@ -261,6 +296,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 theme,
                 auto_switch,
                 clock_synced: services::ibus::clock_synced(),
+                reverse_view,
+                camera: camera
+                    .as_ref()
+                    .map(|camera| camera.state().text())
+                    .unwrap_or_default(),
             };
             server.broadcast_snapshot(snapshot);
 

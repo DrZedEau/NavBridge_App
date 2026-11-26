@@ -1,10 +1,13 @@
 //! The car's I-Bus, through the carrier board's microcontroller, which passes
 //! on each frame it hears as a line on its USB serial port. The core sends no
-//! frame towards the car itself; the board gets two commands. With Settings'
+//! frame towards the car itself; the board gets three commands. With Settings'
 //! Automatic switch on, "RGB RPI", for NavBridge's picture, the first time its
-//! port opens after the core starts. And at Settings' Set car clock, the Pi's
+//! port opens after the core starts. At Settings' Set car clock, the Pi's
 //! local date and time, "TIME 2026-11-26 19:45:30", which the board's firmware
-//! puts on the car's I-Bus for its clock.
+//! puts on the car's I-Bus for its clock. And with Settings' Reverse on PDC,
+//! while the car is in reverse, "IBUS SEND 1 3F03601B47" four times a second:
+//! the board puts that frame on the car's I-Bus, asking the PDC for its
+//! distances, as BlueBus does, and its answer is read as any frame.
 //!
 //! The car's buttons become UI inputs, as from keys, but only while the board
 //! says the display shows NavBridge's picture ("RGB RPI"). While it shows the
@@ -21,7 +24,7 @@ use crate::config::IbusConfig;
 use crate::services::events::{self, EventReceiver, EventSender};
 pub use frame::Button;
 use frame::{Phase, Picture, Press, Reading};
-use navbridge_common::{Ignition, InputAction, VehicleSnapshot};
+use navbridge_common::{Ignition, InputAction, PdcDistances, VehicleSnapshot};
 use std::{
     collections::{BTreeMap, HashSet},
     io,
@@ -44,6 +47,11 @@ const SILENCE: Duration = Duration::from_secs(10);
 const SPEED_EXPIRY: Duration = Duration::from_secs(10);
 /// How often an interface that is missing or went away is opened again.
 const RETRY: Duration = Duration::from_secs(2);
+/// How often the PDC is asked for its distances while they are shown, as
+/// BlueBus asks it.
+const PDC_INTERVAL: Duration = Duration::from_millis(250);
+/// The PDC's distances are current for this long after its answer.
+const PDC_EXPIRY: Duration = Duration::from_secs(2);
 /// The longest the thread waits for bytes before checking whether to stop.
 const READ_WAIT: Duration = Duration::from_millis(500);
 /// A longer line is not one of the board's.
@@ -72,6 +80,15 @@ pub struct Heard {
     pub changed: bool,
 }
 
+/// What the main loop asks of the I-Bus thread.
+struct Flags {
+    /// Set the car's clock, once.
+    clock: Arc<AtomicBool>,
+    /// Ask the PDC for its distances while in reverse.
+    pdc: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+}
+
 /// The car's buttons, and the channel to the main loop.
 struct Buttons {
     bindings: BTreeMap<Button, InputAction>,
@@ -86,6 +103,9 @@ pub struct IbusService {
     /// Settings asked to set the car's clock, which the I-Bus thread does as
     /// soon as it can.
     clock: Arc<AtomicBool>,
+    /// Settings' Reverse is PDC: in reverse, the PDC is asked for its
+    /// distances.
+    pdc: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
@@ -94,6 +114,7 @@ impl IbusService {
     pub fn start(config: IbusConfig) -> Self {
         let state = Arc::new(Mutex::new(State::default()));
         let clock = Arc::new(AtomicBool::new(false));
+        let pdc = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         let (sender, events) = events::channel().expect("create the I-Bus event channel");
         let shutdown_delay = config
@@ -102,7 +123,12 @@ impl IbusService {
         state.lock().unwrap().shutdown_delay = shutdown_delay;
         let worker = if config.enabled {
             state.lock().unwrap().problem = Some("Opening the interface".into());
-            let (shared, asked, stopped) = (state.clone(), clock.clone(), stop.clone());
+            let shared = state.clone();
+            let flags = Flags {
+                clock: clock.clone(),
+                pdc: pdc.clone(),
+                stop: stop.clone(),
+            };
             let device = PathBuf::from(config.device);
             let buttons = Buttons {
                 bindings: config.buttons,
@@ -111,7 +137,7 @@ impl IbusService {
             let auto_switch = config.auto_switch;
             let worker = thread::Builder::new()
                 .name("ibus".into())
-                .spawn(move || run(&device, &shared, &asked, &stopped, &buttons, auto_switch))
+                .spawn(move || run(&device, &shared, &flags, &buttons, auto_switch))
                 .expect("start the I-Bus thread");
             Some(worker)
         } else {
@@ -123,9 +149,16 @@ impl IbusService {
             events,
             shutdown_delay,
             clock,
+            pdc,
             stop,
             worker,
         }
+    }
+
+    /// Whether the PDC is asked for its distances, four times a second while
+    /// the car is in reverse: while Settings' Reverse is PDC.
+    pub fn set_pdc(&self, on: bool) {
+        self.pdc.store(on, Ordering::Relaxed);
     }
 
     pub fn snapshot(&self) -> VehicleSnapshot {
@@ -186,15 +219,16 @@ impl Drop for IbusService {
 /// Keeps the interface open, opening it again whenever it is missing or goes
 /// away, until the core stops. With `auto_switch`, the first time it opens,
 /// asks the board for NavBridge's picture; later openings leave the picture
-/// as it is. While it is open, sets the car's clock when `clock` asks.
+/// as it is. While it is open, does what `flags` ask: sets the car's clock,
+/// and asks the PDC for its distances.
 fn run(
     device: &Path,
     state: &Mutex<State>,
-    clock: &AtomicBool,
-    stop: &AtomicBool,
+    flags: &Flags,
     buttons: &Buttons,
     mut auto_switch: bool,
 ) {
+    let stop = &flags.stop;
     let mut reported: Option<String> = None;
     let mut undecoded = HashSet::new();
     while !stop.load(Ordering::Relaxed) {
@@ -202,7 +236,7 @@ fn run(
             Ok(mut port) => {
                 info!(device = %device.display(), "reading the I-Bus");
                 // Only asked while it is open, as now.
-                clock.store(false, Ordering::Relaxed);
+                flags.clock.store(false, Ordering::Relaxed);
                 state.lock().unwrap().opened();
                 // The board replies with the picture's line, as at each change.
                 if auto_switch {
@@ -215,7 +249,7 @@ fn run(
                         Err(e) => warn!(%e, "could not ask the board for NavBridge's picture"),
                     }
                 }
-                let Some(e) = listen(&mut port, state, clock, stop, &mut undecoded, buttons) else {
+                let Some(e) = listen(&mut port, state, flags, &mut undecoded, buttons) else {
                     return;
                 };
                 warn!(%e, "I-Bus interface lost");
@@ -248,27 +282,51 @@ fn unavailable(e: &io::Error) -> String {
 }
 
 /// Reads lines until the interface goes away, which returns why, or the core
-/// stops, and sets the car's clock when `clock` asks.
+/// stops, and does what `flags` ask: sets the car's clock, and in reverse
+/// asks the PDC for its distances through the board, which puts the question
+/// on the car's I-Bus.
 fn listen(
     port: &mut serial::Port,
     state: &Mutex<State>,
-    clock: &AtomicBool,
-    stop: &AtomicBool,
+    flags: &Flags,
     undecoded: &mut HashSet<(u8, u8, u8)>,
     buttons: &Buttons,
 ) -> Option<io::Error> {
     let mut pending = Vec::new();
     let mut chunk = [0u8; 1024];
-    while !stop.load(Ordering::Relaxed) {
+    let question = format!("IBUS SEND 1 {}", frame::pdc_question());
+    let mut asking = false;
+    let mut ask_at = Instant::now();
+    while !flags.stop.load(Ordering::Relaxed) {
         // The time as it is now, not when Settings asked.
-        if clock.swap(false, Ordering::Relaxed) {
+        if flags.clock.swap(false, Ordering::Relaxed) {
             let command = clock_command(&local_time());
             match port.send(&command) {
                 Ok(()) => info!(%command, "asked the board to set the car's clock"),
                 Err(e) => warn!(%e, "could not ask the board to set the car's clock"),
             }
         }
-        let n = match port.read(&mut chunk, READ_WAIT) {
+        let ask = flags.pdc.load(Ordering::Relaxed) && state.lock().unwrap().reverse == Some(true);
+        if ask != asking {
+            asking = ask;
+            if ask {
+                info!(%question, "asking the PDC for its distances");
+            } else {
+                info!("no longer asking the PDC");
+            }
+        }
+        let mut wait = READ_WAIT;
+        if ask {
+            let now = Instant::now();
+            if now >= ask_at {
+                if let Err(e) = port.send(&question) {
+                    warn!(%e, "could not ask the PDC for its distances");
+                }
+                ask_at = now + PDC_INTERVAL;
+            }
+            wait = wait.min(ask_at.saturating_duration_since(Instant::now()));
+        }
+        let n = match port.read(&mut chunk, wait) {
             Ok(n) => n,
             Err(e) => return Some(e),
         };
@@ -443,6 +501,8 @@ struct State {
     reverse: Option<bool>,
     /// The light module says so when it changes: it holds until then.
     low_beam: Option<bool>,
+    /// The PDC's last answer, and when it came.
+    pdc: Option<(PdcDistances, Instant)>,
 }
 
 impl State {
@@ -508,6 +568,10 @@ impl State {
                 pulled || shifted
             }
             Some(Reading::LowBeam(on)) => self.low_beam.replace(on) != Some(on),
+            Some(Reading::Pdc(distances)) => self
+                .pdc
+                .replace((distances, now))
+                .is_none_or(|(old, _)| old != distances),
             None => false,
         }
     }
@@ -547,6 +611,10 @@ impl State {
         vehicle.handbrake = self.handbrake;
         vehicle.reverse = self.reverse;
         vehicle.low_beam = self.low_beam;
+        vehicle.pdc = self
+            .pdc
+            .filter(|&(_, at)| recent(at, PDC_EXPIRY))
+            .map(|(distances, _)| distances);
         vehicle
     }
 }

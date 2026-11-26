@@ -6,11 +6,31 @@
 //!
 //! The microcontroller also says which picture the display shows: "RGB RPI"
 //! or "RGB NAV", as soon as NavBridge opens its port, then at each change.
-use navbridge_common::Ignition;
+use navbridge_common::{Ignition, PdcDistances};
 use serde::Deserialize;
 
 /// The instrument cluster (IKE), which reports speed, temperatures and more.
 const CLUSTER: u8 = 0x80;
+/// The park distance control (PDC), which gives its sensors' distances when
+/// asked.
+const PDC: u8 = 0x60;
+/// The diagnosis address, from which the PDC is asked for its distances.
+const DIAGNOSIS: u8 = 0x3F;
+/// The PDC's question and answer: its distances.
+const PDC_ASK: u8 = 0x1B;
+const PDC_DISTANCES: u8 = 0xA0;
+
+/// The frame that asks the PDC for its distances, as BlueBus asks: from the
+/// diagnosis address, `3F 03 60 1B` and its checksum.
+pub fn pdc_question() -> String {
+    let frame = [DIAGNOSIS, 0x03, PDC, PDC_ASK];
+    let checksum = frame.iter().fold(0, |sum, byte| sum ^ byte);
+    frame
+        .iter()
+        .chain([&checksum])
+        .map(|byte| format!("{byte:02X}"))
+        .collect()
+}
 /// The light control module (LCM), which reports the lamps.
 const LIGHTS: u8 = 0xD0;
 /// The board monitor's panel (BMBT): radio presets, arrows, knob, keys.
@@ -52,6 +72,8 @@ pub enum Reading {
     },
     /// The headlights' low beam is on, from the light module's lamp status.
     LowBeam(bool),
+    /// The park distance control's answer: its sensors' distances.
+    Pdc(PdcDistances),
 }
 
 /// The picture the display shows, which the microcontroller switches: the
@@ -164,6 +186,15 @@ pub fn decode(frame: &Frame) -> Option<Reading> {
         // Sent at each change and every 30 seconds while lamps are on. Its
         // first byte: 0x01 parking lights, 0x02 low beam, 0x04 high beam.
         (LIGHTS, &[0x5B, lamps, ..]) => Some(Reading::LowBeam(lamps & 0x02 != 0)),
+        // The PDC's distances, after its first data byte, as BlueBus reads
+        // them: rear left, rear right, rear centre left, rear centre right,
+        // front left, front right, front centre left, front centre right.
+        (PDC, &[PDC_DISTANCES, _, rl, rr, rcl, rcr, fl, fr, fcl, fcr, ..]) => {
+            Some(Reading::Pdc(PdcDistances {
+                front: [fl, fcl, fcr, fr],
+                rear: [rl, rcl, rcr, rr],
+            }))
+        }
         _ => None,
     }
 }

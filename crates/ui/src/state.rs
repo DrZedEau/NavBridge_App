@@ -7,8 +7,8 @@ use std::time::Instant;
 use crate::settings_page::SettingsPage;
 
 use navbridge_common::{
-    video_frame_path, AppSnapshot, AspectRatio, ClientCommand, NavigationKey, DEFAULT_SOCKET_PATH,
-    UI_HEIGHT, UI_WIDTH, UI_WIDTH_4_3,
+    camera_frame_path, video_frame_path, AppSnapshot, AspectRatio, ClientCommand, NavigationKey,
+    DEFAULT_SOCKET_PATH, UI_HEIGHT, UI_WIDTH, UI_WIDTH_4_3,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +64,9 @@ pub(crate) struct UiState {
     pub(crate) frame_size: (u32, u32),
     /// The core's projection frames, beside its socket.
     pub(crate) frame_path: PathBuf,
+    /// The reverse camera's frames, beside them, and the last one shown.
+    pub(crate) camera_path: PathBuf,
+    pub(crate) camera_sequence: std::cell::Cell<Option<u64>>,
     /// Where a finger or the mouse holds the projection, in Android Auto's
     /// pixels, and when it last moved there.
     pub(crate) touch: Option<(u32, u32)>,
@@ -89,6 +92,8 @@ impl Default for UiState {
             video_sequence: std::cell::Cell::new(None),
             frame_size: (UI_WIDTH, UI_HEIGHT),
             frame_path: video_frame_path(DEFAULT_SOCKET_PATH),
+            camera_path: camera_frame_path(DEFAULT_SOCKET_PATH),
+            camera_sequence: std::cell::Cell::new(None),
             touch: None,
             touch_moved_at: None,
         }

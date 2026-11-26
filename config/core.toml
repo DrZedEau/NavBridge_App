@@ -159,3 +159,11 @@ mfi_bus = "/dev/i2c-10"
 # Its address on the bus, 0x08 to 0x77: 0x10 on this board. Left out, the core
 # tries 0x10, then 0x11, the two its address pin can set.
 mfi_address = 0x10
+
+# The reverse camera, which the core runs while Settings' Reverse is Camera:
+# a USB 2.0 video grabber for an analog camera, giving YUYV or UYVY.
+[camera]
+# Left out, the first USB capture device, /dev/v4l/by-id/usb-*-video-index0,
+# whichever port it is on. Name one to choose among several, or an analog
+# decoder on the CSI-2 port as its /dev/videoN.
+# device = "/dev/v4l/by-id/usb-fushicai_usbtv007_300000000002-video-index0"

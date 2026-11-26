@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -17,6 +17,10 @@ pub struct UiConfig {
     /// 1 for the panel's own size; 2 draws the UI twice as large on a PC, with
     /// Android Auto's video at its full size.
     pub scale: u32,
+    /// The car the PDC's page draws, for another model than the built-in
+    /// drawing's: an SVG (or PNG) seen from above, front to the left, whose
+    /// lines the page colours in the theme's colour.
+    pub pdc_car: Option<PathBuf>,
 }
 
 impl Default for UiConfig {
@@ -27,6 +31,7 @@ impl Default for UiConfig {
             reconnect_ms: 1_000,
             width: UI_WIDTH,
             scale: 1,
+            pdc_car: None,
         }
     }
 }

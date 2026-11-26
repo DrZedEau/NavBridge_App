@@ -10,3 +10,7 @@ width = 400
 # its full size, for testing in a PC window (./scripts/run_desktop.sh --800x480
 # or --640x480).
 scale = 1
+# The car the PDC's page draws in reverse, seen from above with the front to
+# the left, for another model than the built-in drawing: an SVG whose lines the
+# page colours in the theme's colour, such as one traced from a blueprint.
+# pdc_car = "/opt/navbridge/config/car.svg"

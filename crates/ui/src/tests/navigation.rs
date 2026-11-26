@@ -4,7 +4,9 @@ use std::time::Instant;
 use crate::config::KeyboardConfig;
 use crate::input::{KeyAction, KeyMap};
 use crate::{actions::*, projection::*, render::*, settings_page::*, state::*, LedState};
-use navbridge_common::{AppSnapshot, ClientCommand, NavigationKey, TouchKind, VideoCodec};
+use navbridge_common::{
+    AppSnapshot, ClientCommand, NavigationKey, ReverseView, TouchKind, VideoCodec,
+};
 
 fn connected_projection() -> UiState {
     let mut state = UiState {
@@ -898,7 +900,7 @@ fn each_settings_page_has_its_rows_in_the_keys_order() {
             ("Wireless", vec![Hotspot, DefaultPhone, Disconnect]),
             ("Audio", vec![Volume, CallVolume, Microphone]),
             ("Video", vec![Dpi, Codec]),
-            ("IBUS Integration", vec![AutoSwitch, CarClock]),
+            ("IBUS Integration", vec![AutoSwitch, Reverse, CarClock]),
         ]
     );
     // Every row is on the page it names, and on no other.
@@ -1026,6 +1028,9 @@ fn reverse_gear_covers_every_screen_and_takes_its_keys() {
         ..UiState::default()
     };
     state.snapshot.vehicle.reverse = Some(true);
+    // With Settings' Reverse on None, the screen stays as it is.
+    assert!(!reversing(&state));
+    state.snapshot.reverse_view = ReverseView::Pdc;
     assert!(reversing(&state));
     let press = |state: &mut UiState, action| handle_action(state, action, &tx);
     // The screen beneath takes no keys...
@@ -1051,6 +1056,58 @@ fn reverse_gear_covers_every_screen_and_takes_its_keys() {
     state.snapshot.vehicle.reverse = Some(true);
     state.core_connected = false;
     assert!(!reversing(&state));
+}
+
+#[test]
+fn reverse_steps_through_none_camera_and_pdc() {
+    let (tx, rx) = mpsc::channel();
+    let mut state = UiState {
+        screen: Screen::Settings,
+        core_connected: true,
+        ..UiState::default()
+    };
+    // Between the automatic switch and Set car clock; None at first.
+    assert_eq!(page(Setting::Reverse), SettingsPage::Ibus);
+    assert_eq!(
+        setting_text(&state, Setting::Reverse),
+        ("Reverse", "None".into())
+    );
+    open_settings_page(&mut state, SettingsPage::Ibus);
+    let row = place(Setting::Reverse);
+    // A tap steps on at once.
+    tap_setting(&mut state, row, 0, &tx);
+    assert_eq!(selected_setting(&state), Setting::Reverse);
+    assert!(!state.settings_editing, "a tap changes it at once");
+    assert_eq!(setting_text(&state, Setting::Reverse).1, "Camera");
+    // Enter opens it; then Right steps on and Left back, round the ends.
+    let press = |state: &mut UiState, action| handle_key_event(state, action, true, false, &tx);
+    press(&mut state, KeyAction::Select);
+    assert!(state.settings_editing);
+    press(&mut state, KeyAction::Right);
+    assert_eq!(setting_text(&state, Setting::Reverse).1, "PDC");
+    press(&mut state, KeyAction::Right);
+    press(&mut state, KeyAction::Left);
+    assert!(!repeats(&state, KeyAction::Left));
+    let chosen: Vec<_> = rx
+        .try_iter()
+        .map(|command| match command {
+            ClientCommand::SetReverseView { view } => view,
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        chosen,
+        [
+            ReverseView::Camera,
+            ReverseView::Pdc,
+            ReverseView::None,
+            ReverseView::Pdc
+        ]
+    );
+    // Without the core, it does nothing.
+    state.core_connected = false;
+    tap_setting(&mut state, row, 0, &tx);
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]

@@ -1,5 +1,6 @@
+use crate::pdc::{self, PDC_NOTHING};
 use crate::render::*;
-use navbridge_common::VehicleSnapshot;
+use navbridge_common::{PdcDistances, VehicleSnapshot};
 
 #[test]
 fn the_ibus_page_shows_readings_and_what_is_missing() {
@@ -18,6 +19,7 @@ fn the_ibus_page_shows_readings_and_what_is_missing() {
         handbrake: Some(true),
         low_beam: Some(true),
         reverse: Some(false),
+        pdc: None,
     };
     assert_eq!(
         vehicle_status(&vehicle, true),
@@ -43,4 +45,88 @@ fn the_ibus_page_shows_readings_and_what_is_missing() {
     assert_eq!(consumption(unknown.consumption_dl), "n/a");
     // Without the core, nothing is known about the car.
     assert_eq!(vehicle_status(&vehicle, false), "Unavailable");
+}
+
+#[test]
+fn the_pdcs_bands_are_coloured_by_distance() {
+    // Nothing seen, far, near, close.
+    assert_eq!(pdc::level(PDC_NOTHING), 0);
+    assert_eq!([150, 60, 59, 30, 29, 0].map(pdc::level), [1, 1, 2, 2, 3, 3]);
+}
+
+/// The points a path's commands go through, in order: an arc's radii and
+/// flags are not points.
+fn points(commands: &str) -> Vec<(f32, f32)> {
+    fn number(words: &mut std::str::SplitWhitespace<'_>) -> f32 {
+        words.next().unwrap().parse().unwrap()
+    }
+    let mut words = commands.split_whitespace();
+    let mut points = Vec::new();
+    while let Some(command) = words.next() {
+        match command {
+            "M" | "L" => points.push((number(&mut words), number(&mut words))),
+            "A" => {
+                for _ in 0..5 {
+                    number(&mut words);
+                }
+                points.push((number(&mut words), number(&mut words)));
+            }
+            "Z" => {}
+            other => panic!("unexpected {other:?} in {commands}"),
+        }
+    }
+    points
+}
+
+#[test]
+fn the_pdcs_fields_show_only_while_it_answers_with_a_band_per_object() {
+    // Silent, nothing: no field to look like a clear road.
+    assert!(pdc::zones(400, None).is_empty());
+    let distances = PdcDistances {
+        front: [PDC_NOTHING, 120, 95, PDC_NOTHING],
+        rear: [45, 28, 64, PDC_NOTHING],
+    };
+    let zones = pdc::zones(400, Some(distances));
+    let levels: Vec<i32> = zones.iter().map(|zone| zone.level).collect();
+    // Eight fields, then a band for each sensor that sees something, front
+    // then rear, each coloured by its distance.
+    assert_eq!(levels, [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 3, 1]);
+    for zone in &zones {
+        assert!(zone.commands.starts_with("M ") && zone.commands.ends_with(" Z"));
+    }
+    // The rear centre left field, under the car's right half: the car's left
+    // side is at the bottom of the page, as its front is to the left. Its
+    // band, 28 cm away, is nearer the car than the 64 cm one beside it.
+    let first_point = |index: usize| points(&zones[index].commands)[0];
+    let (x, y) = first_point(5);
+    assert!(x > 200.0 && y >= 120.0, "{x} {y}");
+    let distance_from_rear_centre = |index: usize| {
+        let (x, y) = first_point(index);
+        let car = pdc::car_box(400);
+        let centre_x = car.x + car.width - car.height * 0.6;
+        ((x - centre_x).powi(2) + (y - 120.0).powi(2)).sqrt()
+    };
+    assert!(distance_from_rear_centre(11) < distance_from_rear_centre(12));
+    // Every shape stays on the page, at either width.
+    for width in [400, 320] {
+        for zone in pdc::zones(width, Some(distances)) {
+            for (x, y) in points(&zone.commands) {
+                assert!(
+                    (0.0..=width as f32).contains(&x) && (0.0..=240.0).contains(&y),
+                    "{width}: {}",
+                    zone.commands
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sector_is_a_closed_ring_piece() {
+    let path = pdc::sector((100.0, 100.0), 10.0, 20.0, 0.0, 90.0);
+    assert_eq!(
+        path,
+        "M 110.0 100.0 L 120.0 100.0 A 20.0 20.0 0 0 1 100.0 120.0 \
+         L 100.0 110.0 A 10.0 10.0 0 0 0 110.0 100.0 Z"
+    );
 }

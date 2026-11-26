@@ -58,6 +58,9 @@ export global Palette {
     out property <color> led-on: #3ddc4a;
     out property <color> led-waiting: #ff9f0a;
     out property <color> led-off: #ff3b30;
+    // The PDC's far bands; near ones are orange, close ones red, as the
+    // lights are.
+    out property <color> pdc-far: #ffd60a;
 }
 
 // Green: active; orange: present but not ready (a GNSS receiver without a fix);
@@ -73,6 +76,22 @@ export struct SettingsRow {
     // A switch in place of the value, on or off.
     toggle: bool,
     on: bool,
+}
+
+// A shape of the PDC's page, as SVG path commands in the page's pixels: a
+// sensor's field (0), or its band where it sees something, far (1), near (2)
+// or close (3).
+export struct PdcZone {
+    commands: string,
+    level: int,
+}
+
+// Where the PDC's page draws the car, in the page's pixels.
+export struct PdcCarBox {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
 }
 
 // An on/off switch without text: on, its track is filled and its knob is
@@ -302,8 +321,21 @@ export component AppWindow inherits Window {
     in property <bool> pairing-request: false;
     in property <string> pairing-device: "";
     in property <string> pairing-code: "";
-    // The car is in reverse: the reverse camera shows over every screen.
+    // The car is in reverse, and Settings' Reverse shows a page over every
+    // screen: the camera's, else the PDC's.
     in property <bool> reversing: false;
+    in property <bool> reverse-camera: false;
+    // The camera's picture, while it has one, else what it does.
+    in property <image> camera-frame;
+    in property <bool> camera-active: false;
+    in property <string> camera-status: "";
+    // The PDC's page: its sensors' fields and bands, none while it does not
+    // answer, and the car, a drawing seen from above, front to the left,
+    // whose lines take the theme's colour: frontend.toml's pdc_car, else this
+    // one.
+    in property <[PdcZone]> pdc-zones;
+    in property <PdcCarBox> pdc-car-box;
+    in property <image> pdc-car: @image-url("cars/default.svg");
     in property <string> cpu-usage: "n/a";
     in property <string> ram-usage: "n/a";
     in property <string> cpu-temperature: "n/a";
@@ -357,6 +389,8 @@ export component AppWindow inherits Window {
     callback projection-touch(int, length, length);
     // Invoked from Rust when the core has published a new projection frame.
     callback frame-ready();
+    // And a new reverse camera frame.
+    callback camera-ready();
     // Invoked from Rust when messages from the core are waiting.
     callback core-message();
 
@@ -811,29 +845,50 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Reverse gear: the reverse camera, until the board that takes one, a
-    // placeholder. Drawn last, over every screen and the pairing code.
+    // Reverse gear, as Settings' Reverse chose: the camera, or the PDC's car
+    // and sensors. Drawn last, over every screen and the pairing code.
     if root.reversing: Rectangle {
         x: 0px; y: 0px; width: root.page-width; height: 240px;
         background: Palette.background;
         // Taps reach nothing beneath.
         TouchArea { }
-        Text {
-            x: 12px; y: 6px; width: root.page-width - 24px; height: 26px;
-            text: "REVERSE";
-            color: Palette.accent; font-size: 20px; font-weight: 700;
-            vertical-alignment: center;
+        // The camera's picture, the whole screen.
+        if root.reverse-camera && root.camera-active: Image {
+            x: 0px; y: 0px; width: root.page-width; height: 240px;
+            source: root.camera-frame;
         }
-        Rectangle {
-            x: 12px; y: 38px; width: root.page-width - 24px; height: 1px;
-            background: Palette.border;
-        }
-        Text {
-            x: 12px; y: 39px; width: root.page-width - 24px; height: 201px;
-            text: "No reverse camera function yet";
+        // Until it has one: "No camera connected" when there is none it can
+        // use, else black while it starts.
+        if root.reverse-camera && !root.camera-active: Text {
+            x: 12px; y: 0px; width: root.page-width - 24px; height: 240px;
+            text: root.camera-status;
             color: Palette.text; font-size: 17px; font-weight: 700;
             horizontal-alignment: center; vertical-alignment: center;
             wrap: word-wrap;
+        }
+        // The PDC: around each bumper, its sensors' fields, with a band
+        // where one sees something, nearer the car the closer it is; then
+        // the car, seen from above, front to the left, in the theme's colour.
+        // No fields while the PDC does not answer, so that it never looks
+        // like a clear road.
+        if !root.reverse-camera: Rectangle {
+            x: 0px; y: 0px; width: root.page-width; height: 240px;
+            for zone in root.pdc-zones: Path {
+                x: 0px; y: 0px; width: root.page-width; height: 240px;
+                viewbox-width: root.page-width / 1px;
+                viewbox-height: 240;
+                commands: zone.commands;
+                fill: zone.level == 3 ? Palette.led-off
+                    : zone.level == 2 ? Palette.led-waiting
+                    : zone.level == 1 ? Palette.pdc-far : Palette.selected-surface;
+            }
+            Image {
+                x: root.pdc-car-box.x; y: root.pdc-car-box.y;
+                width: root.pdc-car-box.width; height: root.pdc-car-box.height;
+                source: root.pdc-car;
+                image-fit: contain;
+                colorize: Palette.text;
+            }
         }
     }
 }

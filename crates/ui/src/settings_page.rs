@@ -2,7 +2,7 @@
 //! changing one sends the core.
 
 use crate::state::UiState;
-use navbridge_common::{AspectRatio, ClientCommand, VideoCodec, CALL_VOLUME_DB};
+use navbridge_common::{AspectRatio, ClientCommand, ReverseView, VideoCodec, CALL_VOLUME_DB};
 
 /// The projection DPIs Settings offers.
 pub(crate) const DPI_CHOICES: [u32; 2] = [160, 140];
@@ -66,6 +66,8 @@ pub(crate) enum Setting {
     AspectRatio,
     /// Whether the core asks the board for NavBridge's picture when it starts.
     AutoSwitch,
+    /// What the screen shows in reverse: nothing, the camera or the PDC.
+    Reverse,
     /// Gives the car's clock the Pi's time, through the board.
     CarClock,
     Dpi,
@@ -78,7 +80,7 @@ pub(crate) enum Setting {
 }
 
 /// Every row, page by page in the list's order.
-pub(crate) const SETTINGS: [Setting; 12] = [
+pub(crate) const SETTINGS: [Setting; 13] = [
     Setting::Theme,
     Setting::AspectRatio,
     Setting::Hotspot,
@@ -90,8 +92,13 @@ pub(crate) const SETTINGS: [Setting; 12] = [
     Setting::Dpi,
     Setting::Codec,
     Setting::AutoSwitch,
+    Setting::Reverse,
     Setting::CarClock,
 ];
+
+/// The views Settings' Reverse offers, in the order it steps through them.
+pub(crate) const REVERSE_VIEWS: [ReverseView; 3] =
+    [ReverseView::None, ReverseView::Camera, ReverseView::Pdc];
 
 /// How long Set car clock reads "Sent" after a press.
 const CAR_CLOCK_SENT: std::time::Duration = std::time::Duration::from_secs(3);
@@ -243,6 +250,17 @@ pub(crate) fn change_setting(
             let _ = commands.send(ClientCommand::SetAutoSwitch { enabled });
             snapshot.auto_switch = enabled;
         }
+        // The next view, or the one before; past either end, round again.
+        Setting::Reverse => {
+            let n = REVERSE_VIEWS.len();
+            let i = REVERSE_VIEWS
+                .iter()
+                .position(|&v| v == snapshot.reverse_view)
+                .unwrap_or(0);
+            let view = REVERSE_VIEWS[if up { i + 1 } else { i + n - 1 } % n];
+            let _ = commands.send(ClientCommand::SetReverseView { view });
+            snapshot.reverse_view = view;
+        }
         // Only with the board connected and the Pi's clock synchronized, as
         // the core checks too.
         Setting::CarClock => {
@@ -312,7 +330,7 @@ pub(crate) fn page(row: Setting) -> SettingsPage {
         Setting::Hotspot | Setting::DefaultPhone | Setting::Disconnect => SettingsPage::Wireless,
         Setting::Volume | Setting::CallVolume | Setting::Microphone => SettingsPage::Audio,
         Setting::Dpi | Setting::Codec => SettingsPage::Video,
-        Setting::AutoSwitch | Setting::CarClock => SettingsPage::Ibus,
+        Setting::AutoSwitch | Setting::Reverse | Setting::CarClock => SettingsPage::Ibus,
     }
 }
 
@@ -392,6 +410,15 @@ pub(crate) fn setting_text(state: &UiState, row: Setting) -> (&'static str, Stri
         ),
         Setting::AspectRatio => ("Aspect ratio", state.aspect_ratio().name().into()),
         Setting::AutoSwitch => ("Automatic switch", String::new()),
+        Setting::Reverse => (
+            "Reverse",
+            match snapshot.reverse_view {
+                ReverseView::None => "None",
+                ReverseView::Camera => "Camera",
+                ReverseView::Pdc => "PDC",
+            }
+            .into(),
+        ),
         Setting::CarClock => ("Set car clock", car_clock_value(state)),
     }
 }

@@ -5,8 +5,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::pdc::PDC_NOTHING;
 use crate::{render::*, settings_page::*, state::*, AppWindow};
-use navbridge_common::{StreamFormat, VehicleSnapshot, UI_HEIGHT, UI_WIDTH, UI_WIDTH_4_3};
+use navbridge_common::{
+    ReverseView, StreamFormat, VehicleSnapshot, UI_HEIGHT, UI_WIDTH, UI_WIDTH_4_3,
+};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::ComponentHandle;
@@ -107,9 +110,16 @@ fn preview() {
         handbrake: Some(false),
         low_beam: Some(false),
         reverse: Some(false),
+        // Something close behind on the left, a wall further back, and a
+        // post ahead.
+        pdc: Some(navbridge_common::PdcDistances {
+            front: [PDC_NOTHING, 120, 95, PDC_NOTHING],
+            rear: [45, 28, 64, PDC_NOTHING],
+        }),
     };
     // The Pi's clock is synchronized: Set car clock shows the time it gives.
     snapshot.clock_synced = true;
+    snapshot.camera = "No camera connected".into();
     for (name, screen, page) in [
         // Each Phone page follows another screen, so that its switch is
         // drawn as it ends up, not as its animation starts.
@@ -133,6 +143,7 @@ fn preview() {
         ("settings-green", Screen::Settings, 0),
         ("menu-green", Screen::Menu, 0),
         ("reverse", Screen::Phone, 0),
+        ("reverse-camera", Screen::Phone, 0),
         ("pairing", Screen::Menu, 0),
     ] {
         stage(&mut state, name);
@@ -189,16 +200,18 @@ fn preview() {
     for x in [100.0, 258.0, 348.0] {
         tap(x, 52.0);
     }
-    // The automatic switch, and Set car clock below it.
+    // The automatic switch, Reverse and Set car clock.
     open_settings_page(&mut state, SettingsPage::Ibus);
     render_state(&ui, &state);
-    tap(200.0, 52.0);
-    tap(200.0, 92.0);
+    for y in [52.0, 92.0, 132.0] {
+        tap(200.0, y);
+    }
     assert_eq!(
         *taps.borrow(),
         [
             "tile 1", "back", "page 0", "page 1", "page 2", "page 3", "page 4", "row 2 0",
-            "row 3 0", "row 4 0", "back", "row 5 0", "row 5 -1", "row 5 1", "row 10 0", "row 11 0"
+            "row 3 0", "row 4 0", "back", "row 5 0", "row 5 -1", "row 5 1", "row 10 0", "row 11 0",
+            "row 12 0"
         ]
     );
     state.settings_page = None;
@@ -218,6 +231,7 @@ fn preview() {
         ("system-video", Screen::System, 1),
         ("system-gnss", Screen::System, 2),
         ("system-ibus", Screen::System, 3),
+        ("reverse", Screen::Phone, 0),
     ] {
         stage(&mut state, name);
         state.screen = screen;
@@ -253,6 +267,7 @@ fn preview() {
         ("system-gnss", Screen::System, 2),
         ("system-ibus", Screen::System, 3),
         ("reverse", Screen::Phone, 0),
+        ("reverse-camera", Screen::Phone, 0),
         ("pairing", Screen::Menu, 0),
     ] {
         stage(&mut state, name);
@@ -346,8 +361,14 @@ fn stage(state: &mut UiState, name: &str) {
     state.snapshot.bluetooth.pairing = name == "phone";
     // The automatic switch on, on its chosen row.
     state.snapshot.auto_switch = name == "settings-ibus";
-    // The car in reverse, over the Phone page.
-    state.snapshot.vehicle.reverse = Some(name == "reverse");
+    // The car in reverse, over the Phone page: the PDC's page, then the
+    // camera's while it has no picture.
+    state.snapshot.vehicle.reverse = Some(name.starts_with("reverse"));
+    state.snapshot.reverse_view = match name {
+        "reverse" => ReverseView::Pdc,
+        "reverse-camera" | "settings-ibus" => ReverseView::Camera,
+        _ => ReverseView::None,
+    };
     state.snapshot.bluetooth.confirm =
         (name == "pairing").then(|| navbridge_common::PairingRequest {
             device: "Pixel 10".into(),

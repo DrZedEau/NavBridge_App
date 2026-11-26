@@ -155,6 +155,12 @@ impl ProjectionService {
             info!(width, height, "projection frames at the UI's size");
         }
     }
+
+    /// The size the UI asks frames at, which follows its changes: for the
+    /// reverse camera's frames too.
+    pub fn frame_size(&self) -> FrameSize {
+        self.frame_size.clone()
+    }
     pub fn set_night_mode(&self, night: bool) {
         self.state.write().unwrap().night = night;
         self.command(Command::Night(night));
