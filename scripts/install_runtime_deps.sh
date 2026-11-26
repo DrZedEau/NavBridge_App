@@ -40,15 +40,34 @@ PACKAGES=("${MEDIA[@]}" libc6 libstdc++6 libgcc-s1 libusb-1.0-0 libudev1 libinpu
   libxkbcommon0 libdrm2 libfontconfig1 libfreetype6 fonts-dejavu-core
   gpsd gpsd-clients udev procps)
 RULES=(70-navbridge-android.rules 71-navbridge-ibus.rules)
+# On the Pi in the car, the clock follows the GNSS receiver: chrony, which
+# replaces systemd-timesyncd, takes GPSD's time as well as network time. A
+# development PC keeps its own time service.
+GNSS_TIME=false
+if [[ -r /proc/device-tree/model ]] && tr -d '\0' < /proc/device-tree/model | grep -q 'Raspberry Pi'; then
+  GNSS_TIME=true
+  PACKAGES+=(chrony)
+fi
+CHRONY_CONF=chrony-navbridge-gnss.conf
 if [[ ${1:-} == --dry-run ]]; then
   printf 'Runtime packages for %s (%s):\n' "${CODENAME:-unknown}" "$(dpkg --print-architecture)"
   printf '%s\n' "${PACKAGES[@]}"
   echo 'Also installs Android phone and I-Bus board udev rules, creates hardware groups and enables GPSD USB hotplug.'
+  if $GNSS_TIME; then
+    echo 'On this Raspberry Pi, chrony replaces systemd-timesyncd and sets the clock from the GNSS receiver too:'
+    echo "/etc/chrony/conf.d/navbridge-gnss.conf, and GPSD runs from boot (GPSD_OPTIONS=\"-n\")."
+  else
+    echo 'Not a Raspberry Pi: the clock stays with this computer'\''s own time service.'
+  fi
   exit 0
 fi
 for rule in "${RULES[@]}"; do
   [[ -f $ROOT/packaging/$rule ]] || { echo "Missing packaging/$rule" >&2; exit 1; }
 done
+if $GNSS_TIME && [[ ! -f $ROOT/packaging/$CHRONY_CONF ]]; then
+  echo "Missing packaging/$CHRONY_CONF" >&2
+  exit 1
+fi
 apt-get install -y --no-install-recommends "${PACKAGES[@]}"
 for group in plugdev audio video render input; do
   getent group "$group" >/dev/null || groupadd --system "$group"
@@ -65,6 +84,31 @@ if [[ -f /etc/default/gpsd ]]; then
   else
     printf '\nUSBAUTO="true"\n' >> /etc/default/gpsd
   fi
+  # For chrony, GPSD reads the receiver from boot (-n), not only once a client
+  # such as navbridge-core asks for fixes.
+  if $GNSS_TIME; then
+    options=$(sed -n 's/^GPSD_OPTIONS=//p' /etc/default/gpsd | tail -n 1 | sed 's/^"\(.*\)"$/\1/')
+    if [[ " $options " != *" -n "* ]]; then
+      options="-n${options:+ $options}"
+      if grep -q '^GPSD_OPTIONS=' /etc/default/gpsd; then
+        options=$options awk '/^GPSD_OPTIONS=/ { print "GPSD_OPTIONS=\"" ENVIRON["options"] "\""; next } { print }' \
+          /etc/default/gpsd > /etc/default/gpsd.navbridge && mv /etc/default/gpsd.navbridge /etc/default/gpsd
+      else
+        printf 'GPSD_OPTIONS="%s"\n' "$options" >> /etc/default/gpsd
+      fi
+    fi
+  fi
 fi
 systemctl enable --now gpsd.socket
+if $GNSS_TIME; then
+  install -d -m 0755 /etc/chrony/conf.d
+  install -m 0644 "$ROOT/packaging/$CHRONY_CONF" /etc/chrony/conf.d/navbridge-gnss.conf
+  # Restarted for their new options; navbridge-core finds GPSD again within a
+  # second.
+  systemctl enable gpsd.service
+  systemctl restart gpsd.service
+  systemctl enable chrony.service
+  systemctl restart chrony.service
+  echo 'The clock follows the GNSS receiver once it has a fix: chronyc sources lists GPS.'
+fi
 echo 'Runtime dependencies and udev rules installed.'

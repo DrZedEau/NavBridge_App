@@ -145,7 +145,7 @@ display manager unless given `--force`, for a dedicated kiosk PC.
 | `run_kms.sh` | Run the local build on the display (KMS); clean up both processes together. `--detach` runs it in the background. |
 | `run_desktop.sh` | Run the local build in a window on a desktop PC. |
 | `install_systemd.sh` | Deploy existing binaries, runtime packages, udev rules and two services. Never builds. |
-| `install_runtime_deps.sh` | Runtime packages, GPSD and udev rules only. |
+| `install_runtime_deps.sh` | Runtime packages, GPSD and udev rules only; on a Pi, also the clock from GNSS (chrony). |
 | `install_splash.sh` | The boot splash on the panel. `--uninstall` removes it. |
 
 See [installation guide](docs/installation-lite.md) for releases and systemd.
@@ -402,6 +402,17 @@ speed too, the I-Bus's standing in without one (see I-Bus). The core logs
 `Android Auto uses the car's GNSS position` when the phone takes it. Without a receiver at connection,
 the phone uses its own GPS; a receiver plugged in later counts from the next
 connection.
+
+The receiver also sets the Pi's clock, which the OS manages, not NavBridge:
+on a Raspberry Pi, `install_runtime_deps.sh` replaces systemd-timesyncd with
+chrony, which takes GPSD's time (`/etc/chrony/conf.d/navbridge-gnss.conf`)
+as well as network time when there is any, and runs GPSD from boot
+(`GPSD_OPTIONS="-n"`). A Pi that starts with the wrong time jumps to the right
+one at the receiver's first fix; a USB receiver's time is good to about a tenth
+of a second. chrony also keeps the RTC set, where there is one, as on a CM5
+with its battery. `chronyc sources` lists `GPS`, marked `*` while it sets the
+clock. The time also matters to Android Auto, whose phone certificate is
+checked against it.
 
 ## IBUS (System page 4)
 
