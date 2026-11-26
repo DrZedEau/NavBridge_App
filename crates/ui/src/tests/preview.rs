@@ -125,6 +125,8 @@ fn preview() {
         ("settings-theme", Screen::Settings, 0),
         ("settings-aspect", Screen::Settings, 0),
         ("settings-phone", Screen::Settings, 0),
+        ("settings-wireless", Screen::Settings, 0),
+        ("settings-ibus", Screen::Settings, 0),
         ("menu-blue", Screen::Menu, 0),
         ("settings-green", Screen::Settings, 0),
         ("menu-green", Screen::Menu, 0),
@@ -145,6 +147,8 @@ fn preview() {
     let t = log(&taps);
     ui.on_back_tapped(move || t.borrow_mut().push("back".into()));
     let t = log(&taps);
+    ui.on_settings_page_tapped(move |index| t.borrow_mut().push(format!("page {index}")));
+    let t = log(&taps);
     ui.on_setting_tapped(move |index, half| t.borrow_mut().push(format!("row {index} {half}")));
     let tap = |x: f32, y: f32| {
         let position = slint::LogicalPosition::new(x, y);
@@ -160,39 +164,41 @@ fn preview() {
     state.snapshot.bluetooth.confirm = None;
     render_state(&ui, &state);
     tap(200.0, 120.0);
+    // Settings' list: its title, then each of its five lines.
     state.screen = Screen::Settings;
+    state.settings_page = None;
     state.settings_editing = false;
     render_state(&ui, &state);
     tap(40.0, 15.0);
-    // Every row of the first box and of the last, and rows in each other: the
-    // microphone, the codec, then the theme, the aspect ratio and the
-    // automatic switch.
-    for (x, y) in [
-        (100.0, 60.0),
-        (100.0, 89.0),
-        (100.0, 113.0),
-        (250.0, 113.0),
-        (100.0, 190.0),
-        (250.0, 167.0),
-        (250.0, 191.0),
-        (250.0, 215.0),
-    ] {
-        tap(x, y);
+    for y in [52.0, 92.0, 132.0, 172.0, 212.0] {
+        tap(200.0, y);
     }
+    // The Wireless page: its three rows, below them nothing, then its title.
+    open_settings_page(&mut state, SettingsPage::Wireless);
+    render_state(&ui, &state);
+    for y in [52.0, 92.0, 132.0, 172.0] {
+        tap(200.0, y);
+    }
+    tap(40.0, 15.0);
     // The speakers' volume, open: its label, its value's left and right.
-    state.settings_index = place(Setting::Volume);
+    open_settings_page(&mut state, SettingsPage::Audio);
     state.settings_editing = true;
     render_state(&ui, &state);
-    for x in [230.0, 320.0, 370.0] {
-        tap(x, 60.0);
+    for x in [100.0, 258.0, 348.0] {
+        tap(x, 52.0);
     }
+    // The automatic switch, alone on its page.
+    open_settings_page(&mut state, SettingsPage::Ibus);
+    render_state(&ui, &state);
+    tap(200.0, 52.0);
     assert_eq!(
         *taps.borrow(),
         [
-            "tile 1", "back", "row 0 0", "row 1 0", "row 2 0", "row 7 0", "row 4 0", "row 8 0",
-            "row 9 0", "row 10 0", "row 5 0", "row 5 -1", "row 5 1"
+            "tile 1", "back", "page 0", "page 1", "page 2", "page 3", "page 4", "row 2 0",
+            "row 3 0", "row 4 0", "back", "row 5 0", "row 5 -1", "row 5 1", "row 10 0"
         ]
     );
+    state.settings_page = None;
     state.settings_editing = false;
 
     // As a PC window draws them at frontend.toml's scale = 2: the screens
@@ -237,6 +243,8 @@ fn preview() {
         ("settings-phone", Screen::Settings, 0),
         ("settings-theme", Screen::Settings, 0),
         ("settings-aspect", Screen::Settings, 0),
+        ("settings-wireless", Screen::Settings, 0),
+        ("settings-ibus", Screen::Settings, 0),
         ("system-module", Screen::System, 0),
         ("system-video", Screen::System, 1),
         ("system-gnss", Screen::System, 2),
@@ -262,22 +270,25 @@ fn preview() {
     tap(30.0, 120.0);
     tap(160.0, 120.0);
     tap(290.0, 120.0);
+    // Settings' last line, then on the Audio page its last row and, open,
+    // the speakers' value's left and right.
     state.screen = Screen::Settings;
+    state.settings_page = None;
     render_state(&ui, &state);
-    // The left column's first box, then the right column's two.
-    for (x, y) in [
-        (80.0, 60.0),
-        (240.0, 60.0),
-        (240.0, 167.0),
-        (240.0, 191.0),
-        (240.0, 215.0),
-    ] {
-        tap(x, y);
-    }
+    tap(160.0, 212.0);
+    open_settings_page(&mut state, SettingsPage::Audio);
+    render_state(&ui, &state);
+    tap(160.0, 132.0);
+    state.settings_editing = true;
+    render_state(&ui, &state);
+    tap(208.0, 52.0);
+    tap(288.0, 52.0);
     assert_eq!(
         *taps.borrow(),
-        ["tile 0", "tile 1", "tile 2", "row 0 0", "row 5 0", "row 8 0", "row 9 0", "row 10 0"]
+        ["tile 0", "tile 1", "tile 2", "page 4", "row 7 0", "row 5 -1", "row 5 1"]
     );
+    state.settings_page = None;
+    state.settings_editing = false;
 
     // And back while the UI runs: the page's width follows the state.
     state.set_aspect_ratio(navbridge_common::AspectRatio::Wide);
@@ -288,20 +299,29 @@ fn preview() {
 /// Sets up the sample state a preview `name` shows, beyond its screen and
 /// page.
 fn stage(state: &mut UiState, name: &str) {
-    // The speakers' volume, opened to change it.
-    state.settings_editing = matches!(name, "settings-open" | "settings-phone");
-    state.settings_index = place(match name {
-        "settings-open" => Setting::Volume,
-        "settings-dpi" => Setting::Dpi,
-        "settings-theme" => Setting::Theme,
-        "settings-aspect" => Setting::AspectRatio,
+    // Settings' list, or the page of the row a preview shows.
+    let row = match name {
+        // The speakers' volume, opened to change it.
+        "settings-open" => Some(Setting::Volume),
+        "settings-dpi" => Some(Setting::Dpi),
+        "settings-theme" => Some(Setting::Theme),
+        "settings-aspect" => Some(Setting::AspectRatio),
         // The default phone, opened, with a long name; and Connect,
         // once Disconnect has ended the session.
-        "settings-phone" => Setting::DefaultPhone,
-        // The audio box's last row.
-        "settings-green" => Setting::Microphone,
-        _ => Setting::Hotspot,
-    });
+        "settings-phone" => Some(Setting::DefaultPhone),
+        // The Audio page's last row.
+        "settings-green" => Some(Setting::Microphone),
+        "settings-wireless" => Some(Setting::Hotspot),
+        "settings-ibus" => Some(Setting::AutoSwitch),
+        _ => None,
+    };
+    state.settings_choice = 0;
+    state.settings_page = None;
+    if let Some(row) = row {
+        open_settings_page(state, page(row));
+        state.settings_index = place(row);
+    }
+    state.settings_editing = matches!(name, "settings-open" | "settings-phone");
     let bluetooth = &mut state.snapshot.bluetooth;
     bluetooth.default_phone = Some(if name == "settings-phone" {
         "A0:B1:C2:D3:E4:F5".into()
@@ -317,10 +337,12 @@ fn stage(state: &mut UiState, name: &str) {
         "settings-green" | "menu-green" => navbridge_common::Theme::Green,
         _ => navbridge_common::Theme::Amber,
     };
-    // And the hotspot's switch off, on an unchosen row; on the Phone
-    // page, pairing open, then not, then the hotspot off.
-    state.snapshot.wireless.enabled = !matches!(name, "settings-dpi" | "phone-off");
+    // And the hotspot's switch off, on an unchosen row of the Wireless page;
+    // on the Phone page, pairing open, then not, then the hotspot off.
+    state.snapshot.wireless.enabled = !matches!(name, "settings-phone" | "phone-off");
     state.snapshot.bluetooth.pairing = name == "phone";
+    // The automatic switch on, on its chosen row.
+    state.snapshot.auto_switch = name == "settings-ibus";
     // The car in reverse, over the Phone page.
     state.snapshot.vehicle.reverse = Some(name == "reverse");
     state.snapshot.bluetooth.confirm =

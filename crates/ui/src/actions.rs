@@ -2,7 +2,10 @@
 
 use crate::input::KeyAction;
 use crate::render::pair_option;
-use crate::settings_page::{change_setting, selected_setting, settings_index, Setting, SETTINGS};
+use crate::settings_page::{
+    change_setting, open_settings_page, selected_setting, settings_choice, settings_index, Setting,
+    SETTINGS, SETTINGS_PAGES,
+};
 use crate::state::{Commands, Screen, UiState, MENU_ITEMS, SYSTEM_PAGES};
 use navbridge_common::{AspectRatio, ClientCommand, NavigationKey, TouchKind};
 
@@ -68,11 +71,27 @@ pub(crate) fn tap_tile(state: &mut UiState, index: usize, commands: &Commands) {
     handle_action(state, KeyAction::Select, commands);
 }
 
-/// A page's title: back to the menu, as Escape does.
+/// A page's title: back to the menu, as Escape does; from a Settings page,
+/// back to Settings' list.
 pub(crate) fn tap_back(state: &mut UiState, commands: &Commands) {
-    if !pairing_shown(state) {
+    if pairing_shown(state) {
+        return;
+    }
+    if state.screen == Screen::Settings && state.settings_page.is_some() {
+        state.settings_page = None;
+        state.settings_editing = false;
+    } else {
         handle_action(state, KeyAction::Home, commands);
     }
+}
+
+/// A line of Settings' list: chosen and opened, as Enter does.
+pub(crate) fn tap_settings_page(state: &mut UiState, index: usize, commands: &Commands) {
+    if state.screen != Screen::Settings || state.settings_page.is_some() || pairing_shown(state) {
+        return;
+    }
+    state.settings_choice = index.min(SETTINGS_PAGES.len() - 1);
+    handle_action(state, KeyAction::Select, commands);
 }
 
 pub(crate) fn tap_pair(state: &mut UiState, commands: &Commands) {
@@ -100,16 +119,20 @@ pub(crate) fn answer_pairing(state: &mut UiState, accept: bool, commands: &Comma
     }
 }
 
-/// A Settings row tapped, its place in `SETTINGS`: the hotspot, the default
-/// phone, the theme, the aspect ratio, the automatic switch, the DPI and the
-/// codec change at once,
-/// and Disconnect acts; a level opens, then its value's halves (`half` -1 and
-/// 1) step it down and up, and a tap on its label closes it.
+/// A row of the open Settings page tapped, its place in `SETTINGS`: the
+/// hotspot, the default phone, the theme, the aspect ratio, the automatic
+/// switch, the DPI and the codec change at once, and Disconnect acts; a level
+/// opens, then its value's halves (`half` -1 and 1) step it down and up, and a
+/// tap on its label closes it.
 pub(crate) fn tap_setting(state: &mut UiState, index: usize, half: i32, commands: &Commands) {
     if state.screen != Screen::Settings || pairing_shown(state) {
         return;
     }
-    let index = index.min(SETTINGS.len() - 1);
+    // Only the open page's rows are on screen.
+    match state.settings_page {
+        Some(page) if page.places().contains(&index) => (),
+        _ => return,
+    }
     let open = state.settings_editing && settings_index(state) == index;
     if half != 0 {
         if open {
@@ -222,7 +245,9 @@ pub(crate) fn handle_action(
                         Screen::Phone
                     }
                     1 => {
-                        state.settings_index = 0;
+                        // The list, on its first line.
+                        state.settings_choice = 0;
+                        state.settings_page = None;
                         state.settings_editing = false;
                         Screen::Settings
                     }
@@ -258,19 +283,35 @@ pub(crate) fn handle_action(
             KeyAction::Back => state.screen = Screen::Menu,
             _ => (),
         },
-        // Left/Right choose a row and Enter opens it; then Left/Right change
-        // its value and Enter or Back close it again. Enter flips a switch, the
-        // hotspot's or the automatic switch's, at once, and disconnects or
-        // connects the phone.
+        // The list: Left/Right (or Up/Down) choose a page, Enter opens it and
+        // Back returns to the menu.
+        Screen::Settings if state.settings_page.is_none() => {
+            let pages = SETTINGS_PAGES.len();
+            let choice = settings_choice(state);
+            match action {
+                KeyAction::Left | KeyAction::Up => {
+                    state.settings_choice = (choice + pages - 1) % pages
+                }
+                KeyAction::Right | KeyAction::Down => state.settings_choice = (choice + 1) % pages,
+                KeyAction::Select => open_settings_page(state, SETTINGS_PAGES[choice]),
+                KeyAction::Back => state.screen = Screen::Menu,
+                _ => (),
+            }
+        }
+        // A page: Left/Right choose a row and Enter opens it; then Left/Right
+        // change its value and Enter or Back close it again. Enter flips a
+        // switch, the hotspot's or the automatic switch's, at once, and
+        // disconnects or connects the phone. Back returns to the list.
         Screen::Settings => {
-            let rows = SETTINGS.len();
-            let index = settings_index(state);
+            let places = state.settings_page.map_or(0..1, |page| page.places());
+            let (first, rows) = (places.start, places.len().max(1));
+            let row = settings_index(state).clamp(first, first + rows - 1) - first;
             match (state.settings_editing, action) {
                 (false, KeyAction::Left | KeyAction::Up) => {
-                    state.settings_index = (index + rows - 1) % rows
+                    state.settings_index = first + (row + rows - 1) % rows
                 }
                 (false, KeyAction::Right | KeyAction::Down) => {
-                    state.settings_index = (index + 1) % rows
+                    state.settings_index = first + (row + 1) % rows
                 }
                 (false, KeyAction::Select) if state.core_connected => {
                     if matches!(
@@ -282,7 +323,7 @@ pub(crate) fn handle_action(
                         state.settings_editing = true
                     }
                 }
-                (false, KeyAction::Back) => state.screen = Screen::Menu,
+                (false, KeyAction::Back) => state.settings_page = None,
                 (true, KeyAction::Right | KeyAction::Up) => change_setting(state, true, commands),
                 (true, KeyAction::Left | KeyAction::Down) => change_setting(state, false, commands),
                 (true, KeyAction::Select | KeyAction::Back) => state.settings_editing = false,

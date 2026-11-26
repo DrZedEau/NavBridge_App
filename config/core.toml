@@ -96,13 +96,14 @@ shutdown_delay_s = 0
 #
 # Commands that move around, on Android Auto's screen and on NavBridge's pages:
 #   up, down        Android Auto: to another region of its screen. NavBridge:
-#                   up the previous, down the next tile, row or page.
+#                   up the previous, down the next tile, line, row or page.
 #   left, right     Android Auto: the previous or next item within a region, as
 #                   a rotary controller does. NavBridge: as up and down.
 #   select          Android Auto: clicks the chosen item. NavBridge: opens a
-#                   tile or row, or accepts a phone's pairing.
+#                   tile, a Settings page or row, or accepts a phone's pairing.
 #   back            Android Auto: goes back on the phone. NavBridge: back to
-#                   the menu, or refuses a phone's pairing.
+#                   the menu, from a Settings page to its list, or refuses a
+#                   phone's pairing.
 # On a row opened in Settings, right and up raise its value, left and down
 # lower it.
 #

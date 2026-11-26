@@ -25,7 +25,7 @@ the car's panel shows the same layout at 400x240. The data is sample data.
 
 | Settings | A phone asking to pair |
 | --- | --- |
-| ![Settings: the Wireless, Audio, Projection and App boxes](docs/screenshots/settings.png) | ![The Bluetooth pairing code to compare, with Pair and Refuse](docs/screenshots/pairing.png) |
+| ![Settings: the list of its pages, Application, Wireless, Audio, Video and IBUS Integration](docs/screenshots/settings.png) | ![The Bluetooth pairing code to compare, with Pair and Refuse](docs/screenshots/pairing.png) |
 
 | System: Compute Module and USB devices | System: video and audio |
 | --- | --- |
@@ -37,8 +37,8 @@ the car's panel shows the same layout at 400x240. The data is sample data.
 
 ## A 4:3 panel
 
-NavBridge also runs on a 4:3 panel of 320x240. Choose it with Aspect ratio, in
-Settings' App box: it switches at once between 4:3 and 16:9, the name Settings
+NavBridge also runs on a 4:3 panel of 320x240. Choose it with Aspect ratio, on
+Settings' Application page: it switches at once between 4:3 and 16:9, the name Settings
 gives the 400x240 layout (which is really 5:3), and the choice survives a
 restart. The panel's timing stays in the Pi's `/boot/firmware/config.txt`, which
 NavBridge never changes.
@@ -297,9 +297,10 @@ PC window works alongside the keyboard:
   finger's taps and drags, as the core declares an 800x480 touchscreen to the
   phone (640x480, the part it draws in, on a 4:3 panel); Exit in Android Auto's
   launcher returns to the menu.
-- **Settings**: every row is on screen. A tap switches Hotspot, Default
-  phone, Theme, Aspect ratio, Automatic switch, DPI and Codec, and Disconnect
-  or Connect acts at once. A tap
+- **Settings**: a tap on a line of the list opens its page, and a tap on the
+  page's title (‹ Wireless, say) goes back to the list. On a page, a tap
+  switches Hotspot, Default phone, Theme, Aspect ratio, Automatic switch, DPI
+  and Codec, and Disconnect or Connect acts at once. A tap
   opens a level (Speakers, Calls, Microphone); then a tap on
   the left or right half of its value steps it (by 1%, or 1 dB for Calls),
   repeating while held, and a tap on its label closes it.
@@ -319,11 +320,11 @@ returns:
   the hotspot off, "Waiting for paired phone" with it on (or the default
   phone's name), "Disconnected" once Settings disconnected the phone, or while
   pairing is open, the name to pair with and the time left.
-- **Settings**: the hotspot for wireless Android Auto, the phone it connects
-  and the end of its session, the UI's theme and aspect ratio, whether the
-  screen switches to NavBridge when it starts, the
-  projection's DPI and video codec, the audio codec's speaker volume and
-  microphone gain, and the call volume (see below).
+- **Settings**: a list of pages: the UI's theme and aspect ratio; the hotspot
+  for wireless Android Auto, the phone it connects and the end of its session;
+  the audio codec's speaker volume and microphone gain, and the call volume;
+  the phone's DPI and video codec; and whether the screen switches to
+  NavBridge when it starts (see below).
 - **System**: the System pages.
 
 Lights are green when on and red when off. CORE: the UI is connected to the
@@ -333,28 +334,33 @@ The time is the Pi's local time. The tiles' icons are in `crates/ui/ui/icons`.
 
 ## Settings
 
-One page of four boxes of equal size, one per section, two by two: Wireless
-above Projection on the left, Audio above UI on the right. Left/Right (or Up/Down)
-choose a row, down the left column, then the right. Enter flips
+Settings opens on a list of five pages: Application, Wireless, Audio, Video
+and IBUS Integration. Left/Right (or Up/Down) choose one and Enter opens it;
+Back returns to the menu.
+
+A page shows its rows, the width of the screen, under its name. Left/Right
+(or Up/Down) choose a row. Enter flips
 a switch, Hotspot or Automatic switch, and disconnects or connects the phone,
 at once; on the
 other rows, it opens the row: it is outlined
 and its value takes arrows. Left/Right then change the value, which takes effect
-at once, and Enter or Back close the row again.
+at once, and Enter or Back close the row again. Back on a closed row returns
+to the list, on the page it came from; Escape returns to the menu from
+anywhere.
 
-| Section | Row | Values | Notes |
+| Page | Row | Values | Notes |
 | --- | --- | --- | --- |
+| Application | Theme | Amber / Blue / Green | The UI's colours, on black; at once |
+| | Aspect ratio | 16:9 / 4:3 | The UI's shape, 400x240 or 320x240, at once; a phone in a session starts it again (see [A 4:3 panel](#a-43-panel)) |
 | Wireless | Hotspot | Switch, on / off | Wireless Android Auto (see below) |
 | | Default phone | Any / each paired phone | The only phone NavBridge calls; Any calls them all |
 | | Disconnect | The phone in a wireless session, else n/a | Ends its session; the row then reads Connect, which calls the phones again |
-| Projection | DPI | 160 / 140 | The phone gets it when it next connects |
-| | Codec | H.264 / H.265 | The phone is asked for it when it next connects |
 | Audio | Speakers | 0-100%, 1% steps | The codec's `Speaker` level; held keys repeat |
 | | Calls | -12 to +18 dB, 1 dB steps | How much louder than Speakers calls play, 0 dB at first; held keys repeat |
 | | Microphone | 0-100%, 1% steps | The codec's `Mic` capture gain; held keys repeat |
-| App | Theme | Amber / Blue / Green | The UI's colours, on black; at once |
-| | Aspect ratio | 16:9 / 4:3 | The UI's shape, 400x240 or 320x240, at once; a phone in a session starts it again (see [A 4:3 panel](#a-43-panel)) |
-| | Automatic switch | Switch, off / on; off at first | On, the core asks the board for NavBridge's picture when it starts (see [The car's buttons](#the-cars-buttons)); off, the screen stays on the factory navigation until the telephone button. It applies at the next start; on a 4:3 panel the row reads Auto switch |
+| Video | DPI | 160 / 140 | The phone gets it when it next connects |
+| | Codec | H.264 / H.265 | The phone is asked for it when it next connects |
+| IBUS Integration | Automatic switch | Switch, off / on; off at first | On, the core asks the board for NavBridge's picture when it starts (see [The car's buttons](#the-cars-buttons)); off, the screen stays on the factory navigation until the telephone button. It applies at the next start |
 
 The DPI and the codec apply when a phone next connects. A phone that cannot
 encode H.265 stays on H.264; System's Video box shows the decoder that runs
@@ -480,7 +486,7 @@ names of keyboard.toml. The shipped table:
 | Button | Press frame | Command | In Android Auto |
 | --- | --- | --- | --- |
 | Preset 1 | `F0 .. .. 48 11` | `voice_assistant` | The assistant |
-| Preset 2 | `F0 .. .. 48 01` | `back` | Back (NavBridge: back to the menu) |
+| Preset 2 | `F0 .. .. 48 01` | `back` | Back (NavBridge: back to the menu, or from a Settings page to its list) |
 | Preset 3 | `F0 .. .. 48 12` | `open_maps` | The navigation app |
 | Preset 4 | `F0 .. .. 48 02` | `open_media` | The media screen |
 | Preset 5, 6 | `F0 .. .. 48 13`, `03` | `up`, `down` | Another region (NavBridge: previous, next) |
@@ -554,7 +560,7 @@ The phone needs Android 11 or later with 5 GHz Wi-Fi; on some phones
 "Wireless Android Auto" must also be enabled in the Android Auto settings. On
 NavBridge:
 
-- **Hotspot**, the switch in Settings' Wireless section. On: the built-in Wi-Fi becomes the hotspot
+- **Hotspot**, the switch on Settings' Wireless page. On: the built-in Wi-Fi becomes the hotspot
   `NavBridge-XXXX` (5 GHz, channel 36 unless core.toml's `[wireless]` names
   another, WPA2, address 10.42.0.1) and Bluetooth
   takes the same name. NetworkManager's profile `navbridge-hotspot` is created on

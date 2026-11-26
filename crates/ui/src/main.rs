@@ -18,7 +18,7 @@ use std::time::Instant;
 
 use crate::actions::{
     answer_pairing, core_hello, handle_key_event, swipe_system, tap_back, tap_pair, tap_setting,
-    tap_tile,
+    tap_settings_page, tap_tile,
 };
 use crate::config::{KeyboardConfig, UiConfig};
 use crate::input::KeyMap;
@@ -148,6 +148,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         });
         let t = Rc::clone(&tapped);
         ui.on_back_tapped(move || t(&|state, commands| tap_back(state, commands)));
+        let t = Rc::clone(&tapped);
+        ui.on_settings_page_tapped(move |index| {
+            t(&|state, commands| tap_settings_page(state, index as usize, commands))
+        });
         let t = Rc::clone(&tapped);
         ui.on_setting_tapped(move |index, half| {
             t(&|state, commands| tap_setting(state, index as usize, half, commands))

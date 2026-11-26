@@ -334,6 +334,64 @@ fn menu_tiles_wrap_and_open_their_screens() {
 }
 
 #[test]
+fn settings_lists_its_pages_and_enter_opens_one() {
+    let (tx, rx) = mpsc::channel();
+    let mut state = UiState {
+        screen: Screen::Settings,
+        core_connected: true,
+        ..UiState::default()
+    };
+    let press = |state: &mut UiState, action| handle_key_event(state, action, true, false, &tx);
+    // The list, in this order; Left/Right, or Up/Down, move along it, and
+    // wrap.
+    let titles: Vec<_> = SETTINGS_PAGES.iter().map(|page| page.title()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Application",
+            "Wireless",
+            "Audio",
+            "Video",
+            "IBUS Integration"
+        ]
+    );
+    assert_eq!(state.settings_page, None);
+    press(&mut state, KeyAction::Right);
+    press(&mut state, KeyAction::Down);
+    assert_eq!(settings_choice(&state), 2);
+    press(&mut state, KeyAction::Up);
+    press(&mut state, KeyAction::Left);
+    press(&mut state, KeyAction::Left);
+    assert_eq!(settings_choice(&state), 4);
+    // Enter opens the page, on its first row, even without the core.
+    state.core_connected = false;
+    press(&mut state, KeyAction::Select);
+    assert_eq!(state.settings_page, Some(SettingsPage::Ibus));
+    assert_eq!(selected_setting(&state), Setting::AutoSwitch);
+    // Back returns to the list, on the same line, then to the menu.
+    press(&mut state, KeyAction::Back);
+    assert_eq!((state.settings_page, settings_choice(&state)), (None, 4));
+    press(&mut state, KeyAction::Back);
+    assert_eq!(state.screen, Screen::Menu);
+    // The menu's Settings tile opens the list, on its first line.
+    state.menu_index = 1;
+    press(&mut state, KeyAction::Select);
+    assert_eq!(
+        (state.screen, state.settings_page, settings_choice(&state)),
+        (Screen::Settings, None, 0)
+    );
+    press(&mut state, KeyAction::Select);
+    assert_eq!(state.settings_page, Some(SettingsPage::Application));
+    assert_eq!(selected_setting(&state), Setting::Theme);
+    // Escape leaves from a page too, and the tile opens the list again.
+    press(&mut state, KeyAction::Home);
+    assert_eq!(state.screen, Screen::Menu);
+    press(&mut state, KeyAction::Select);
+    assert_eq!(state.settings_page, None);
+    assert!(rx.try_recv().is_err(), "moving around changed a setting");
+}
+
+#[test]
 fn settings_rows_are_chosen_with_left_right_and_enter_opens_or_switches_them() {
     let (tx, rx) = mpsc::channel();
     let mut state = UiState {
@@ -344,13 +402,15 @@ fn settings_rows_are_chosen_with_left_right_and_enter_opens_or_switches_them() {
     let press = |state: &mut UiState, action, repeat| {
         handle_key_event(state, action, true, repeat, &tx);
     };
-    // Left/Right only move between the rows, and wrap.
+    open_settings_page(&mut state, SettingsPage::Wireless);
+    assert_eq!(selected_setting(&state), Setting::Hotspot);
+    // Left/Right only move between the page's rows, and wrap.
     press(&mut state, KeyAction::Right, false);
     assert_eq!(selected_setting(&state), Setting::DefaultPhone);
     press(&mut state, KeyAction::Left, false);
     press(&mut state, KeyAction::Left, false);
-    // The last row, the App box's last.
-    assert_eq!(selected_setting(&state), Setting::AutoSwitch);
+    // The page's last row.
+    assert_eq!(selected_setting(&state), Setting::Disconnect);
     press(&mut state, KeyAction::Right, false);
     assert_eq!(selected_setting(&state), Setting::Hotspot);
     assert!(rx.try_recv().is_err(), "choosing a row changed it");
@@ -381,17 +441,22 @@ fn settings_rows_are_chosen_with_left_right_and_enter_opens_or_switches_them() {
     assert!(rx.try_recv().is_err());
     state.core_connected = true;
     // Enter opens the other rows and closes them again, then Back
-    // returns to the menu.
+    // returns to the list.
     press(&mut state, KeyAction::Right, false);
     press(&mut state, KeyAction::Select, false);
     assert!(state.settings_editing);
     press(&mut state, KeyAction::Select, false);
     assert!(!state.settings_editing);
     press(&mut state, KeyAction::Back, false);
-    assert_eq!(state.screen, Screen::Menu);
-    // Without the core, a row does not open.
-    state.screen = Screen::Settings;
+    assert_eq!(
+        (state.screen, state.settings_page),
+        (Screen::Settings, None)
+    );
+    // Without the core, the page opens but a row does not.
     state.core_connected = false;
+    press(&mut state, KeyAction::Select, false);
+    assert_eq!(state.settings_page, Some(SettingsPage::Wireless));
+    press(&mut state, KeyAction::Right, false);
     press(&mut state, KeyAction::Select, false);
     assert!(!state.settings_editing);
     assert!(rx.try_recv().is_err());
@@ -412,8 +477,9 @@ fn open_rows_change_the_video_and_the_codec_levels() {
     let press = |state: &mut UiState, action, repeat| {
         handle_key_event(state, action, true, repeat, &tx);
     };
-    // The DPI switches between 160 and 140.
-    state.settings_index = place(Setting::Dpi);
+    // The DPI, the Video page's first row, switches between 160 and 140.
+    open_settings_page(&mut state, SettingsPage::Video);
+    assert_eq!(selected_setting(&state), Setting::Dpi);
     press(&mut state, KeyAction::Select, false);
     press(&mut state, KeyAction::Right, false);
     press(&mut state, KeyAction::Left, false);
@@ -456,8 +522,9 @@ fn open_rows_change_the_video_and_the_codec_levels() {
         })
     ));
     press(&mut state, KeyAction::Back, false);
-    // Levels move in 1% steps; a held key repeats.
-    state.settings_index = place(Setting::Volume);
+    // Levels, on the Audio page, move in 1% steps; a held key repeats.
+    open_settings_page(&mut state, SettingsPage::Audio);
+    assert_eq!(selected_setting(&state), Setting::Volume);
     press(&mut state, KeyAction::Select, false);
     press(&mut state, KeyAction::Right, false);
     press(&mut state, KeyAction::Right, true);
@@ -639,8 +706,16 @@ fn taps_switch_settings_and_step_an_open_level() {
     };
     state.snapshot.projection.dpi = 160;
     state.snapshot.system.audio.volume_percent = Some(50);
-    // The hotspot, the DPI and the codec change with one tap.
+    // Rows take taps only on their page, while it is open.
     tap_setting(&mut state, place(Setting::Hotspot), 0, &tx);
+    open_settings_page(&mut state, SettingsPage::Video);
+    tap_setting(&mut state, place(Setting::Hotspot), 0, &tx);
+    assert!(rx.try_recv().is_err());
+    assert_eq!(selected_setting(&state), Setting::Dpi);
+    // The hotspot, the DPI and the codec change with one tap.
+    open_settings_page(&mut state, SettingsPage::Wireless);
+    tap_setting(&mut state, place(Setting::Hotspot), 0, &tx);
+    open_settings_page(&mut state, SettingsPage::Video);
     tap_setting(&mut state, place(Setting::Dpi), 0, &tx);
     tap_setting(&mut state, place(Setting::Codec), 0, &tx);
     let sent: Vec<_> = rx.try_iter().collect();
@@ -657,6 +732,7 @@ fn taps_switch_settings_and_step_an_open_level() {
     assert_eq!(selected_setting(&state), Setting::Codec);
     assert!(!state.settings_editing);
     // A level opens; its value's halves step it; its label closes it.
+    open_settings_page(&mut state, SettingsPage::Audio);
     let volume = place(Setting::Volume);
     tap_setting(&mut state, volume, 0, &tx);
     assert!(state.settings_editing && selected_setting(&state) == Setting::Volume);
@@ -671,15 +747,55 @@ fn taps_switch_settings_and_step_an_open_level() {
         ));
     }
     // Another row's halves do nothing while it is closed.
-    tap_setting(&mut state, place(Setting::Codec), 1, &tx);
+    tap_setting(&mut state, place(Setting::CallVolume), 1, &tx);
     assert!(rx.try_recv().is_err());
     tap_setting(&mut state, volume, 0, &tx);
     assert!(!state.settings_editing);
     tap_setting(&mut state, volume, 1, &tx);
     assert!(rx.try_recv().is_err());
-    // The microphone, the last row, is on screen with the others.
+    // The microphone, the page's last row, is on screen with the others.
     tap_setting(&mut state, place(Setting::Microphone), 0, &tx);
     assert!(state.settings_editing && selected_setting(&state) == Setting::Microphone);
+}
+
+#[test]
+fn taps_open_a_settings_page_and_its_title_goes_back_to_the_list() {
+    let (tx, rx) = mpsc::channel();
+    let mut state = UiState {
+        screen: Screen::Settings,
+        core_connected: true,
+        ..UiState::default()
+    };
+    // A line of the list opens its page, on its first row.
+    tap_settings_page(&mut state, 3, &tx);
+    assert_eq!(state.settings_page, Some(SettingsPage::Video));
+    assert_eq!(selected_setting(&state), Setting::Dpi);
+    // While a page shows, the list takes no taps.
+    tap_settings_page(&mut state, 1, &tx);
+    assert_eq!(state.settings_page, Some(SettingsPage::Video));
+    // The page's title goes back to the list, closing an open row, then the
+    // list's to the menu.
+    state.settings_editing = true;
+    tap_back(&mut state, &tx);
+    assert_eq!(
+        (state.screen, state.settings_page, state.settings_editing),
+        (Screen::Settings, None, false)
+    );
+    assert_eq!(settings_choice(&state), 3);
+    tap_back(&mut state, &tx);
+    assert_eq!(state.screen, Screen::Menu);
+    // Elsewhere, the list takes no taps either.
+    tap_settings_page(&mut state, 2, &tx);
+    assert_eq!(state.screen, Screen::Menu);
+    // Nor while the phone's code shows.
+    state.screen = Screen::Settings;
+    state.snapshot.bluetooth.confirm = Some(navbridge_common::PairingRequest {
+        device: "Pixel 10".into(),
+        code: "042137".into(),
+    });
+    tap_settings_page(&mut state, 2, &tx);
+    assert_eq!(state.settings_page, None);
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]
@@ -703,6 +819,7 @@ fn wireless_rows_choose_the_default_phone_and_disconnect_it() {
         let (label, value) = setting_text(state, row);
         format!("{label}: {value}")
     };
+    open_settings_page(&mut state, SettingsPage::Wireless);
     // Any phone at first; a tap steps to each paired phone, then round.
     assert_eq!(text(&state, Setting::DefaultPhone), "Default phone: Any");
     assert_eq!(phone_message(&state), "Waiting for paired phone");
@@ -765,21 +882,33 @@ fn wireless_rows_choose_the_default_phone_and_disconnect_it() {
 }
 
 #[test]
-fn settings_fill_four_boxes_in_the_keys_order() {
-    let sections: Vec<_> = settings_sections()
-        .into_iter()
-        .map(|(title, places)| (title, places.map(|i| SETTINGS[i]).collect::<Vec<_>>()))
+fn each_settings_page_has_its_rows_in_the_keys_order() {
+    let pages: Vec<_> = SETTINGS_PAGES
+        .iter()
+        .map(|&page| {
+            let rows: Vec<_> = page.places().map(|i| SETTINGS[i]).collect();
+            (page.title(), rows)
+        })
         .collect();
     use Setting::*;
     assert_eq!(
-        sections,
+        pages,
         [
-            ("WIRELESS", vec![Hotspot, DefaultPhone, Disconnect]),
-            ("PROJECTION", vec![Dpi, Codec]),
-            ("AUDIO", vec![Volume, CallVolume, Microphone]),
-            ("APP", vec![Theme, AspectRatio, AutoSwitch]),
+            ("Application", vec![Theme, AspectRatio]),
+            ("Wireless", vec![Hotspot, DefaultPhone, Disconnect]),
+            ("Audio", vec![Volume, CallVolume, Microphone]),
+            ("Video", vec![Dpi, Codec]),
+            ("IBUS Integration", vec![AutoSwitch]),
         ]
     );
+    // Every row is on the page it names, and on no other.
+    for (place, &row) in SETTINGS.iter().enumerate() {
+        let on: Vec<_> = SETTINGS_PAGES
+            .iter()
+            .filter(|page| page.places().contains(&place))
+            .collect();
+        assert_eq!(on, [&page(row)], "{row:?}");
+    }
 }
 
 #[test]
@@ -790,14 +919,15 @@ fn the_automatic_switch_flips_at_once_for_the_cores_next_start() {
         core_connected: true,
         ..UiState::default()
     };
-    // Off unless chosen, as a switch in the App box.
-    assert_eq!(section(Setting::AutoSwitch), "APP");
+    // Off unless chosen, as a switch on the IBUS Integration page.
+    assert_eq!(page(Setting::AutoSwitch), SettingsPage::Ibus);
     assert_eq!(
         setting_text(&state, Setting::AutoSwitch).0,
         "Automatic switch"
     );
     assert_eq!(setting_switch(&state, Setting::AutoSwitch), Some(false));
     // A tap flips it, without opening the row.
+    open_settings_page(&mut state, SettingsPage::Ibus);
     let row = place(Setting::AutoSwitch);
     tap_setting(&mut state, row, 0, &tx);
     assert_eq!(selected_setting(&state), Setting::AutoSwitch);
@@ -817,9 +947,12 @@ fn the_automatic_switch_flips_at_once_for_the_cores_next_start() {
     // The core's snapshot says what it keeps.
     state.snapshot.auto_switch = true;
     assert_eq!(setting_switch(&state, Setting::AutoSwitch), Some(true));
-    // On a 4:3 panel, a shorter label leaves the switch its room.
+    // On a 4:3 panel too, the page's row has room for its whole label.
     state.set_aspect_ratio(navbridge_common::AspectRatio::FourThree);
-    assert_eq!(setting_text(&state, Setting::AutoSwitch).0, "Auto switch");
+    assert_eq!(
+        setting_text(&state, Setting::AutoSwitch).0,
+        "Automatic switch"
+    );
     // Without the core, it does nothing.
     state.core_connected = false;
     tap_setting(&mut state, row, 0, &tx);
@@ -847,7 +980,10 @@ fn reverse_gear_covers_every_screen_and_takes_its_keys() {
     press(&mut state, KeyAction::Right);
     press(&mut state, KeyAction::Select);
     press(&mut state, KeyAction::Back);
-    assert_eq!((state.screen, state.settings_index), (Screen::Settings, 0));
+    assert_eq!(
+        (state.screen, state.settings_page, settings_choice(&state)),
+        (Screen::Settings, None, 0)
+    );
     assert!(rx.try_recv().is_err());
     // ...while day and night mode still switch from anywhere.
     press(&mut state, KeyAction::NightMode(true));
@@ -859,7 +995,7 @@ fn reverse_gear_covers_every_screen_and_takes_its_keys() {
     state.snapshot.vehicle.reverse = Some(false);
     assert!(!reversing(&state));
     press(&mut state, KeyAction::Right);
-    assert_eq!(state.settings_index, 1);
+    assert_eq!(settings_choice(&state), 1);
     state.snapshot.vehicle.reverse = Some(true);
     state.core_connected = false;
     assert!(!reversing(&state));
@@ -874,9 +1010,10 @@ fn the_theme_steps_through_amber_blue_and_green_and_outlasts_the_core() {
         core_connected: true,
         ..UiState::default()
     };
-    // In its own section, after the hotspot's.
-    assert_eq!(section(Setting::Theme), "APP");
+    // The Application page's first row.
+    assert_eq!(page(Setting::Theme), SettingsPage::Application);
     assert_eq!(setting_text(&state, Setting::Theme).1, "Amber");
+    open_settings_page(&mut state, SettingsPage::Application);
     tap_setting(&mut state, place(Setting::Theme), 0, &tx);
     assert_eq!(selected_setting(&state), Setting::Theme);
     assert!(!state.settings_editing, "a tap changes it at once");
@@ -920,7 +1057,8 @@ fn the_aspect_ratio_switches_the_layout_and_the_frames_at_once() {
             other => panic!("unexpected {other:?}"),
         }
     };
-    assert_eq!(section(Setting::AspectRatio), "APP");
+    assert_eq!(page(Setting::AspectRatio), SettingsPage::Application);
+    open_settings_page(&mut state, SettingsPage::Application);
     let text = |state: &UiState| setting_text(state, Setting::AspectRatio);
     assert_eq!(text(&state), ("Aspect ratio", "16:9".into()));
     // A tap switches it at once, and the touches follow.

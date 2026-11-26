@@ -1,13 +1,57 @@
-//! Settings' rows: their sections, labels and values, and what changing one
-//! sends the core.
+//! Settings' pages and their rows: the rows' labels and values, and what
+//! changing one sends the core.
 
 use crate::state::UiState;
-use navbridge_common::{AspectRatio, ClientCommand, VideoCodec, CALL_VOLUME_DB, UI_WIDTH};
+use navbridge_common::{AspectRatio, ClientCommand, VideoCodec, CALL_VOLUME_DB};
 
 /// The projection DPIs Settings offers.
 pub(crate) const DPI_CHOICES: [u32; 2] = [160, 140];
 
-/// Settings' rows, in their sections' boxes left to right, then top to bottom.
+/// Settings' pages, which its list names, each with its own rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsPage {
+    /// The UI's theme and shape.
+    Application,
+    /// Wireless Android Auto and its phones.
+    Wireless,
+    /// The audio codec's levels and the calls'.
+    Audio,
+    /// What the phone is asked for: its DPI and video codec.
+    Video,
+    /// What NavBridge does with the car's I-Bus.
+    Ibus,
+}
+
+/// Settings' list, top to bottom.
+pub(crate) const SETTINGS_PAGES: [SettingsPage; 5] = [
+    SettingsPage::Application,
+    SettingsPage::Wireless,
+    SettingsPage::Audio,
+    SettingsPage::Video,
+    SettingsPage::Ibus,
+];
+
+impl SettingsPage {
+    /// Its name, in the list and as its title.
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            SettingsPage::Application => "Application",
+            SettingsPage::Wireless => "Wireless",
+            SettingsPage::Audio => "Audio",
+            SettingsPage::Video => "Video",
+            SettingsPage::Ibus => "IBUS Integration",
+        }
+    }
+
+    /// Its rows' places in `SETTINGS`, which lists each page's rows together.
+    pub(crate) fn places(self) -> std::ops::Range<usize> {
+        let first = SETTINGS.iter().position(|&row| page(row) == self);
+        let count = SETTINGS.iter().filter(|&&row| page(row) == self).count();
+        first.map_or(0..0, |first| first..first + count)
+    }
+}
+
+/// Settings' rows, on their pages, top to bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Setting {
     /// Wireless Android Auto: the hotspot, and Bluetooth for phones.
@@ -31,17 +75,18 @@ pub(crate) enum Setting {
     Microphone,
 }
 
+/// Every row, page by page in the list's order.
 pub(crate) const SETTINGS: [Setting; 11] = [
+    Setting::Theme,
+    Setting::AspectRatio,
     Setting::Hotspot,
     Setting::DefaultPhone,
     Setting::Disconnect,
-    Setting::Dpi,
-    Setting::Codec,
     Setting::Volume,
     Setting::CallVolume,
     Setting::Microphone,
-    Setting::Theme,
-    Setting::AspectRatio,
+    Setting::Dpi,
+    Setting::Codec,
     Setting::AutoSwitch,
 ];
 
@@ -60,22 +105,23 @@ pub(crate) fn selected_setting(state: &UiState) -> Setting {
     SETTINGS[settings_index(state)]
 }
 
+/// The chosen line of Settings' list.
+pub(crate) fn settings_choice(state: &UiState) -> usize {
+    state.settings_choice.min(SETTINGS_PAGES.len() - 1)
+}
+
+/// Opens a page of Settings' list, on its first row.
+pub(crate) fn open_settings_page(state: &mut UiState, page: SettingsPage) {
+    state.settings_choice = SETTINGS_PAGES.iter().position(|&p| p == page).unwrap_or(0);
+    state.settings_page = Some(page);
+    state.settings_index = page.places().start;
+    state.settings_editing = false;
+}
+
 /// A row's place in `SETTINGS`, as taps name it.
 #[cfg(test)]
 pub(crate) fn place(row: Setting) -> usize {
     SETTINGS.iter().position(|&setting| setting == row).unwrap()
-}
-
-/// Settings' sections in order, each with its rows' places in `SETTINGS`.
-pub(crate) fn settings_sections() -> Vec<(&'static str, std::ops::Range<usize>)> {
-    let mut sections: Vec<(&'static str, std::ops::Range<usize>)> = Vec::new();
-    for (index, &row) in SETTINGS.iter().enumerate() {
-        match sections.last_mut() {
-            Some((title, places)) if *title == section(row) => places.end = index + 1,
-            _ => sections.push((section(row), index..index + 1)),
-        }
-    }
-    sections
 }
 
 /// Changes the open row's value, up or down: the hotspot, the DPI and the
@@ -220,13 +266,14 @@ pub(crate) fn louder(db: Option<i8>, up: bool) -> Option<i8> {
     CALL_VOLUME_DB.contains(&next).then_some(next)
 }
 
-/// The section a row is in.
-pub(crate) fn section(row: Setting) -> &'static str {
+/// The page a row is on.
+pub(crate) fn page(row: Setting) -> SettingsPage {
     match row {
-        Setting::Hotspot | Setting::DefaultPhone | Setting::Disconnect => "WIRELESS",
-        Setting::Dpi | Setting::Codec => "PROJECTION",
-        Setting::Volume | Setting::CallVolume | Setting::Microphone => "AUDIO",
-        Setting::Theme | Setting::AspectRatio | Setting::AutoSwitch => "APP",
+        Setting::Theme | Setting::AspectRatio => SettingsPage::Application,
+        Setting::Hotspot | Setting::DefaultPhone | Setting::Disconnect => SettingsPage::Wireless,
+        Setting::Volume | Setting::CallVolume | Setting::Microphone => SettingsPage::Audio,
+        Setting::Dpi | Setting::Codec => SettingsPage::Video,
+        Setting::AutoSwitch => SettingsPage::Ibus,
     }
 }
 
@@ -262,12 +309,7 @@ pub(crate) fn setting_text(state: &UiState, row: Setting) -> (&'static str, Stri
     match row {
         Setting::Hotspot => ("Hotspot", String::new()),
         Setting::DefaultPhone => (
-            // A 4:3 panel's narrower box leaves the phone's name the room.
-            if state.ui_width() < UI_WIDTH {
-                "Default"
-            } else {
-                "Default phone"
-            },
+            "Default phone",
             default_phone(state).unwrap_or("Any").into(),
         ),
         // A wireless session's phone, to disconnect; once disconnected, the
@@ -310,15 +352,7 @@ pub(crate) fn setting_text(state: &UiState, row: Setting) -> (&'static str, Stri
             .into(),
         ),
         Setting::AspectRatio => ("Aspect ratio", state.aspect_ratio().name().into()),
-        // A 4:3 panel's narrower box leaves the switch the room.
-        Setting::AutoSwitch => (
-            if state.ui_width() < UI_WIDTH {
-                "Auto switch"
-            } else {
-                "Automatic switch"
-            },
-            String::new(),
-        ),
+        Setting::AutoSwitch => ("Automatic switch", String::new()),
     }
 }
 

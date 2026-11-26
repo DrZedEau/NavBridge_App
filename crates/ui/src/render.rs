@@ -3,10 +3,11 @@
 use crate::actions::reversing;
 use crate::projection::{read_frame_header, refresh_projection};
 use crate::settings_page::{
-    default_phone, setting_switch, setting_text, settings_index, settings_sections, SETTINGS,
+    default_phone, setting_switch, setting_text, settings_choice, settings_index, SETTINGS,
+    SETTINGS_PAGES,
 };
 use crate::state::{Screen, UiState, VideoSettings, USB_ROWS};
-use crate::{AppWindow, LedState, Palette, SettingsRow, SettingsSection, Theme};
+use crate::{AppWindow, LedState, Palette, SettingsRow, Theme};
 use navbridge_common::{AppSnapshot, StreamFormat, VehicleSnapshot, UI_HEIGHT};
 use slint::{ComponentHandle, Image};
 
@@ -73,30 +74,37 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
     let (input_type, input_rate) = stream_text(audio.input, present, state.core_connected);
     ui.set_audio_input_type(input_type.into());
     ui.set_audio_input_rate(input_rate.into());
-    let sections: Vec<SettingsSection> = settings_sections()
-        .into_iter()
-        .map(|(title, places)| {
-            let rows: Vec<SettingsRow> = places
-                .map(|index| {
-                    let row = SETTINGS[index];
-                    let (label, value) = setting_text(state, row);
-                    let switch = setting_switch(state, row);
-                    SettingsRow {
-                        index: index as i32,
-                        label: label.into(),
-                        value: value.into(),
-                        toggle: switch.is_some(),
-                        on: switch.unwrap_or(false),
-                    }
-                })
-                .collect();
-            SettingsSection {
-                title: title.into(),
-                rows: slint::ModelRc::new(slint::VecModel::from(rows)),
+    // Settings: its list, or the page open from it, under the page's title.
+    let pages: Vec<slint::SharedString> = SETTINGS_PAGES
+        .iter()
+        .map(|page| page.title().into())
+        .collect();
+    ui.set_settings_pages(slint::ModelRc::new(slint::VecModel::from(pages)));
+    ui.set_settings_choice(settings_choice(state) as i32);
+    ui.set_settings_page_open(state.settings_page.is_some());
+    ui.set_settings_title(
+        state
+            .settings_page
+            .map_or("Settings", |page| page.title())
+            .into(),
+    );
+    let rows: Vec<SettingsRow> = state
+        .settings_page
+        .map_or(0..0, |page| page.places())
+        .map(|index| {
+            let row = SETTINGS[index];
+            let (label, value) = setting_text(state, row);
+            let switch = setting_switch(state, row);
+            SettingsRow {
+                index: index as i32,
+                label: label.into(),
+                value: value.into(),
+                toggle: switch.is_some(),
+                on: switch.unwrap_or(false),
             }
         })
         .collect();
-    ui.set_settings_sections(slint::ModelRc::new(slint::VecModel::from(sections)));
+    ui.set_settings_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
     ui.set_settings_index(settings_index(state) as i32);
     ui.global::<Palette>()
         .set_theme(match state.snapshot.theme {

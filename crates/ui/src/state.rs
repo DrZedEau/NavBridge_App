@@ -4,6 +4,8 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use crate::settings_page::SettingsPage;
+
 use navbridge_common::{
     video_frame_path, AppSnapshot, AspectRatio, ClientCommand, NavigationKey, DEFAULT_SOCKET_PATH,
     UI_HEIGHT, UI_WIDTH, UI_WIDTH_4_3,
@@ -39,7 +41,12 @@ pub(crate) struct VideoSettings {
 pub(crate) struct UiState {
     pub(crate) screen: Screen,
     pub(crate) menu_index: usize,
-    /// The chosen row in Settings, and whether Enter opened it to change it.
+    /// Settings: the chosen line of its list, and the page opened from it,
+    /// none while the list shows.
+    pub(crate) settings_choice: usize,
+    pub(crate) settings_page: Option<SettingsPage>,
+    /// The chosen row on that page, by its place in `SETTINGS`, and whether
+    /// Enter opened it to change it.
     pub(crate) settings_index: usize,
     pub(crate) settings_editing: bool,
     pub(crate) system_page: usize,
@@ -65,6 +72,8 @@ impl Default for UiState {
         Self {
             screen: Screen::Menu,
             menu_index: 0,
+            settings_choice: 0,
+            settings_page: None,
             settings_index: 0,
             settings_editing: false,
             system_page: 0,
