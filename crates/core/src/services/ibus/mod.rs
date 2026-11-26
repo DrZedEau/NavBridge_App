@@ -425,17 +425,6 @@ fn local_time() -> libc::tm {
     }
 }
 
-/// The Pi's clock is synchronized, by chrony or systemd-timesyncd, from GNSS
-/// or the network, as `timedatectl` reports it.
-pub fn clock_synced() -> bool {
-    // SAFETY: with no mode bits, adjtimex only reads the kernel's clock state
-    // into the timex it is given.
-    unsafe {
-        let mut timex: libc::timex = std::mem::zeroed();
-        libc::adjtimex(&mut timex) >= 0 && timex.status & libc::STA_UNSYNC == 0
-    }
-}
-
 /// The UI's inputs for a button: a tap, pressed and released at once, for a
 /// press and for each detent of the knob. Buttons act on their press alone:
 /// holding one, and letting it go, do nothing more. A button with no action

@@ -25,7 +25,7 @@ use crate::config::{KeyboardConfig, UiConfig};
 use crate::input::KeyMap;
 use crate::ipc::IpcEvent;
 use crate::projection::{refresh_camera, refresh_projection, touch_projection};
-use crate::render::{clock_text, render_state};
+use crate::render::{menu_clock, render_state};
 use crate::state::{Commands, Screen, UiState, VideoSettings};
 use navbridge_common::{
     camera_frame_path, video_frame_path, ProjectionEvent, ServerEvent, MEDIA_HEIGHT, MEDIA_WIDTH,
@@ -90,8 +90,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }));
     render_state(&ui, &state.borrow());
 
-    // The menu's clock, checked every second and redrawn when the minute changes.
-    ui.set_clock(clock_text().into());
+    // The menu's clock, checked every second and redrawn when the minute
+    // changes; blank while the Pi's clock is not synchronized, and shown
+    // within a second once it is.
+    ui.set_clock(menu_clock().into());
     let clock = slint::Timer::default();
     {
         let weak = ui.as_weak();
@@ -100,7 +102,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             std::time::Duration::from_secs(1),
             move || {
                 if let Some(ui) = weak.upgrade() {
-                    let now = clock_text();
+                    let now = menu_clock();
                     if ui.get_clock() != now.as_str() {
                         ui.set_clock(now.into());
                     }

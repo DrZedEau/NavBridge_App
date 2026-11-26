@@ -183,7 +183,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 // Only a synchronized clock goes to the car, so that a Pi
                 // that started with the wrong time does not pass it on.
                 ClientCommand::SetCarClock => {
-                    if !services::ibus::clock_synced() {
+                    if !navbridge_common::clock_synced() {
                         warn!("the Pi's clock is not synchronized: the car's clock stays as it is");
                     } else if !ibus.set_car_clock() {
                         warn!("the board is not connected: the car's clock stays as it is");
@@ -295,7 +295,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 vehicle,
                 theme,
                 auto_switch,
-                clock_synced: services::ibus::clock_synced(),
+                clock_synced: navbridge_common::clock_synced(),
                 reverse_view,
                 camera: camera
                     .as_ref()

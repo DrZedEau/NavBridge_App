@@ -252,7 +252,9 @@ time the port opens after the core starts; the switch applies at the next
 start, and a port that opens again later gets nothing. And at Settings' Set
 car clock (`ClientCommand::SetCarClock`), `TIME YYYY-MM-DD HH:MM:SS`, the Pi's
 local time when the line goes: the main loop checks that the clock is
-synchronized (`adjtimex`, as `timedatectl` does) and asks the service, which
+synchronized (`navbridge_common::clock_synced`: `adjtimex`, as `timedatectl`
+does, which the UI also asks before its menu shows the time) and asks the
+service, which
 raises a flag that the reading thread sends on, between reads, while the port
 is open. And `PDC ON` or `PDC OFF`, whether Settings' Reverse is PDC
 (`IbusService::set_pdc`): the reading thread sends it at each change, and

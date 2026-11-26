@@ -335,7 +335,10 @@ returns:
 Lights are green when on and red when off. CORE: the UI is connected to the
 core. BT: Bluetooth is ready for wireless phones. WIFI: the hotspot is up.
 GNSS: the receiver has a fix; orange while a receiver is connected without one.
-The time is the Pi's local time. The tiles' icons are in `crates/ui/ui/icons`.
+The time is the Pi's local time, shown only while its clock is synchronized,
+by GNSS or the network (see GNSS), as `timedatectl` reports it; until then
+the corner stays blank, as the time may be wrong. The tiles' icons are in
+`crates/ui/ui/icons`.
 
 ## Settings
 

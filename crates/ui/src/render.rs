@@ -207,6 +207,16 @@ pub(crate) fn status_lights(snapshot: &AppSnapshot) -> (LedState, LedState, LedS
     )
 }
 
+/// The menu's time: the local time while the Pi's clock is synchronized, and
+/// none until then, as it may be wrong.
+pub(crate) fn menu_clock() -> String {
+    if navbridge_common::clock_synced() {
+        clock_text()
+    } else {
+        String::new()
+    }
+}
+
 /// Local time, "14:05".
 pub(crate) fn clock_text() -> String {
     // SAFETY: localtime_r fills the tm it is given, from the current time.

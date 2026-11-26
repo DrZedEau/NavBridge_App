@@ -27,6 +27,18 @@ pub fn video_frame_path(socket_path: impl AsRef<Path>) -> PathBuf {
 pub fn camera_frame_path(socket_path: impl AsRef<Path>) -> PathBuf {
     socket_path.as_ref().with_file_name("camera.rgba")
 }
+
+/// The Pi's clock is synchronized, by chrony or systemd-timesyncd, from GNSS
+/// or the network, as `timedatectl` reports it. Until it is, its time may be
+/// wrong: the menu shows none, and Settings' Set car clock gives the car none.
+pub fn clock_synced() -> bool {
+    // SAFETY: with no mode bits, adjtimex only reads the kernel's clock state
+    // into the timex it is given.
+    unsafe {
+        let mut timex: libc::timex = std::mem::zeroed();
+        libc::adjtimex(&mut timex) >= 0 && timex.status & libc::STA_UNSYNC == 0
+    }
+}
 pub const VIDEO_FRAME_MAGIC: [u8; 4] = *b"NBRG";
 pub const VIDEO_FRAME_HEADER_SIZE: usize = 20;
 

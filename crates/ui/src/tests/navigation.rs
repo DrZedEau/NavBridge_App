@@ -1382,6 +1382,13 @@ fn status_lights_follow_bluetooth_the_hotspot_and_the_gnss_fix() {
     assert_eq!(status_lights(&snapshot).2, LedState::On);
     let clock = clock_text();
     assert!(clock.len() == 5 && clock.as_bytes()[2] == b':', "{clock}");
+    // The menu shows the time only while the Pi's clock is synchronized.
+    assert_eq!(
+        menu_clock().is_empty(),
+        !navbridge_common::clock_synced(),
+        "{:?}",
+        menu_clock()
+    );
 }
 
 #[test]
