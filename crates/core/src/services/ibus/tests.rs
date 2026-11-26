@@ -235,8 +235,6 @@ const PDC_DISTANCES: PdcDistances = PdcDistances {
 
 #[test]
 fn the_pdcs_answer_gives_its_sensors_left_to_right() {
-    // Asked as BlueBus asks it, from the diagnosis address.
-    assert_eq!(pdc_question(), "3F03601B47");
     assert_eq!(
         read(&car_line(0x60, 0x3F, &PDC_ANSWER)),
         Some(Reading::Pdc(PDC_DISTANCES))
@@ -247,7 +245,7 @@ fn the_pdcs_answer_gives_its_sensors_left_to_right() {
 }
 
 #[test]
-fn the_pdc_is_asked_only_in_reverse_while_its_view_is_chosen() {
+fn the_board_is_told_whether_to_ask_the_pdc_and_the_core_only_reads() {
     let (mut board, device) = pseudo_terminal();
     let ibus = IbusService::start(IbusConfig {
         enabled: true,
@@ -255,29 +253,28 @@ fn the_pdc_is_asked_only_in_reverse_while_its_view_is_chosen() {
         ..IbusConfig::default()
     });
     wait_for(&ibus, |v| v.interface);
-    // In reverse, but with another view: nothing.
+    // Another view: the board, which starts without asking the PDC, is told
+    // nothing.
+    assert_eq!(sent_to_board(&mut board), "");
+    // The PDC's view: one command, whatever the gear, as the board asks the
+    // PDC in reverse itself.
+    ibus.set_pdc(true);
+    assert_eq!(sent_to_board(&mut board), "PDC ON\n");
     board
-        .write_all(b"IBUS1 RX 6 800ABF130111000000004670\r\n")
+        .write_all(b"PDC ON\r\nIBUS1 RX 6 800ABF130111000000004670\r\n")
         .unwrap();
     wait_for(&ibus, |v| v.reverse == Some(true));
-    assert_eq!(sent_to_board(&mut board), "");
-    // With the PDC's view, the question, again and again.
-    ibus.set_pdc(true);
-    let asked = sent_to_board(&mut board);
-    assert!(asked.starts_with("IBUS SEND 1 3F03601B47\n"), "{asked:?}");
-    assert!(sent_to_board(&mut board).starts_with("IBUS SEND 1 3F03601B47\n"));
-    // Its answer shows, while it keeps coming.
+    assert_eq!(sent_to_board(&mut board), "", "no frame of the core's own");
+    // The PDC's answers, as the board hears them, show; the board's reply is
+    // no damaged line.
     board
         .write_all(format!("{}\r\n", car_line(0x60, 0x3F, &PDC_ANSWER)).as_bytes())
         .unwrap();
     wait_for(&ibus, |v| v.pdc == Some(PDC_DISTANCES));
-    // Out of reverse, it is no longer asked.
-    board
-        .write_all(b"IBUS1 RX 7 800ABF1302B00000000047D3\r\n")
-        .unwrap();
-    wait_for(&ibus, |v| v.reverse == Some(false));
-    thread::sleep(PDC_INTERVAL * 2);
-    while !sent_to_board(&mut board).is_empty() {}
+    assert_eq!(ibus.snapshot().bad_lines, 0);
+    // Another view again: told once.
+    ibus.set_pdc(false);
+    assert_eq!(sent_to_board(&mut board), "PDC OFF\n");
     assert_eq!(sent_to_board(&mut board), "");
 }
 

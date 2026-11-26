@@ -245,7 +245,8 @@ pressed, held or released, and maps them through `[ibus.buttons]` to the UI's
 actions. Each press becomes a tap for the UI (holds and releases are not used
 yet), sent through an event channel that wakes the main loop, which passes it on as
 `ServerEvent::Input`; the UI handles it as a key, alongside the keyboard's.
-The board gets two commands. With Settings' Automatic switch on
+The core only reads the I-Bus; what goes on it, the board's firmware builds
+from three commands. With Settings' Automatic switch on
 (`auto_switch` in settings.toml, passed in `IbusConfig`), `RGB RPI` the first
 time the port opens after the core starts; the switch applies at the next
 start, and a port that opens again later gets nothing. And at Settings' Set
@@ -253,13 +254,13 @@ car clock (`ClientCommand::SetCarClock`), `TIME YYYY-MM-DD HH:MM:SS`, the Pi's
 local time when the line goes: the main loop checks that the clock is
 synchronized (`adjtimex`, as `timedatectl` does) and asks the service, which
 raises a flag that the reading thread sends on, between reads, while the port
-is open. The board's `TIME ...` and `ERROR ...` replies are logged. And with
-Settings' Reverse on PDC (`IbusService::set_pdc`), while the state says
-reverse, the reading thread sends `IBUS SEND 1 3F03601B47` every 250 ms,
-shortening its read wait to keep time: the board puts that frame, from the
-diagnosis address, on the car's I-Bus, and the PDC (`60`) answers with `A0`
-and its eight distances, which the state keeps for 2 seconds
-(`VehicleSnapshot.pdc`). The board says
+is open. And `PDC ON` or `PDC OFF`, whether Settings' Reverse is PDC
+(`IbusService::set_pdc`): the reading thread sends it at each change, and
+`PDC ON` again at each opening of the port, as the firmware starts without.
+With it on, the firmware asks the PDC (`3F 03 60 1B`) while the car is in
+reverse, and the PDC (`60`) answers with `A0` and its eight distances, which
+the state keeps for 2 seconds (`VehicleSnapshot.pdc`). The board's `TIME`,
+`PDC` and `ERROR` replies are logged. The board says
 which picture the screen shows, `RGB RPI` (NavBridge's) or `RGB NAV` (the
 factory navigation's), on opening and at each change; the
 state keeps the last one until the interface goes away, and buttons count only

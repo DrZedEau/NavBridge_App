@@ -503,11 +503,16 @@ while the car is in reverse:
   something, nearer the car the closer it is: yellow from 60 cm, orange from
   30 cm, red closer. No distances are written. The fields show only while
   the PDC answers, so that a silent one never looks like a clear road.
-  The PDC module (`60`) gives its distances
-  only when asked: in reverse, the core asks it four times a second, as
-  BlueBus does, through the board's `IBUS SEND 1 3F03601B47`, which puts the
-  question `3F 03 60 1B` on the car's I-Bus; the core logs `asking the PDC for
-  its distances`. Its answer (`A0`) holds rear left, rear right, rear centre
+  The PDC module (`60`) gives its distances only when asked, and the board's
+  firmware asks it: the core sends the board `PDC ON` while Reverse is PDC
+  (again whenever its port opens, as the firmware starts without) and
+  `PDC OFF` otherwise, and logs `told the board whether to ask the PDC in
+  reverse`. With `PDC ON`, the firmware is to ask the PDC itself while the
+  car is in reverse, as BlueBus does (`3F 03 60 1B`, from the diagnosis
+  address, four times a second), and stop at the end of reverse or when the
+  port closes; the core only reads the answers. A firmware without the
+  command answers `ERROR unknown command`, and the page shows the car alone.
+  The PDC's answer (`A0`) holds rear left, rear right, rear centre
   left and right, front left, front right, front centre left and right, in
   that order, in cm up to 150 at a field's edge, 255 for nothing seen.
   Distances older than 2 seconds are dropped. The units and the order are

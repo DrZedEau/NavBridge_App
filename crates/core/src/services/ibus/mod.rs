@@ -1,13 +1,14 @@
 //! The car's I-Bus, through the carrier board's microcontroller, which passes
-//! on each frame it hears as a line on its USB serial port. The core sends no
-//! frame towards the car itself; the board gets three commands. With Settings'
-//! Automatic switch on, "RGB RPI", for NavBridge's picture, the first time its
-//! port opens after the core starts. At Settings' Set car clock, the Pi's
-//! local date and time, "TIME 2026-11-26 19:45:30", which the board's firmware
-//! puts on the car's I-Bus for its clock. And with Settings' Reverse on PDC,
-//! while the car is in reverse, "IBUS SEND 1 3F03601B47" four times a second:
-//! the board puts that frame on the car's I-Bus, asking the PDC for its
-//! distances, as BlueBus does, and its answer is read as any frame.
+//! on each frame it hears as a line on its USB serial port. The core only
+//! reads the I-Bus: whatever goes on it, the board's firmware builds and
+//! sends, from three commands. With Settings' Automatic switch on, "RGB RPI",
+//! for NavBridge's picture, the first time its port opens after the core
+//! starts. At Settings' Set car clock, the Pi's local date and time,
+//! "TIME 2026-11-26 19:45:30", which the firmware puts on the car's I-Bus for
+//! its clock. And "PDC ON" or "PDC OFF", whether Settings' Reverse is PDC: on,
+//! the firmware asks the PDC for its distances while the car is in reverse,
+//! and its answer is read as any frame. The firmware starts with it off at
+//! each opening of the port, so the core says "PDC ON" again then.
 //!
 //! The car's buttons become UI inputs, as from keys, but only while the board
 //! says the display shows NavBridge's picture ("RGB RPI"). While it shows the
@@ -47,9 +48,6 @@ const SILENCE: Duration = Duration::from_secs(10);
 const SPEED_EXPIRY: Duration = Duration::from_secs(10);
 /// How often an interface that is missing or went away is opened again.
 const RETRY: Duration = Duration::from_secs(2);
-/// How often the PDC is asked for its distances while they are shown, as
-/// BlueBus asks it.
-const PDC_INTERVAL: Duration = Duration::from_millis(250);
 /// The PDC's distances are current for this long after its answer.
 const PDC_EXPIRY: Duration = Duration::from_secs(2);
 /// The longest the thread waits for bytes before checking whether to stop.
@@ -84,7 +82,7 @@ pub struct Heard {
 struct Flags {
     /// Set the car's clock, once.
     clock: Arc<AtomicBool>,
-    /// Ask the PDC for its distances while in reverse.
+    /// Have the board ask the PDC for its distances while in reverse.
     pdc: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 }
@@ -103,8 +101,8 @@ pub struct IbusService {
     /// Settings asked to set the car's clock, which the I-Bus thread does as
     /// soon as it can.
     clock: Arc<AtomicBool>,
-    /// Settings' Reverse is PDC: in reverse, the PDC is asked for its
-    /// distances.
+    /// Settings' Reverse is PDC: the board asks the PDC for its distances
+    /// while in reverse.
     pdc: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -155,8 +153,9 @@ impl IbusService {
         }
     }
 
-    /// Whether the PDC is asked for its distances, four times a second while
-    /// the car is in reverse: while Settings' Reverse is PDC.
+    /// Whether the board asks the PDC for its distances while the car is in
+    /// reverse: while Settings' Reverse is PDC. The board is told, "PDC ON" or
+    /// "PDC OFF", within half a second, and again whenever its port opens.
     pub fn set_pdc(&self, on: bool) {
         self.pdc.store(on, Ordering::Relaxed);
     }
@@ -220,7 +219,7 @@ impl Drop for IbusService {
 /// away, until the core stops. With `auto_switch`, the first time it opens,
 /// asks the board for NavBridge's picture; later openings leave the picture
 /// as it is. While it is open, does what `flags` ask: sets the car's clock,
-/// and asks the PDC for its distances.
+/// and tells the board whether to ask the PDC for its distances.
 fn run(
     device: &Path,
     state: &Mutex<State>,
@@ -282,9 +281,8 @@ fn unavailable(e: &io::Error) -> String {
 }
 
 /// Reads lines until the interface goes away, which returns why, or the core
-/// stops, and does what `flags` ask: sets the car's clock, and in reverse
-/// asks the PDC for its distances through the board, which puts the question
-/// on the car's I-Bus.
+/// stops, and does what `flags` ask: sets the car's clock, and tells the
+/// board whether to ask the PDC for its distances in reverse.
 fn listen(
     port: &mut serial::Port,
     state: &Mutex<State>,
@@ -294,9 +292,8 @@ fn listen(
 ) -> Option<io::Error> {
     let mut pending = Vec::new();
     let mut chunk = [0u8; 1024];
-    let question = format!("IBUS SEND 1 {}", frame::pdc_question());
-    let mut asking = false;
-    let mut ask_at = Instant::now();
+    // The board starts without asking the PDC, at each opening of its port.
+    let mut pdc_told = false;
     while !flags.stop.load(Ordering::Relaxed) {
         // The time as it is now, not when Settings asked.
         if flags.clock.swap(false, Ordering::Relaxed) {
@@ -306,27 +303,17 @@ fn listen(
                 Err(e) => warn!(%e, "could not ask the board to set the car's clock"),
             }
         }
-        let ask = flags.pdc.load(Ordering::Relaxed) && state.lock().unwrap().reverse == Some(true);
-        if ask != asking {
-            asking = ask;
-            if ask {
-                info!(%question, "asking the PDC for its distances");
-            } else {
-                info!("no longer asking the PDC");
+        let pdc = flags.pdc.load(Ordering::Relaxed);
+        if pdc != pdc_told {
+            // Once: a port that fails is opened again, and told again.
+            pdc_told = pdc;
+            let command = if pdc { "PDC ON" } else { "PDC OFF" };
+            match port.send(command) {
+                Ok(()) => info!(command, "told the board whether to ask the PDC in reverse"),
+                Err(e) => warn!(%e, command, "could not tell the board about the PDC"),
             }
         }
-        let mut wait = READ_WAIT;
-        if ask {
-            let now = Instant::now();
-            if now >= ask_at {
-                if let Err(e) = port.send(&question) {
-                    warn!(%e, "could not ask the PDC for its distances");
-                }
-                ask_at = now + PDC_INTERVAL;
-            }
-            wait = wait.min(ask_at.saturating_duration_since(Instant::now()));
-        }
-        let n = match port.read(&mut chunk, wait) {
+        let n = match port.read(&mut chunk, READ_WAIT) {
             Ok(n) => n,
             Err(e) => return Some(e),
         };
@@ -360,10 +347,13 @@ fn received(
         }
         return;
     }
-    // The board's answer to the clock's command, or to one it does not know,
-    // as a firmware from before it says.
+    // The board's answer to the clock's or the PDC's command, or to one it
+    // does not know, as a firmware from before them says.
     let reply = line.trim();
-    if reply.starts_with("TIME") || reply.starts_with("ERROR") {
+    if ["TIME", "PDC", "ERROR"]
+        .iter()
+        .any(|word| reply.starts_with(word))
+    {
         info!(reply, "the board replied");
         return;
     }

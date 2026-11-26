@@ -12,25 +12,11 @@ use serde::Deserialize;
 /// The instrument cluster (IKE), which reports speed, temperatures and more.
 const CLUSTER: u8 = 0x80;
 /// The park distance control (PDC), which gives its sensors' distances when
-/// asked.
+/// asked (`3F 03 60 1B`, from the diagnosis address, as the board's firmware
+/// asks it after "PDC ON").
 const PDC: u8 = 0x60;
-/// The diagnosis address, from which the PDC is asked for its distances.
-const DIAGNOSIS: u8 = 0x3F;
-/// The PDC's question and answer: its distances.
-const PDC_ASK: u8 = 0x1B;
+/// The PDC's answer: its distances.
 const PDC_DISTANCES: u8 = 0xA0;
-
-/// The frame that asks the PDC for its distances, as BlueBus asks: from the
-/// diagnosis address, `3F 03 60 1B` and its checksum.
-pub fn pdc_question() -> String {
-    let frame = [DIAGNOSIS, 0x03, PDC, PDC_ASK];
-    let checksum = frame.iter().fold(0, |sum, byte| sum ^ byte);
-    frame
-        .iter()
-        .chain([&checksum])
-        .map(|byte| format!("{byte:02X}"))
-        .collect()
-}
 /// The light control module (LCM), which reports the lamps.
 const LIGHTS: u8 = 0xD0;
 /// The board monitor's panel (BMBT): radio presets, arrows, knob, keys.
