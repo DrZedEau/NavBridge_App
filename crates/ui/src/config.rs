@@ -5,8 +5,10 @@ use serde::Deserialize;
 
 use navbridge_common::{DEFAULT_SOCKET_PATH, UI_WIDTH, UI_WIDTH_4_3};
 
+// Unknown keys are rejected so that a typo stops the UI instead of being
+// ignored, as in core.toml.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
     pub socket_path: String,
     pub fullscreen: bool,
@@ -38,8 +40,13 @@ impl Default for UiConfig {
 
 impl UiConfig {
     pub fn load(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        let raw = fs::read_to_string(path)?;
-        let config: Self = toml::from_str(&raw)?;
+        Self::parse(&fs::read_to_string(path)?)
+    }
+
+    /// frontend.toml's text, whose keys must all be known and whose width and
+    /// scale must be ones the UI has.
+    pub fn parse(raw: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let config: Self = toml::from_str(raw)?;
         if ![UI_WIDTH, UI_WIDTH_4_3].contains(&config.width) {
             return Err(format!(
                 "width must be {UI_WIDTH} or {UI_WIDTH_4_3}, not {}",

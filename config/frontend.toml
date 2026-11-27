@@ -1,4 +1,5 @@
-# Slint frontend configuration.
+# Slint frontend configuration. An unknown key, such as a misspelled one, stops
+# the UI with an error, as in core.toml.
 socket_path = "/run/navbridge/core.sock"
 fullscreen = false
 reconnect_ms = 1000

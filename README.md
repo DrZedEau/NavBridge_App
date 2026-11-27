@@ -236,7 +236,8 @@ and turn on wireless debugging. On the Pi, after `sudo apt install adb`, run
 Optional paired `certificate` and `private_key` PEM paths in `[android_auto]`
 replace the built-in accessory identity. The phone certificate chain is checked
 against the Google Automotive Link CA. Unknown settings are rejected, so a
-misspelled key stops the core with an error instead of being silently ignored.
+misspelled key stops the core with an error instead of being silently ignored;
+frontend.toml's stop the UI in the same way.
 
 Android USB rules cover AOA, any device that shows a file-transfer (MTP or PTP)
 or ADB interface, whoever made it, and common phone vendors. For a phone that
