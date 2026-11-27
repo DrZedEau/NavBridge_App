@@ -115,7 +115,7 @@ impl WifiService {
     }
 
     fn with(nmcli: Nmcli, settings: Arc<Settings>, wireless: bool, config: WirelessConfig) -> Self {
-        let saved = settings.load().wireless_android_auto;
+        let saved = settings.saved().wireless_android_auto;
         if wireless && !saved {
             info!("wireless Android Auto on from the command line");
         }
@@ -698,7 +698,7 @@ esac
         wifi.set_enabled(false);
         wait_for(&wifi, at_home);
         drop(wifi);
-        assert!(!settings.load().wireless_android_auto);
+        assert!(!settings.saved().wireless_android_auto);
         let wifi = start(true);
         assert!(wifi.snapshot().enabled);
         wait_for(&wifi, hotspot_on);

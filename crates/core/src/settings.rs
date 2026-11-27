@@ -42,29 +42,37 @@ pub struct Saved {
 
 pub struct Settings {
     path: PathBuf,
-    /// One change at a time, so that none is lost.
-    lock: Mutex<()>,
+    /// What is saved, read from the file once; one change at a time, so that
+    /// none is lost.
+    saved: Mutex<Saved>,
 }
 
 impl Settings {
+    /// Reads the file at `path`, once: from then on, the choices are kept
+    /// here, and each change writes the file again.
     pub fn new(path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
+        let saved = read(&path);
         Self {
-            path: path.into(),
-            lock: Mutex::new(()),
+            path,
+            saved: Mutex::new(saved),
         }
     }
 
     /// What is saved; without a readable file, the defaults.
-    pub fn load(&self) -> Saved {
-        let _one = self.lock.lock().unwrap();
-        read(&self.path)
+    pub fn saved(&self) -> Saved {
+        self.saved.lock().unwrap().clone()
     }
 
-    /// Changes what is saved, writing the whole file again.
+    /// Changes what is saved, writing the whole file again; a change to what
+    /// it already was writes nothing.
     pub fn update(&self, change: impl FnOnce(&mut Saved)) {
-        let _one = self.lock.lock().unwrap();
-        let mut saved = read(&self.path);
+        let mut saved = self.saved.lock().unwrap();
+        let before = saved.clone();
         change(&mut saved);
+        if *saved == before {
+            return;
+        }
         if let Err(e) = write(&self.path, &saved) {
             warn!(%e, path = %self.path.display(), "could not keep the settings");
         }
@@ -152,7 +160,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("state/settings.toml");
         let settings = Settings::new(&path);
-        assert_eq!(settings.load(), Saved::default());
+        assert_eq!(settings.saved(), Saved::default());
         settings.update(|saved| saved.wireless_android_auto = true);
         settings.update(|saved| saved.dpi = Some(140));
         settings.update(|saved| saved.video_codec = Some(VideoCodec::H265));
@@ -165,7 +173,7 @@ mod tests {
         settings.update(|saved| saved.call_volume_db = 6);
         settings.update(|saved| saved.default_phone = Some("64:9D:38:E1:B6:24".into()));
         assert_eq!(
-            settings.load(),
+            settings.saved(),
             Saved {
                 wireless_android_auto: true,
                 dpi: Some(140),
@@ -181,16 +189,22 @@ mod tests {
                 default_phone: Some("64:9D:38:E1:B6:24".into()),
             }
         );
+        // The next start reads them all from the file.
+        assert_eq!(Settings::new(&path).saved(), settings.saved());
         let file = fs::read_to_string(&path).unwrap();
         assert!(file.contains("theme = \"blue\""));
         assert!(file.contains("reverse_view = \"pdc\""));
         assert!(file.contains("car_model = \"e39\""));
         assert!(file.contains("video_codec = \"h265\""));
         assert!(file.contains("aspect_ratio = \"4:3\""));
+        // A change to what was already chosen leaves the file as it is.
+        fs::remove_file(&path).unwrap();
+        settings.update(|saved| saved.theme = Theme::Blue);
+        assert!(!path.exists());
         // A file from before, with wireless mode and the frame rate it no
         // longer keeps, still reads.
         fs::write(&path, "wireless_android_auto = true\nfps = 30\n").unwrap();
-        let saved = settings.load();
+        let saved = Settings::new(&path).saved();
         assert!(saved.wireless_android_auto);
         assert_eq!(
             (

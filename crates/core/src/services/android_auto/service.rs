@@ -55,7 +55,7 @@ impl ProjectionService {
         settings: Arc<Settings>,
         bluetooth: CarBluetooth,
     ) -> io::Result<Self> {
-        let saved = settings.load();
+        let saved = settings.saved();
         let state = Arc::new(RwLock::new(State {
             projection: ProjectionSnapshot {
                 dpi: saved.dpi.unwrap_or(config.projection.dpi),

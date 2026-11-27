@@ -61,8 +61,9 @@ temporary directory in tmpfs instead.
   `disconnect_phone` and `connect_phone`. Settings' choices (wireless mode, DPI,
   the video codec, the audio codec's levels,
   the call volume, the UI's theme and aspect ratio, the default phone) are kept in
-  `/var/lib/navbridge/settings.toml`, which each service changes without
-  touching the others' keys. Hiding and resuming move the phone's video
+  `/var/lib/navbridge/settings.toml`, read once as the core starts and written
+  again at each change; each service changes its own keys, without touching
+  the others'. Hiding and resuming move the phone's video
   focus, so the phone stops sending video while the NavBridge menu is shown.
 - Core to UI: `hello` (geometry check, the DPI requested from the phone, and the
   UI's shape as Settings chose it),

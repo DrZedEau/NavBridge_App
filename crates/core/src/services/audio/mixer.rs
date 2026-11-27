@@ -156,7 +156,7 @@ pub struct ChosenLevels {
 
 impl ChosenLevels {
     pub fn new(audio: AudioConfig, settings: Arc<Settings>) -> Self {
-        let saved = settings.load();
+        let saved = settings.saved();
         Self {
             audio,
             settings,
