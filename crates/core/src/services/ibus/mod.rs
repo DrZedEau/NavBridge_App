@@ -79,12 +79,15 @@ pub struct Heard {
 }
 
 /// What the main loop asks of the I-Bus thread.
+#[derive(Default)]
 struct Flags {
-    /// Set the car's clock, once.
-    clock: Arc<AtomicBool>,
-    /// Have the board ask the PDC for its distances while in reverse.
-    pdc: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
+    /// Settings asked to set the car's clock, which the thread does once, as
+    /// soon as it can.
+    clock: AtomicBool,
+    /// Settings' Reverse is PDC: the board asks the PDC for its distances
+    /// while in reverse.
+    pdc: AtomicBool,
+    stop: AtomicBool,
 }
 
 /// The car's buttons, and the channel to the main loop.
@@ -98,22 +101,15 @@ pub struct IbusService {
     events: EventReceiver<Event>,
     /// How long after the ignition goes off the Pi shuts down, if it does.
     shutdown_delay: Option<Duration>,
-    /// Settings asked to set the car's clock, which the I-Bus thread does as
-    /// soon as it can.
-    clock: Arc<AtomicBool>,
-    /// Settings' Reverse is PDC: the board asks the PDC for its distances
-    /// while in reverse.
-    pdc: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
+    /// Shared with the I-Bus thread.
+    flags: Arc<Flags>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl IbusService {
     pub fn start(config: IbusConfig) -> Self {
         let state = Arc::new(Mutex::new(State::default()));
-        let clock = Arc::new(AtomicBool::new(false));
-        let pdc = Arc::new(AtomicBool::new(false));
-        let stop = Arc::new(AtomicBool::new(false));
+        let flags = Arc::new(Flags::default());
         let (sender, events) = events::channel().expect("create the I-Bus event channel");
         let shutdown_delay = config
             .shutdown
@@ -122,11 +118,7 @@ impl IbusService {
         let worker = if config.enabled {
             state.lock().unwrap().problem = Some("Opening the interface".into());
             let shared = state.clone();
-            let flags = Flags {
-                clock: clock.clone(),
-                pdc: pdc.clone(),
-                stop: stop.clone(),
-            };
+            let thread_flags = flags.clone();
             let device = PathBuf::from(config.device);
             let buttons = Buttons {
                 bindings: config.buttons,
@@ -135,7 +127,7 @@ impl IbusService {
             let auto_switch = config.auto_switch;
             let worker = thread::Builder::new()
                 .name("ibus".into())
-                .spawn(move || run(&device, &shared, &flags, &buttons, auto_switch))
+                .spawn(move || run(&device, &shared, &thread_flags, &buttons, auto_switch))
                 .expect("start the I-Bus thread");
             Some(worker)
         } else {
@@ -146,9 +138,7 @@ impl IbusService {
             state,
             events,
             shutdown_delay,
-            clock,
-            pdc,
-            stop,
+            flags,
             worker,
         }
     }
@@ -157,7 +147,7 @@ impl IbusService {
     /// reverse: while Settings' Reverse is PDC. The board is told, "PDC ON" or
     /// "PDC OFF", within half a second, and again whenever its port opens.
     pub fn set_pdc(&self, on: bool) {
-        self.pdc.store(on, Ordering::Relaxed);
+        self.flags.pdc.store(on, Ordering::Relaxed);
     }
 
     pub fn snapshot(&self) -> VehicleSnapshot {
@@ -170,7 +160,7 @@ impl IbusService {
     pub fn set_car_clock(&self) -> bool {
         let open = self.worker.is_some() && self.state.lock().unwrap().problem.is_none();
         if open {
-            self.clock.store(true, Ordering::Relaxed);
+            self.flags.clock.store(true, Ordering::Relaxed);
         }
         open
     }
@@ -208,7 +198,7 @@ impl IbusService {
 
 impl Drop for IbusService {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.flags.stop.store(true, Ordering::Relaxed);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -297,7 +287,7 @@ fn listen(
     while !flags.stop.load(Ordering::Relaxed) {
         // The time as it is now, not when Settings asked.
         if flags.clock.swap(false, Ordering::Relaxed) {
-            let command = clock_command(&local_time());
+            let command = clock_command(&navbridge_common::local_time());
             match port.send(&command) {
                 Ok(()) => info!(%command, "asked the board to set the car's clock"),
                 Err(e) => warn!(%e, "could not ask the board to set the car's clock"),
@@ -412,17 +402,6 @@ fn clock_command(time: &libc::tm) -> String {
         time.tm_min,
         time.tm_sec
     )
-}
-
-/// The Pi's local time now, in its time zone.
-fn local_time() -> libc::tm {
-    // SAFETY: localtime_r fills the tm it is given, from the current time.
-    unsafe {
-        let now = libc::time(std::ptr::null_mut());
-        let mut local: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&now, &mut local);
-        local
-    }
 }
 
 /// The UI's inputs for a button: a tap, pressed and released at once, for a

@@ -3,7 +3,7 @@
 
 use crate::state::UiState;
 use navbridge_common::{
-    AspectRatio, CarModel, ClientCommand, ReverseView, VideoCodec, CALL_VOLUME_DB,
+    AspectRatio, CarModel, ClientCommand, ReverseView, Theme, VideoCodec, CALL_VOLUME_DB,
 };
 
 /// The projection DPIs Settings offers.
@@ -101,19 +101,8 @@ pub(crate) const SETTINGS: [Setting; 14] = [
     Setting::CarClock,
 ];
 
-/// The views Settings' Reverse offers, in the order it steps through them.
-pub(crate) const REVERSE_VIEWS: [ReverseView; 3] =
-    [ReverseView::None, ReverseView::Camera, ReverseView::Pdc];
-
 /// How long Set car clock reads "Sent" after a press.
 const CAR_CLOCK_SENT: std::time::Duration = std::time::Duration::from_secs(3);
-
-/// The themes Settings offers, in the order it steps through them.
-pub(crate) const THEMES: [navbridge_common::Theme; 3] = [
-    navbridge_common::Theme::Amber,
-    navbridge_common::Theme::Blue,
-    navbridge_common::Theme::Green,
-];
 
 pub(crate) fn settings_index(state: &UiState) -> usize {
     state.settings_index.min(SETTINGS.len() - 1)
@@ -144,10 +133,10 @@ pub(crate) fn place(row: Setting) -> usize {
 
 /// Changes the open row's value, up or down: the hotspot, the DPI and the
 /// video codec switch, the audio codec's levels move by 1%, the call volume by
-/// 1 dB, the theme and the default phone step to the next or previous one, the
-/// aspect ratio and the automatic switch switch, Disconnect ends the
-/// wireless session, or once ended calls phones again, and Set car clock
-/// gives the car the Pi's time.
+/// 1 dB, the theme, the default phone, Reverse and Car step to the next or
+/// previous one, the aspect ratio and the automatic switch switch, Disconnect
+/// ends the wireless session, or once ended calls phones again, and Set car
+/// clock gives the car the Pi's time.
 pub(crate) fn change_setting(
     state: &mut UiState,
     up: bool,
@@ -166,18 +155,13 @@ pub(crate) fn change_setting(
             let _ = commands.send(ClientCommand::SetWireless { enabled });
             snapshot.wireless.enabled = enabled;
         }
-        // Any phone, then each paired one; past either end, round again.
+        // Any phone, then each paired one.
         Setting::DefaultPhone => {
             let bluetooth = &mut snapshot.bluetooth;
             let choices: Vec<Option<String>> = std::iter::once(None)
                 .chain(bluetooth.phones.iter().map(|p| Some(p.address.clone())))
                 .collect();
-            let i = choices
-                .iter()
-                .position(|c| *c == bluetooth.default_phone)
-                .unwrap_or(0);
-            let n = choices.len();
-            let address = choices[if up { i + 1 } else { i + n - 1 } % n].clone();
+            let address = cycle(&choices, &bluetooth.default_phone, up);
             let _ = commands.send(ClientCommand::SetDefaultPhone {
                 address: address.clone(),
             });
@@ -227,13 +211,8 @@ pub(crate) fn change_setting(
                 audio.call_volume_db = Some(db);
             }
         }
-        // The next theme, or the one before; past either end, round again.
         Setting::Theme => {
-            let i = THEMES
-                .iter()
-                .position(|&t| t == snapshot.theme)
-                .unwrap_or(0);
-            let theme = THEMES[if up { i + 1 } else { i + THEMES.len() - 1 } % THEMES.len()];
+            let theme = cycle(&Theme::ALL, &snapshot.theme, up);
             let _ = commands.send(ClientCommand::SetTheme { theme });
             snapshot.theme = theme;
         }
@@ -255,26 +234,13 @@ pub(crate) fn change_setting(
             let _ = commands.send(ClientCommand::SetAutoSwitch { enabled });
             snapshot.auto_switch = enabled;
         }
-        // The next view, or the one before; past either end, round again.
         Setting::Reverse => {
-            let n = REVERSE_VIEWS.len();
-            let i = REVERSE_VIEWS
-                .iter()
-                .position(|&v| v == snapshot.reverse_view)
-                .unwrap_or(0);
-            let view = REVERSE_VIEWS[if up { i + 1 } else { i + n - 1 } % n];
+            let view = cycle(&ReverseView::ALL, &snapshot.reverse_view, up);
             let _ = commands.send(ClientCommand::SetReverseView { view });
             snapshot.reverse_view = view;
         }
-        // The next model, or the one before; past either end, round again.
         Setting::CarModel => {
-            let models = CarModel::ALL;
-            let n = models.len();
-            let i = models
-                .iter()
-                .position(|&m| m == snapshot.car_model)
-                .unwrap_or(0);
-            let model = models[if up { i + 1 } else { i + n - 1 } % n];
+            let model = cycle(&CarModel::ALL, &snapshot.car_model, up);
             let _ = commands.send(ClientCommand::SetCarModel { model });
             snapshot.car_model = model;
         }
@@ -287,6 +253,14 @@ pub(crate) fn change_setting(
             }
         }
     }
+}
+
+/// The choice after `current`, or the one before; past either end, round
+/// again. A current choice that is not among them counts as the first.
+pub(crate) fn cycle<T: Clone + PartialEq>(choices: &[T], current: &T, up: bool) -> T {
+    let n = choices.len();
+    let i = choices.iter().position(|c| c == current).unwrap_or(0);
+    choices[if up { i + 1 } else { i + n - 1 } % n].clone()
 }
 
 /// Set car clock can act: the board is connected and the Pi's clock
@@ -418,27 +392,11 @@ pub(crate) fn setting_text(state: &UiState, row: Setting) -> (&'static str, Stri
             "Microphone",
             percent(snapshot.system.audio.microphone_percent),
         ),
-        Setting::Theme => (
-            "Theme",
-            match snapshot.theme {
-                navbridge_common::Theme::Amber => "Amber",
-                navbridge_common::Theme::Blue => "Blue",
-                navbridge_common::Theme::Green => "Green",
-            }
-            .into(),
-        ),
+        Setting::Theme => ("Theme", snapshot.theme.name().into()),
         Setting::AspectRatio => ("Aspect ratio", state.aspect_ratio().name().into()),
         Setting::AutoSwitch => ("Automatic switch", String::new()),
         Setting::CarModel => ("Car", snapshot.car_model.name().into()),
-        Setting::Reverse => (
-            "Reverse",
-            match snapshot.reverse_view {
-                ReverseView::None => "None",
-                ReverseView::Camera => "Camera",
-                ReverseView::Pdc => "PDC",
-            }
-            .into(),
-        ),
+        Setting::Reverse => ("Reverse", snapshot.reverse_view.name().into()),
         Setting::CarClock => ("Set car clock", car_clock_value(state)),
     }
 }

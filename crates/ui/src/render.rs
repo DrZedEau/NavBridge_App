@@ -257,13 +257,7 @@ pub(crate) fn menu_clock() -> String {
 
 /// Local time, "14:05".
 pub(crate) fn clock_text() -> String {
-    // SAFETY: localtime_r fills the tm it is given, from the current time.
-    let local = unsafe {
-        let now = libc::time(std::ptr::null_mut());
-        let mut local: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&now, &mut local);
-        local
-    };
+    let local = navbridge_common::local_time();
     format!("{:02}:{:02}", local.tm_hour, local.tm_min)
 }
 

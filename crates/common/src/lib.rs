@@ -39,6 +39,18 @@ pub fn clock_synced() -> bool {
         libc::adjtimex(&mut timex) >= 0 && timex.status & libc::STA_UNSYNC == 0
     }
 }
+
+/// The Pi's local time now, in its time zone.
+pub fn local_time() -> libc::tm {
+    // SAFETY: localtime_r fills the tm it is given, from the current time.
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut local: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut local);
+        local
+    }
+}
+
 pub const VIDEO_FRAME_MAGIC: [u8; 4] = *b"NBRG";
 pub const VIDEO_FRAME_HEADER_SIZE: usize = 20;
 
@@ -407,6 +419,19 @@ pub enum ReverseView {
     Pdc,
 }
 
+impl ReverseView {
+    /// Settings' order.
+    pub const ALL: [ReverseView; 3] = [ReverseView::None, ReverseView::Camera, ReverseView::Pdc];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ReverseView::None => "None",
+            ReverseView::Camera => "Camera",
+            ReverseView::Pdc => "PDC",
+        }
+    }
+}
+
 /// The park distance control's sensors as its module last gave them, left to
 /// right as seen from above the car, in its own units (centimetres, as far as
 /// is known); 255 where a sensor sees nothing.
@@ -424,6 +449,19 @@ pub enum Theme {
     Amber,
     Blue,
     Green,
+}
+
+impl Theme {
+    /// Settings' order.
+    pub const ALL: [Theme; 3] = [Theme::Amber, Theme::Blue, Theme::Green];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Theme::Amber => "Amber",
+            Theme::Blue => "Blue",
+            Theme::Green => "Green",
+        }
+    }
 }
 
 /// The UI's shape, as Settings offers it.
@@ -793,6 +831,17 @@ mod tests {
             serde_json::to_string(&InputAction::PhoneTel).unwrap(),
             "\"phone_tel\""
         );
+    }
+
+    #[test]
+    fn settings_lists_each_theme_and_reverse_view_once() {
+        assert_eq!(Theme::ALL.map(Theme::name), ["Amber", "Blue", "Green"]);
+        assert_eq!(
+            ReverseView::ALL.map(ReverseView::name),
+            ["None", "Camera", "PDC"]
+        );
+        assert_eq!(Theme::ALL[0], Theme::default());
+        assert_eq!(ReverseView::ALL[0], ReverseView::default());
     }
 
     #[test]
