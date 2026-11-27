@@ -227,8 +227,9 @@ and reverse gear, manual or automatic
 (`13`, sensor status), and when the light module sends it: the low beam
 (`5B`, lamp status). The main loop hands each snapshot to the Android Auto service, which
 takes the speed, the handbrake and the low beam from it; the low beam's changes
-set night mode. The UI covers every screen with its reverse page (a
-placeholder until the reverse camera) while the snapshot says reverse. It
+set night mode. While the snapshot says reverse, the UI covers every screen
+with its reverse page, the camera's or the PDC's as Settings' Reverse chooses;
+with None, the screen stays as it is. It
 opens the port raw and exclusive, so GPSD cannot
 probe it, and never at 1200 baud, which would restart the board into its
 bootloader. It waits for bytes in `poll()`, at most 500 ms so that it can stop,
@@ -312,8 +313,9 @@ replaces `camera.rgba`, beside `video.rgba` and in its format; the file is
 removed when reverse ends. Of an interlaced picture only the top field is
 shown: it holds the 240 lines the UI has, so no deinterlacer is needed and
 nothing combs. The UI watches `camera.rgba` as it does the projection's
-frame, and until a picture comes shows `AppSnapshot.camera`: `No camera
-connected` while there is none it can use, nothing while one starts. The capture path has not yet run on a camera; the V4L2 structures are
+frame, and until a picture comes writes out the camera's state,
+`AppSnapshot.camera`: `No camera connected` while there is none it can use,
+nothing while one starts. The capture path has not yet run on a camera; the V4L2 structures are
 checked against the kernel's ioctl numbers.
 
 The PDC's page draws from `VehicleSnapshot.pdc` (see the I-Bus above), in
@@ -353,4 +355,4 @@ Auto's USB discovery must then leave Apple's devices alone.
 ## Next
 
 - IBUS: battery voltage and oil temperature.
-- iPhone CarPlay, and the reverse camera: see above.
+- iPhone CarPlay: see above.

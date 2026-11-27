@@ -204,7 +204,8 @@ pub(crate) fn handle_action(
         let _ = slint::quit_event_loop();
         return;
     }
-    // The reverse camera covers every screen: keys act on none of them.
+    // The reverse page, the camera's or the PDC's, covers every screen: keys
+    // act on none of them.
     if reversing(state) {
         return;
     }
