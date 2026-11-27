@@ -8,7 +8,8 @@ use std::rc::Rc;
 use crate::pdc::PDC_NOTHING;
 use crate::{render::*, settings_page::*, state::*, AppWindow};
 use navbridge_common::{
-    ReverseView, StreamFormat, VehicleSnapshot, UI_HEIGHT, UI_WIDTH, UI_WIDTH_4_3,
+    CameraState, GnssSnapshot, GnssStatus, MemoryUsage, Position, ReverseView, Satellites,
+    StreamFormat, VehicleSnapshot, UI_HEIGHT, UI_WIDTH, UI_WIDTH_4_3,
 };
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
@@ -43,24 +44,35 @@ fn preview() {
     snapshot.wireless.enabled = true;
     snapshot.wireless.hotspot = true;
     snapshot.wireless.status = "Hotspot NavBridge-984B is on (5 GHz, channel 36)".into();
-    snapshot.gnss.receiver = "u-blox (ttyACM1)".into();
-    snapshot.gnss.status = "3D fix".into();
-    snapshot.gnss.satellites = "9 / 14".into();
-    snapshot.gnss.position = "48.85837, 2.29448".into();
-    snapshot.gnss.altitude = "35.0 m".into();
-    snapshot.gnss.speed = "36.0 km/h".into();
-    snapshot.gnss.hdop = "0.9".into();
-    snapshot.gnss.utc = "12:05:31".into();
+    snapshot.gnss = GnssSnapshot {
+        receiver: Some("u-blox (ttyACM1)".into()),
+        status: GnssStatus::Fix3d,
+        satellites: Some(Satellites {
+            used: 9,
+            visible: 14,
+        }),
+        position: Some(Position {
+            latitude: 48.85837,
+            longitude: 2.29448,
+        }),
+        altitude_m: Some(35.0),
+        speed_kmh: Some(36.0),
+        hdop: Some(0.9),
+        utc: Some("2026-09-20T12:05:31.000Z".into()),
+    };
     snapshot.usb.selected = Some(navbridge_common::UsbDeviceInfo {
         product: "Pixel 10".into(),
         ..Default::default()
     });
     snapshot.projection.dpi = 160;
     snapshot.projection.decoder = "FFmpeg 7.1.5 h264 (software)".into();
-    snapshot.system.cpu_usage = "12.5%".into();
-    snapshot.system.memory = "1.2 / 7.9 GB".into();
-    snapshot.system.cpu_temp = "52.3 °C".into();
-    snapshot.system.audio.codec = "USB audio CODEC (08bb:2902)".into();
+    snapshot.system.cpu_percent = Some(12.5);
+    snapshot.system.memory = Some(MemoryUsage {
+        used_kib: 1_258_291,
+        total_kib: 8_283_750,
+    });
+    snapshot.system.cpu_temp_c = Some(52.3);
+    snapshot.system.audio.codec = Some("USB audio CODEC (08bb:2902)".into());
     snapshot.system.usb_devices = vec![
         "Google Inc. Android Open Accessory device".into(),
         "U-Blox AG [u-blox 7]".into(),
@@ -119,7 +131,7 @@ fn preview() {
     };
     // The Pi's clock is synchronized: Set car clock shows the time it gives.
     snapshot.clock_synced = true;
-    snapshot.camera = "No camera connected".into();
+    snapshot.camera = Some(CameraState::Missing);
     for (name, screen, page) in [
         // Each Phone page follows another screen, so that its switch is
         // drawn as it ends up, not as its animation starts.

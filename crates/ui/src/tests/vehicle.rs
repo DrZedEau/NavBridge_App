@@ -1,6 +1,6 @@
 use crate::pdc::{self, PDC_NOTHING};
 use crate::render::*;
-use navbridge_common::{PdcDistances, VehicleSnapshot};
+use navbridge_common::{CameraState, PdcDistances, VehicleSnapshot};
 
 #[test]
 fn the_ibus_page_shows_readings_and_what_is_missing() {
@@ -32,8 +32,8 @@ fn the_ibus_page_shows_readings_and_what_is_missing() {
     assert_eq!(kilometres(Some(1_024)), "1 024 km");
     assert_eq!(consumption(vehicle.consumption_dl), "13.2 L/100 km");
     assert_eq!(consumption(Some(90)), "9.0 L/100 km");
-    assert_eq!(gnss_speed("36.0 km/h"), "GPS 36.0 km/h");
-    assert_eq!(gnss_speed(""), "");
+    assert_eq!(gnss_speed(Some(36.0)), "GPS 36.0 km/h");
+    assert_eq!(gnss_speed(None), "");
 
     let unknown = VehicleSnapshot {
         status: "Interface not connected".into(),
@@ -45,6 +45,25 @@ fn the_ibus_page_shows_readings_and_what_is_missing() {
     assert_eq!(consumption(unknown.consumption_dl), "n/a");
     // Without the core, nothing is known about the car.
     assert_eq!(vehicle_status(&vehicle, false), "Unavailable");
+}
+
+#[test]
+fn the_reverse_page_says_only_that_there_is_no_camera() {
+    let ready = CameraState::Ready {
+        name: "usbtv".into(),
+        format: "720x480 YUYV, interlaced".into(),
+    };
+    assert_eq!(
+        camera_text(Some(&CameraState::Missing)),
+        "No camera connected"
+    );
+    // One it cannot use is none, as far as the page goes; the log says why.
+    let failed = CameraState::Failed("the camera offers no YUYV or UYVY picture, only MJPG".into());
+    assert_eq!(camera_text(Some(&failed)), "No camera connected");
+    // Starting, the page stays black until its first picture; and it says
+    // nothing while Reverse is not Camera.
+    assert_eq!(camera_text(Some(&ready)), "");
+    assert_eq!(camera_text(None), "");
 }
 
 #[test]

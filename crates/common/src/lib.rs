@@ -77,11 +77,17 @@ pub struct UsbSnapshot {
     pub error: Option<String>,
 }
 
+/// The Pi's own readings; each is absent while it cannot be read.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SystemSnapshot {
-    pub cpu_usage: String,
-    pub memory: String,
-    pub cpu_temp: String,
+    /// How busy the CPUs were over the last second, in percent of them all.
+    #[serde(default)]
+    pub cpu_percent: Option<f64>,
+    #[serde(default)]
+    pub memory: Option<MemoryUsage>,
+    /// The SoC's temperature, in °C.
+    #[serde(default)]
+    pub cpu_temp_c: Option<f32>,
     #[serde(default)]
     pub audio: AudioSnapshot,
     /// The USB devices plugged in, by name, in the order of their ports;
@@ -90,10 +96,20 @@ pub struct SystemSnapshot {
     pub usb_devices: Vec<String>,
 }
 
+/// The memory in use, which the kernel cannot make available, and all of it,
+/// in KiB.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MemoryUsage {
+    pub used_kib: u64,
+    pub total_kib: u64,
+}
+
 /// The USB codec that ALSA plays to and records from.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AudioSnapshot {
-    pub codec: String,
+    /// The codec's name and USB IDs; absent while ALSA has no such card.
+    #[serde(default)]
+    pub codec: Option<String>,
     /// The codec's output and input as its hardware runs them; absent while
     /// nothing plays or records.
     #[serde(default)]
@@ -202,16 +218,58 @@ pub enum ProjectionEvent {
     RequestHostUi,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+/// The GNSS receiver, as GPSD reports it. A reading is absent until the
+/// receiver gives it, and again once it is too old to trust.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
 pub struct GnssSnapshot {
-    pub receiver: String,
-    pub status: String,
-    pub satellites: String,
-    pub position: String,
-    pub altitude: String,
-    pub speed: String,
-    pub hdop: String,
-    pub utc: String,
+    /// The receiver GPSD reads, by its driver and port: "u-blox (ttyACM1)".
+    pub receiver: Option<String>,
+    pub status: GnssStatus,
+    pub satellites: Option<Satellites>,
+    pub position: Option<Position>,
+    /// Above mean sea level, in metres; 3D fixes only.
+    pub altitude_m: Option<f64>,
+    /// Over the ground, in km/h.
+    pub speed_kmh: Option<f64>,
+    /// The horizontal dilution of precision.
+    pub hdop: Option<f64>,
+    /// The fix's time, in UTC, as GPSD gives it: "2026-09-20T12:00:00.000Z".
+    pub utc: Option<String>,
+}
+
+/// What GPSD and its receiver do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GnssStatus {
+    /// Until GPSD answers.
+    #[default]
+    Connecting,
+    /// GPSD does not answer.
+    Unavailable,
+    /// GPSD reports no receiver.
+    NotDetected,
+    /// A receiver, which has given no position report yet.
+    Waiting,
+    /// The receiver's last position report is too old.
+    Stale,
+    NoFix,
+    Fix2d,
+    Fix3d,
+}
+
+/// The satellites the receiver uses for its fix, and those it sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Satellites {
+    pub used: u32,
+    pub visible: u32,
+}
+
+/// In degrees.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Position {
+    pub latitude: f64,
+    pub longitude: f64,
 }
 
 /// Wireless Android Auto: whether it is on, and what the built-in Wi-Fi does.
@@ -351,13 +409,27 @@ pub struct AppSnapshot {
     /// Settings' Reverse: what the screen shows while the car is in reverse.
     #[serde(default)]
     pub reverse_view: ReverseView,
-    /// The reverse camera, while Reverse is Camera: what it does, as its page
-    /// says while it has no picture.
+    /// The reverse camera, while Reverse is Camera.
     #[serde(default)]
-    pub camera: String,
+    pub camera: Option<CameraState>,
     /// Settings' Car: the model the PDC's page draws.
     #[serde(default)]
     pub car_model: CarModel,
+}
+
+/// What the reverse camera does.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CameraState {
+    /// No camera at the configured path.
+    #[default]
+    Missing,
+    /// Open with its format agreed, waiting for reverse.
+    Ready { name: String, format: String },
+    /// Streaming to the frame file.
+    Showing { name: String, format: String },
+    /// There, but it cannot be used: what went wrong.
+    Failed(String),
 }
 
 /// The car, as Settings' Car names it, whose drawing the PDC's page shows;

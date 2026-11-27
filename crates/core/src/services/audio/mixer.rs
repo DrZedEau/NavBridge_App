@@ -65,10 +65,7 @@ pub fn status(config: &AudioConfig, chosen: (Option<u8>, Option<u8>)) -> AudioSn
     let output_pcm = find(&cards, &config.playback_device);
     let input_pcm = find(&cards, &config.capture_device);
     let Some((codec, _)) = output_pcm.or(input_pcm) else {
-        return AudioSnapshot {
-            codec: "Not detected".into(),
-            ..Default::default()
-        };
+        return AudioSnapshot::default();
     };
     let usb_id = fs::read_to_string(format!("/proc/asound/card{}/usbid", codec.index)).ok();
     // While a PCM is open, hw_params holds its format after plug and dmix.
@@ -86,7 +83,7 @@ pub fn status(config: &AudioConfig, chosen: (Option<u8>, Option<u8>)) -> AudioSn
     let shown =
         |found: Option<(&Control, Level)>, chosen| found.map(|(_, level)| level.shown(chosen));
     AudioSnapshot {
-        codec: describe(codec, usb_id.as_deref()),
+        codec: Some(describe(codec, usb_id.as_deref())),
         output: format(output_pcm, 'p'),
         input: format(input_pcm, 'c'),
         volume: levels(&output, &input),
@@ -524,7 +521,7 @@ mod tests {
     fn live_codec_status() {
         let status = status(&AudioConfig::default(), (None, None));
         println!("{status:?}");
-        assert_ne!(status.codec, "Not detected");
+        assert!(status.codec.is_some());
         assert!(!status.volume.is_empty());
     }
 }

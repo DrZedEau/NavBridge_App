@@ -1,5 +1,5 @@
 //! GPSD owns USB discovery and receiver protocol negotiation; never probe unrelated serial ports.
-use navbridge_common::GnssSnapshot;
+use navbridge_common::{GnssSnapshot, GnssStatus, Position, Satellites};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -16,6 +16,8 @@ use tracing::{info, warn};
 
 /// Below this speed, GNSS heading is noise rather than the direction of travel.
 const MIN_BEARING_SPEED: f64 = 1.0;
+/// A reading older than this no longer describes the receiver's fix.
+const MAX_AGE: Duration = Duration::from_secs(5);
 
 /// A position from the receiver, in degrees, metres and metres per second.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,10 +48,7 @@ pub struct GnssService {
 impl GnssService {
     /// `updates` hears when a receiver comes and goes, and gets every fix.
     pub fn start(updates: impl Fn(GnssUpdate) + Send + 'static) -> Self {
-        let snapshot = Arc::new(RwLock::new(GnssSnapshot {
-            status: "Connecting to GPSD".into(),
-            ..Default::default()
-        }));
+        let snapshot = Arc::new(RwLock::new(GnssSnapshot::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (shared, stopped) = (snapshot.clone(), stop.clone());
         let worker = thread::spawn(move || {
@@ -124,7 +123,7 @@ impl GnssService {
                 }
                 receiver(false);
                 *shared.write().unwrap() = GnssSnapshot {
-                    status: "GPSD unavailable".into(),
+                    status: GnssStatus::Unavailable,
                     ..Default::default()
                 };
                 for _ in 0..10 {
@@ -191,15 +190,11 @@ impl Receiver {
             self.sky = None;
             self.hdop = None;
         }
-        self.data.receiver = self
-            .devices
-            .get(&self.selected)
-            .cloned()
-            .unwrap_or_default();
+        self.data.receiver = self.devices.get(&self.selected).cloned();
         if self.selected.is_empty() {
-            self.data.status = "Not detected".into();
+            self.data.status = GnssStatus::NotDetected;
         } else if self.tpv.is_none() {
-            self.data.status = "Detected / waiting for data".into();
+            self.data.status = GnssStatus::Waiting;
         }
     }
     fn device(&mut self, v: &Value) {
@@ -219,10 +214,10 @@ impl Receiver {
     }
     fn clear_fix(&mut self) {
         self.field_times = [None; 4];
-        self.data.position.clear();
-        self.data.altitude.clear();
-        self.data.speed.clear();
-        self.data.utc.clear();
+        self.data.position = None;
+        self.data.altitude_m = None;
+        self.data.speed_kmh = None;
+        self.data.utc = None;
     }
     /// Applies a GPSD report, and returns the fix it carries from the
     /// selected receiver, if any.
@@ -257,55 +252,62 @@ impl Receiver {
                     self.tpv = Some(now);
                     let mode = v["mode"].as_u64().unwrap_or(0);
                     self.data.status = match mode {
-                        2 => "Connected / 2D fix",
-                        3 => "Connected / 3D fix",
-                        _ => "Connected / No fix",
-                    }
-                    .into();
+                        2 => GnssStatus::Fix2d,
+                        3 => GnssStatus::Fix3d,
+                        _ => GnssStatus::NoFix,
+                    };
                     if mode < 2 {
                         self.clear_fix();
                     }
                     if mode == 2 {
-                        self.data.altitude.clear();
+                        self.data.altitude_m = None;
                         self.field_times[1] = None;
                     }
                     if mode >= 2 {
-                        if let (Some(lat), Some(lon)) = (number(v, "lat"), number(v, "lon")) {
-                            if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) {
+                        if let (Some(latitude), Some(longitude)) =
+                            (number(v, "lat"), number(v, "lon"))
+                        {
+                            if (-90.0..=90.0).contains(&latitude)
+                                && (-180.0..=180.0).contains(&longitude)
+                            {
                                 self.field_times[0] = Some(now);
-                                self.data.position = format!("{lat:.5}, {lon:.5}");
+                                self.data.position = Some(Position {
+                                    latitude,
+                                    longitude,
+                                });
                             }
                         }
                         if let Some(speed) = number(v, "speed").filter(|s| *s >= 0.0) {
                             self.field_times[2] = Some(now);
-                            self.data.speed = format!("{:.1} km/h", speed * 3.6);
+                            self.data.speed_kmh = Some(speed * 3.6);
                         }
                         if let Some(time) = v["time"].as_str() {
-                            self.data.utc = time.replace('T', " ").replace('Z', "");
+                            self.data.utc = Some(time.into());
                             self.field_times[3] = Some(now);
                         }
                         if mode == 3 {
                             if let Some(alt) = number(v, "altMSL") {
                                 self.field_times[1] = Some(now);
-                                self.data.altitude = format!("{alt:.1} m");
+                                self.data.altitude_m = Some(alt);
                             }
                         }
                     }
                     return fix(v, mode);
                 } else {
                     let sats = v["satellites"].as_array();
-                    let used = v["uSat"].as_u64().or_else(|| {
-                        sats.map(|s| s.iter().filter(|s| s["used"] == true).count() as u64)
+                    let count = |key: &str| v[key].as_u64().map(|n| n as u32);
+                    let used = count("uSat").or_else(|| {
+                        sats.map(|s| s.iter().filter(|s| s["used"] == true).count() as u32)
                     });
-                    let view = v["nSat"].as_u64().or_else(|| sats.map(|s| s.len() as u64));
+                    let visible = count("nSat").or_else(|| sats.map(|s| s.len() as u32));
                     // GPSD can send satellite and DOP-only SKY reports separately.
                     // Missing fields do not invalidate the last observation or refresh its age.
-                    if let (Some(u), Some(n)) = (used, view) {
-                        self.data.satellites = format!("{u} / {n}");
+                    if let (Some(used), Some(visible)) = (used, visible) {
+                        self.data.satellites = Some(Satellites { used, visible });
                         self.sky = Some(now);
                     }
                     if let Some(hdop) = number(v, "hdop").filter(|n| *n > 0.0) {
-                        self.data.hdop = format!("{hdop:.1}");
+                        self.data.hdop = Some(hdop);
                         self.hdop = Some(now);
                     }
                 }
@@ -315,38 +317,34 @@ impl Receiver {
         None
     }
     fn expire(&mut self, now: Instant) {
-        for (field, timestamp) in [
-            &mut self.data.position,
-            &mut self.data.altitude,
-            &mut self.data.speed,
-            &mut self.data.utc,
-        ]
-        .into_iter()
-        .zip(self.field_times.iter_mut())
-        {
-            if timestamp.is_some_and(|t| now.duration_since(t) > Duration::from_secs(5)) {
-                field.clear();
-                *timestamp = None;
+        let old = |at: Option<Instant>| at.is_some_and(|t| now.duration_since(t) > MAX_AGE);
+        let [position, altitude, speed, utc] = self.field_times.map(old);
+        if position {
+            self.data.position = None;
+        }
+        if altitude {
+            self.data.altitude_m = None;
+        }
+        if speed {
+            self.data.speed_kmh = None;
+        }
+        if utc {
+            self.data.utc = None;
+        }
+        for time in &mut self.field_times {
+            if old(*time) {
+                *time = None;
             }
         }
-        if self
-            .tpv
-            .is_some_and(|t| now.duration_since(t) > Duration::from_secs(5))
-        {
+        if old(self.tpv) {
             self.clear_fix();
-            self.data.status = "Detected / data stale".into();
+            self.data.status = GnssStatus::Stale;
         }
-        if self
-            .sky
-            .is_some_and(|t| now.duration_since(t) > Duration::from_secs(5))
-        {
-            self.data.satellites.clear();
+        if old(self.sky) {
+            self.data.satellites = None;
         }
-        if self
-            .hdop
-            .is_some_and(|t| now.duration_since(t) > Duration::from_secs(5))
-        {
-            self.data.hdop.clear();
+        if old(self.hdop) {
+            self.data.hdop = None;
         }
     }
 }
@@ -397,6 +395,15 @@ mod tests {
         );
     }
     use serde_json::json;
+    fn satellites(used: u32, visible: u32) -> Option<Satellites> {
+        Some(Satellites { used, visible })
+    }
+    fn position(latitude: f64, longitude: f64) -> Option<Position> {
+        Some(Position {
+            latitude,
+            longitude,
+        })
+    }
     #[test]
     #[ignore = "requires a USB receiver managed by local GPSD"]
     fn live_gpsd_receiver() {
@@ -412,19 +419,23 @@ mod tests {
             .filter(|u| matches!(u, GnssUpdate::Fix(_)))
             .count();
         println!(
-            "Receiver: {}; status: {}; satellites: {}; fixes passed on: {fixes}",
+            "Receiver: {:?}; status: {:?}; satellites: {:?}; fixes passed on: {fixes}",
             snapshot.receiver, snapshot.status, snapshot.satellites
         );
         assert!(
-            !snapshot.receiver.is_empty(),
+            snapshot.receiver.is_some(),
             "GPSD did not report a receiver"
         );
         assert_eq!(updates.first(), Some(&GnssUpdate::Receiver(true)));
         assert!(
-            !snapshot.satellites.is_empty() || snapshot.status.starts_with("Connected"),
+            snapshot.satellites.is_some()
+                || matches!(
+                    snapshot.status,
+                    GnssStatus::NoFix | GnssStatus::Fix2d | GnssStatus::Fix3d
+                ),
             "No decoded receiver reports"
         );
-        if snapshot.status.ends_with("D fix") {
+        if matches!(snapshot.status, GnssStatus::Fix2d | GnssStatus::Fix3d) {
             assert!(fixes > 0, "a fix was not passed on");
         }
     }
@@ -479,18 +490,18 @@ mod tests {
             &json!({"class":"SKY","device":"test","hdop":0.7}),
             now + Duration::from_secs(4),
         );
-        assert_eq!(r.data.satellites, "12 / 25");
+        assert_eq!(r.data.satellites, satellites(12, 25));
         r.expire(now + Duration::from_secs(6));
-        assert!(r.data.satellites.is_empty());
-        assert_eq!(r.data.hdop, "0.7");
+        assert_eq!(r.data.satellites, None);
+        assert_eq!(r.data.hdop, Some(0.7));
         r.report(
             &json!({"class":"SKY","device":"test","satellites":[]}),
             now + Duration::from_secs(7),
         );
-        assert_eq!(r.data.satellites, "0 / 0");
+        assert_eq!(r.data.satellites, satellites(0, 0));
         r.expire(now + Duration::from_secs(10));
-        assert_eq!(r.data.satellites, "0 / 0");
-        assert!(r.data.hdop.is_empty());
+        assert_eq!(r.data.satellites, satellites(0, 0));
+        assert_eq!(r.data.hdop, None);
     }
 
     #[test]
@@ -499,22 +510,24 @@ mod tests {
         let now = Instant::now();
         let fix = json!({"class":"TPV","device":"/dev/test","mode":3,"lat":48.0,"lon":2.0,"altMSL":100.0,"speed":10.0,"time":"2026-09-20T12:00:00Z"});
         r.report(&fix, now);
-        assert_eq!(r.data.speed, "36.0 km/h");
-        assert_eq!(r.data.altitude, "100.0 m");
+        assert_eq!(r.data.status, GnssStatus::Fix3d);
+        assert_eq!(r.data.speed_kmh, Some(36.0));
+        assert_eq!(r.data.altitude_m, Some(100.0));
+        assert_eq!(r.data.utc.as_deref(), Some("2026-09-20T12:00:00Z"));
         r.report(
             &json!({"class":"TPV","device":"/dev/test","mode":1,"time":"2019-04-07T00:00:00Z"}),
             now,
         );
-        assert!(r.data.position.is_empty());
-        assert!(r.data.utc.is_empty());
+        assert_eq!(r.data.position, None);
+        assert_eq!(r.data.utc, None);
         r.report(&fix, now);
         r.expire(now + Duration::from_secs(6));
-        assert!(r.data.position.is_empty());
-        assert!(r.data.status.contains("stale"));
+        assert_eq!(r.data.position, None);
+        assert_eq!(r.data.status, GnssStatus::Stale);
         r.report(&fix, now);
         r.report(&json!({"class":"TPV","device":"/dev/test","mode":2}), now);
-        assert_eq!(r.data.position, "48.00000, 2.00000");
-        assert!(r.data.altitude.is_empty());
+        assert_eq!(r.data.position, position(48.0, 2.0));
+        assert_eq!(r.data.altitude_m, None);
     }
     #[test]
     fn partial_tpv_preserves_fields_without_renewing_their_age() {
@@ -525,19 +538,19 @@ mod tests {
             &json!({"class":"TPV","device":"a","mode":3,"speed":20}),
             now + Duration::from_secs(4),
         );
-        assert_eq!(r.data.position, "48.00000, 2.00000");
-        assert_eq!(r.data.altitude, "100.0 m");
-        assert_eq!(r.data.speed, "72.0 km/h");
+        assert_eq!(r.data.position, position(48.0, 2.0));
+        assert_eq!(r.data.altitude_m, Some(100.0));
+        assert_eq!(r.data.speed_kmh, Some(72.0));
         r.expire(now + Duration::from_secs(6));
-        assert!(r.data.position.is_empty());
-        assert!(r.data.altitude.is_empty());
-        assert!(r.data.utc.is_empty());
-        assert_eq!(r.data.speed, "72.0 km/h");
+        assert_eq!(r.data.position, None);
+        assert_eq!(r.data.altitude_m, None);
+        assert_eq!(r.data.utc, None);
+        assert_eq!(r.data.speed_kmh, Some(72.0));
         r.report(
             &json!({"class":"TPV","device":"a","mode":1}),
             now + Duration::from_secs(7),
         );
-        assert!(r.data.speed.is_empty());
+        assert_eq!(r.data.speed_kmh, None);
     }
 
     #[test]
@@ -552,13 +565,15 @@ mod tests {
             &json!({"class":"TPV","device":"b","mode":3,"lat":1,"lon":2}),
             now,
         );
-        assert!(r.data.position.is_empty());
+        assert_eq!(r.data.position, None);
         r.report(&json!({"class":"SKY","device":"a","satellites":[{"used":true},{"used":false}],"hdop":1.2}),now);
-        assert_eq!(r.data.satellites, "1 / 2");
+        assert_eq!(r.data.satellites, satellites(1, 2));
+        assert_eq!(r.data.receiver.as_deref(), Some("u-blox (a)"));
         r.report(&json!({"class":"DEVICE","path":"a","activated":0}), now);
         assert_eq!(r.selected, "b");
-        assert!(r.data.satellites.is_empty());
+        assert_eq!(r.data.satellites, None);
         r.report(&json!({"class":"DEVICE","path":"b","activated":0}), now);
-        assert_eq!(r.data.status, "Not detected");
+        assert_eq!(r.data.status, GnssStatus::NotDetected);
+        assert_eq!(r.data.receiver, None);
     }
 }

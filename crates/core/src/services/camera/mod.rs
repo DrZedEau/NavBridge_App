@@ -44,6 +44,7 @@ use std::time::{Duration, Instant};
 
 use device::{fourcc_text, Device};
 use format::{colors, field_name, picture_lines};
+use navbridge_common::CameraState;
 use picture::Pictures;
 use serde::Deserialize;
 use tracing::{info, warn};
@@ -96,32 +97,6 @@ fn first_usb_camera(dir: &std::path::Path) -> Option<PathBuf> {
         .collect();
     found.sort();
     found.into_iter().next()
-}
-
-/// What the camera is doing, for the System page.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum CameraState {
-    /// No camera at the configured path.
-    #[default]
-    Missing,
-    /// Open with its format agreed, waiting for reverse.
-    Ready { name: String, format: String },
-    /// Streaming to the frame file.
-    Showing { name: String, format: String },
-    /// There, but it cannot be used: what went wrong.
-    Failed(String),
-}
-
-impl CameraState {
-    /// What the reverse page says while it has no picture to show: only
-    /// that there is no camera it can use, which the log explains; nothing
-    /// while one starts.
-    pub fn text(&self) -> String {
-        match self {
-            Self::Missing | Self::Failed(_) => "No camera connected".into(),
-            Self::Ready { .. } | Self::Showing { .. } => String::new(),
-        }
-    }
 }
 
 pub struct CameraService {

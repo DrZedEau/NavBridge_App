@@ -350,19 +350,3 @@ fn without_a_device_the_first_usb_grabbers_capture_node_is_used() {
     assert_eq!(named.device().unwrap(), Path::new("/dev/video0"));
     fs::remove_dir_all(dir).unwrap();
 }
-
-#[test]
-fn the_camera_says_what_it_does_while_it_has_no_picture() {
-    let ready = CameraState::Ready {
-        name: "usbtv".into(),
-        format: "720x480 YUYV, interlaced".into(),
-    };
-    assert_eq!(CameraState::Missing.text(), "No camera connected");
-    // One it cannot use is none, as far as the page goes; the log says why.
-    assert_eq!(
-        CameraState::Failed("the camera offers no YUYV or UYVY picture, only MJPG".into()).text(),
-        "No camera connected"
-    );
-    // Starting, the page stays black until its first picture.
-    assert_eq!(ready.text(), "");
-}

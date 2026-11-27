@@ -361,11 +361,7 @@ impl Core {
             clock_synced: navbridge_common::clock_synced(),
             reverse_view: saved.reverse_view,
             car_model: saved.car_model,
-            camera: self
-                .camera
-                .as_ref()
-                .map(|camera| camera.state().text())
-                .unwrap_or_default(),
+            camera: self.camera.as_ref().map(CameraService::state),
         }
     }
 

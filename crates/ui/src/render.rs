@@ -9,7 +9,10 @@ use crate::settings_page::{
 };
 use crate::state::{Screen, UiState, VideoSettings, USB_ROWS};
 use crate::{AppWindow, LedState, Palette, SettingsRow, Theme};
-use navbridge_common::{AppSnapshot, ReverseView, StreamFormat, VehicleSnapshot, UI_HEIGHT};
+use navbridge_common::{
+    AppSnapshot, CameraState, GnssSnapshot, GnssStatus, MemoryUsage, ReverseView, StreamFormat,
+    VehicleSnapshot, UI_HEIGHT,
+};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 
 /// Puts the state on screen, as each snapshot, key and tap changes it. Slint
@@ -41,20 +44,22 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
 
     ui.set_phone_message(phone_message(state).into());
 
-    let gnss = &state.snapshot.gnss;
     let core =
         |value: &str| -> slint::SharedString { core_value(state.core_connected, value).into() };
-    ui.set_gnss_receiver(core(&gnss.receiver));
-    ui.set_gnss_status(core(&gnss.status));
-    ui.set_gnss_satellites(core(&gnss.satellites));
-    ui.set_gnss_position(core(&gnss.position));
-    ui.set_gnss_altitude(core(&gnss.altitude));
-    ui.set_gnss_speed(core(&gnss.speed));
-    ui.set_gnss_hdop(core(&gnss.hdop));
-    ui.set_gnss_utc(core(&gnss.utc));
-    ui.set_cpu_usage(available(&state.snapshot.system.cpu_usage).into());
-    ui.set_ram_usage(available(&state.snapshot.system.memory).into());
-    ui.set_cpu_temperature(available(&state.snapshot.system.cpu_temp).into());
+    let [receiver, status, satellites, position, altitude, speed, hdop, utc] =
+        gnss_rows(&state.snapshot.gnss);
+    ui.set_gnss_receiver(core(&receiver));
+    ui.set_gnss_status(core(&status));
+    ui.set_gnss_satellites(core(&satellites));
+    ui.set_gnss_position(core(&position));
+    ui.set_gnss_altitude(core(&altitude));
+    ui.set_gnss_speed(core(&speed));
+    ui.set_gnss_hdop(core(&hdop));
+    ui.set_gnss_utc(core(&utc));
+    let system = &state.snapshot.system;
+    ui.set_cpu_usage(or_na(system.cpu_percent.map(|percent| format!("{percent:.1}%"))).into());
+    ui.set_ram_usage(or_na(system.memory.map(memory_text)).into());
+    ui.set_cpu_temperature(or_na(system.cpu_temp_c.map(|c| format!("{c:.1} °C"))).into());
     let devices: Vec<slint::SharedString> = usb_rows(&state.snapshot, state.core_connected)
         .into_iter()
         .map(Into::into)
@@ -74,7 +79,7 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
     ui.set_projection_resolution(projection_resolution(state.video).into());
     ui.set_projection_decoder(core(&state.snapshot.projection.decoder));
     let audio = &state.snapshot.system.audio;
-    let present = state.core_connected && audio.codec != "Not detected";
+    let present = state.core_connected && audio.codec.is_some();
     let (output_type, output_rate) = stream_text(audio.output, present, state.core_connected);
     ui.set_audio_output_type(output_type.into());
     ui.set_audio_output_rate(output_rate.into());
@@ -131,7 +136,7 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
     ui.set_reversing(reversing(state));
     // The reverse page: the camera, or the PDC's car and its sensors' fields.
     ui.set_reverse_camera(state.snapshot.reverse_view == ReverseView::Camera);
-    ui.set_camera_status(state.snapshot.camera.clone().into());
+    ui.set_camera_status(camera_text(state.snapshot.camera.as_ref()).into());
     let zones = pdc::zones(state.ui_width(), state.snapshot.vehicle.pdc);
     if let Some(list) = update_list(&ui.get_pdc_zones(), zones) {
         ui.set_pdc_zones(list);
@@ -145,7 +150,7 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
     let vehicle = &state.snapshot.vehicle;
     ui.set_vehicle_status(vehicle_status(vehicle, state.core_connected).into());
     ui.set_vehicle_speed(reading(vehicle.speed_kmh, "km/h").into());
-    ui.set_vehicle_gnss_speed(gnss_speed(&state.snapshot.gnss.speed).into());
+    ui.set_vehicle_gnss_speed(gnss_speed(state.snapshot.gnss.speed_kmh).into());
     ui.set_vehicle_rpm(reading(vehicle.rpm, "rpm").into());
     ui.set_vehicle_coolant(reading(vehicle.coolant_c, "°C").into());
     ui.set_vehicle_outside(reading(vehicle.outside_c, "°C").into());
@@ -190,6 +195,77 @@ pub(crate) fn available(value: &str) -> String {
     }
 }
 
+/// A reading's text, or "n/a" while it cannot be read.
+pub(crate) fn or_na(text: Option<String>) -> String {
+    text.unwrap_or_else(|| "n/a".into())
+}
+
+/// "25% (2.0/8.0 GiB)".
+pub(crate) fn memory_text(memory: MemoryUsage) -> String {
+    let gib = |kib: u64| kib as f64 / 1_048_576.0;
+    let percent = match memory.total_kib {
+        0 => 0.0,
+        total => 100.0 * memory.used_kib as f64 / total as f64,
+    };
+    format!(
+        "{percent:.0}% ({:.1}/{:.1} GiB)",
+        gib(memory.used_kib),
+        gib(memory.total_kib)
+    )
+}
+
+/// The GNSS page's values, empty where the receiver has given none: the
+/// receiver, its status, satellites, position, altitude, speed, HDOP and
+/// time.
+pub(crate) fn gnss_rows(gnss: &GnssSnapshot) -> [String; 8] {
+    let text = |value: Option<String>| value.unwrap_or_default();
+    [
+        text(gnss.receiver.clone()),
+        gnss_status(gnss.status).into(),
+        text(
+            gnss.satellites
+                .map(|s| format!("{} / {}", s.used, s.visible)),
+        ),
+        text(
+            gnss.position
+                .map(|p| format!("{:.5}, {:.5}", p.latitude, p.longitude)),
+        ),
+        text(gnss.altitude_m.map(|m| format!("{m:.1} m"))),
+        text(gnss.speed_kmh.map(|kmh| format!("{kmh:.1} km/h"))),
+        text(gnss.hdop.map(|hdop| format!("{hdop:.1}"))),
+        // "2026-09-20T12:00:00.000Z" as "2026-09-20 12:00:00.000".
+        text(
+            gnss.utc
+                .as_ref()
+                .map(|time| time.replace('T', " ").replace('Z', "")),
+        ),
+    ]
+}
+
+/// The GNSS page's Status / Fix.
+pub(crate) fn gnss_status(status: GnssStatus) -> &'static str {
+    match status {
+        GnssStatus::Connecting => "Connecting to GPSD",
+        GnssStatus::Unavailable => "GPSD unavailable",
+        GnssStatus::NotDetected => "Not detected",
+        GnssStatus::Waiting => "Detected / waiting for data",
+        GnssStatus::Stale => "Detected / data stale",
+        GnssStatus::NoFix => "Connected / No fix",
+        GnssStatus::Fix2d => "Connected / 2D fix",
+        GnssStatus::Fix3d => "Connected / 3D fix",
+    }
+}
+
+/// What the reverse page says while it has no picture to show: only that
+/// there is no camera it can use, which the core's log explains; nothing
+/// while one starts.
+pub(crate) fn camera_text(camera: Option<&CameraState>) -> &'static str {
+    match camera {
+        Some(CameraState::Missing | CameraState::Failed(_)) => "No camera connected",
+        Some(CameraState::Ready { .. } | CameraState::Showing { .. }) | None => "",
+    }
+}
+
 /// With wireless mode on, the Phone page offers pairing a phone.
 pub(crate) fn pair_option(state: &UiState) -> bool {
     state.core_connected && state.snapshot.wireless.enabled
@@ -231,9 +307,9 @@ pub(crate) fn phone_message(state: &UiState) -> String {
 /// GNSS fix, orange while a receiver has none.
 pub(crate) fn status_lights(snapshot: &AppSnapshot) -> (LedState, LedState, LedState) {
     let light = |on: bool| if on { LedState::On } else { LedState::Off };
-    let gnss = if !snapshot.gnss.position.trim().is_empty() {
+    let gnss = if snapshot.gnss.position.is_some() {
         LedState::On
-    } else if !snapshot.gnss.receiver.trim().is_empty() {
+    } else if snapshot.gnss.receiver.is_some() {
         LedState::Waiting
     } else {
         LedState::Off
@@ -294,12 +370,8 @@ pub(crate) fn reading(value: Option<impl std::fmt::Display>, unit: &str) -> Stri
 }
 
 /// The GNSS speed beside the car's own, while there is a fix.
-pub(crate) fn gnss_speed(speed: &str) -> String {
-    if speed.trim().is_empty() {
-        String::new()
-    } else {
-        format!("GPS {speed}")
-    }
+pub(crate) fn gnss_speed(speed_kmh: Option<f64>) -> String {
+    speed_kmh.map_or_else(String::new, |kmh| format!("GPS {kmh:.1} km/h"))
 }
 
 /// "1 024 km".

@@ -5,7 +5,8 @@ use crate::config::KeyboardConfig;
 use crate::input::{KeyAction, KeyMap};
 use crate::{actions::*, projection::*, render::*, settings_page::*, state::*, LedState};
 use navbridge_common::{
-    AppSnapshot, ClientCommand, NavigationKey, ReverseView, TouchKind, VideoCodec,
+    AppSnapshot, ClientCommand, GnssSnapshot, GnssStatus, MemoryUsage, NavigationKey, Position,
+    ReverseView, Satellites, TouchKind, VideoCodec,
 };
 
 fn connected_projection() -> UiState {
@@ -1424,6 +1425,53 @@ fn on_a_4_3_panel_touches_stay_between_the_phones_margins() {
 }
 
 #[test]
+fn the_gnss_and_system_pages_write_out_the_cores_readings() {
+    let mut gnss = GnssSnapshot::default();
+    assert_eq!(
+        gnss_rows(&gnss),
+        ["", "Connecting to GPSD", "", "", "", "", "", ""].map(String::from)
+    );
+    gnss = GnssSnapshot {
+        receiver: Some("u-blox (ttyACM1)".into()),
+        status: GnssStatus::Fix3d,
+        satellites: Some(Satellites {
+            used: 9,
+            visible: 14,
+        }),
+        position: Some(Position {
+            latitude: 48.858372,
+            longitude: 2.294481,
+        }),
+        altitude_m: Some(35.04),
+        speed_kmh: Some(36.0),
+        hdop: Some(0.87),
+        utc: Some("2026-09-20T12:05:31.000Z".into()),
+    };
+    assert_eq!(
+        gnss_rows(&gnss),
+        [
+            "u-blox (ttyACM1)",
+            "Connected / 3D fix",
+            "9 / 14",
+            "48.85837, 2.29448",
+            "35.0 m",
+            "36.0 km/h",
+            "0.9",
+            "2026-09-20 12:05:31.000",
+        ]
+        .map(String::from)
+    );
+    assert_eq!(
+        memory_text(MemoryUsage {
+            used_kib: 2_097_152,
+            total_kib: 8_388_608
+        }),
+        "25% (2.0/8.0 GiB)"
+    );
+    assert_eq!(or_na(None), "n/a");
+}
+
+#[test]
 fn status_lights_follow_bluetooth_the_hotspot_and_the_gnss_fix() {
     let mut snapshot = AppSnapshot::default();
     assert_eq!(
@@ -1433,12 +1481,15 @@ fn status_lights_follow_bluetooth_the_hotspot_and_the_gnss_fix() {
     snapshot.bluetooth.ready = true;
     snapshot.wireless.hotspot = true;
     // A receiver without a fix is orange.
-    snapshot.gnss.receiver = "u-blox (ttyACM1)".into();
+    snapshot.gnss.receiver = Some("u-blox (ttyACM1)".into());
     assert_eq!(
         status_lights(&snapshot),
         (LedState::On, LedState::On, LedState::Waiting)
     );
-    snapshot.gnss.position = "48.85837, 2.29448".into();
+    snapshot.gnss.position = Some(Position {
+        latitude: 48.85837,
+        longitude: 2.29448,
+    });
     assert_eq!(status_lights(&snapshot).2, LedState::On);
     let clock = clock_text();
     assert!(clock.len() == 5 && clock.as_bytes()[2] == b':', "{clock}");
