@@ -240,7 +240,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     IpcEvent::Server(ServerEvent::Snapshot { snapshot }) => {
                         let was_connected = state.snapshot.projection.phone_connected;
                         let now_connected = snapshot.projection.phone_connected;
-                        state.snapshot = snapshot;
+                        state.snapshot = *snapshot;
 
                         // Snapshot transition is a safety net for a UI that was
                         // started/reconnected after the real-time event occurred.

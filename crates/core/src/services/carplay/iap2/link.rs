@@ -232,12 +232,10 @@ impl Synchronization {
             max_retransmissions: data[8],
             max_cumulative_acks: data[9],
             sessions: data[10..]
-                .chunks_exact(3)
-                .map(|s| Session {
-                    id: s[0],
-                    kind: s[1],
-                    version: s[2],
-                })
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|&[id, kind, version]| Session { id, kind, version })
                 .collect(),
         })
     }

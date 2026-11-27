@@ -136,19 +136,14 @@ pub struct StreamFormat {
     pub rate: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectionPhase {
+    #[default]
     WaitingForPhone,
     Starting,
     Running,
     Error,
-}
-
-impl Default for ProjectionPhase {
-    fn default() -> Self {
-        Self::WaitingForPhone
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -720,8 +715,9 @@ pub enum ServerEvent {
         /// The UI's shape as Settings chose it; until then, frontend.toml's.
         aspect_ratio: Option<AspectRatio>,
     },
+    /// Boxed: a snapshot is far larger than the other events.
     Snapshot {
-        snapshot: AppSnapshot,
+        snapshot: Box<AppSnapshot>,
     },
     ProjectionEvent {
         event: ProjectionEvent,

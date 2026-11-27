@@ -164,7 +164,9 @@ impl IpcServer {
         unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, millis) };
     }
     pub fn broadcast_snapshot(&mut self, snapshot: AppSnapshot) {
-        self.broadcast_event(ServerEvent::Snapshot { snapshot });
+        self.broadcast_event(ServerEvent::Snapshot {
+            snapshot: Box::new(snapshot),
+        });
     }
     pub fn broadcast_event(&mut self, event: ServerEvent) {
         self.clients.retain_mut(|client| {

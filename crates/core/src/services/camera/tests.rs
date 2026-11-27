@@ -31,8 +31,8 @@ fn packed(
             Packing::Uyvy => [cb, luma, cr, luma],
         };
         let row = &mut data[y as usize * stride..][..width as usize * 2];
-        for chunk in row.chunks_exact_mut(4) {
-            chunk.copy_from_slice(&pair);
+        for chunk in row.as_chunks_mut::<4>().0 {
+            *chunk = pair;
         }
     }
     data

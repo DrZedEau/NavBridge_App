@@ -157,10 +157,7 @@ fn phone_shortcuts_send_once_and_only_in_connected_phone_view() {
         let action = map.action_for(letter).unwrap();
         assert_eq!(action, KeyAction::Phone(expected));
         assert_eq!(map.action_for(&letter.to_uppercase()), Some(action));
-        let mut state = UiState::default();
-        state.screen = Screen::Phone;
-        state.core_connected = true;
-        state.snapshot.projection.phone_connected = true;
+        let mut state = connected_projection();
         let (tx, rx) = std::sync::mpsc::channel();
         handle_key_event(&mut state, action, true, false, &tx);
         handle_key_event(&mut state, action, true, true, &tx);

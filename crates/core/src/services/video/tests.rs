@@ -682,7 +682,7 @@ fn the_middle_of_a_picture_is_published_without_its_margins() {
     assert_eq!(&published[8..12], &240u32.to_le_bytes());
     let pixels = &published[VIDEO_FRAME_HEADER_SIZE..];
     assert_eq!(pixels.len(), 320 * 240 * 4);
-    for row in pixels.chunks_exact(320 * 4) {
+    for row in pixels.as_chunks::<{ 320 * 4 }>().0 {
         assert_eq!(row[0], 40, "the first column shown");
         assert_eq!(row[319 * 4], (359 % 256) as u8, "the last column shown");
     }

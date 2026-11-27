@@ -88,7 +88,7 @@ pub(crate) fn configure_colors(
         _ => ffmpeg::ffi::SWS_CS_ITU601,
     };
     let result = unsafe {
-        let coefficients = ffmpeg::ffi::sws_getCoefficients(matrix as i32);
+        let coefficients = ffmpeg::ffi::sws_getCoefficients(matrix);
         ffmpeg::ffi::sws_setColorspaceDetails(
             context.as_mut_ptr(),
             coefficients,

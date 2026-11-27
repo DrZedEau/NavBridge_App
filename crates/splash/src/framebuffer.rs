@@ -161,11 +161,11 @@ impl Layout {
             .chunks_exact_mut(self.stride)
             .zip(picture.rgb.chunks_exact(self.width as usize * 3))
         {
-            for (target, rgb) in row
+            for (target, &rgb) in row
                 .chunks_exact_mut(self.bytes_per_pixel)
-                .zip(pixels.chunks_exact(3))
+                .zip(pixels.as_chunks::<3>().0)
             {
-                let value = self.pixel([rgb[0], rgb[1], rgb[2]]).to_le_bytes();
+                let value = self.pixel(rgb).to_le_bytes();
                 target.copy_from_slice(&value[..self.bytes_per_pixel]);
             }
         }
