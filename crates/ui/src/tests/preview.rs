@@ -397,11 +397,20 @@ fn stage(state: &mut UiState, name: &str) {
 fn capture(ui: &AppWindow, window: &MinimalSoftwareWindow, name: &str, size: (u32, u32)) {
     let (width, height) = size;
     ui.set_clock("14:05".into());
-    ui.window().request_redraw();
     let mut pixels = vec![slint::Rgb8Pixel::default(); (width * height) as usize];
-    window.draw_if_needed(|renderer| {
-        renderer.render(&mut pixels, width as usize);
-    });
+    // A switch that changed starts sliding as it is drawn: drawn again until
+    // it is there, as the panel shows it a moment later.
+    loop {
+        ui.window().request_redraw();
+        window.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, width as usize);
+        });
+        if !window.has_active_animations() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        slint::platform::update_timers_and_animations();
+    }
     let mut image = format!("P6\n{width} {height}\n255\n").into_bytes();
     for pixel in &pixels {
         image.extend_from_slice(&[pixel.r, pixel.g, pixel.b]);

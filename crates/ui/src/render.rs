@@ -10,8 +10,12 @@ use crate::settings_page::{
 use crate::state::{Screen, UiState, VideoSettings, USB_ROWS};
 use crate::{AppWindow, LedState, Palette, SettingsRow, Theme};
 use navbridge_common::{AppSnapshot, ReverseView, StreamFormat, VehicleSnapshot, UI_HEIGHT};
-use slint::{ComponentHandle, Image};
+use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 
+/// Puts the state on screen, as each snapshot, key and tap changes it. Slint
+/// skips a property set to the value it has; the lists keep their models,
+/// whose rows change only where they differ, so that their items are not
+/// made anew and redrawn each time.
 pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
     ui.set_page_width(state.ui_width() as f32);
     if ui.get_screen() != state.screen as i32 {
@@ -55,7 +59,9 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
         .into_iter()
         .map(Into::into)
         .collect();
-    ui.set_usb_devices(slint::ModelRc::new(slint::VecModel::from(devices)));
+    if let Some(list) = update_list(&ui.get_usb_devices(), devices) {
+        ui.set_usb_devices(list);
+    }
     // On the panel, the window takes the display mode; until it is shown, the
     // size this UI is designed for.
     let size = ui.window().size();
@@ -80,7 +86,9 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
         .iter()
         .map(|page| page.title().into())
         .collect();
-    ui.set_settings_pages(slint::ModelRc::new(slint::VecModel::from(pages)));
+    if let Some(list) = update_list(&ui.get_settings_pages(), pages) {
+        ui.set_settings_pages(list);
+    }
     ui.set_settings_choice(settings_choice(state) as i32);
     ui.set_settings_page_open(state.settings_page.is_some());
     ui.set_settings_title(
@@ -105,7 +113,9 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
             }
         })
         .collect();
-    ui.set_settings_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+    if let Some(list) = update_list(&ui.get_settings_rows(), rows) {
+        ui.set_settings_rows(list);
+    }
     ui.set_settings_index(settings_index(state) as i32);
     ui.global::<Palette>()
         .set_theme(match state.snapshot.theme {
@@ -123,7 +133,9 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
     ui.set_reverse_camera(state.snapshot.reverse_view == ReverseView::Camera);
     ui.set_camera_status(state.snapshot.camera.clone().into());
     let zones = pdc::zones(state.ui_width(), state.snapshot.vehicle.pdc);
-    ui.set_pdc_zones(slint::ModelRc::new(slint::VecModel::from(zones)));
+    if let Some(list) = update_list(&ui.get_pdc_zones(), zones) {
+        ui.set_pdc_zones(list);
+    }
     ui.set_pdc_car_box(pdc::car_box(state.ui_width()));
     ui.set_car_model(pdc::drawing(state.snapshot.car_model));
     if let Some(request) = pairing {
@@ -143,6 +155,31 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
     // the newest one as soon as it can be, without waiting for the phone.
     refresh_projection(ui, state);
     refresh_camera(ui, state);
+}
+
+/// Makes the list model `current` show `rows`: a row that differs is set, and
+/// rows are added or removed at the end, so the others stay as they are. Gives
+/// a new model to set in its place while `current` is not one this can change,
+/// as before the first render.
+pub(crate) fn update_list<T: Clone + PartialEq + 'static>(
+    current: &ModelRc<T>,
+    rows: Vec<T>,
+) -> Option<ModelRc<T>> {
+    let Some(list) = current.as_any().downcast_ref::<VecModel<T>>() else {
+        return Some(ModelRc::new(VecModel::from(rows)));
+    };
+    while list.row_count() > rows.len() {
+        list.remove(list.row_count() - 1);
+    }
+    let kept = list.row_count();
+    let mut rows = rows.into_iter();
+    for (index, row) in rows.by_ref().take(kept).enumerate() {
+        if list.row_data(index).as_ref() != Some(&row) {
+            list.set_row_data(index, row);
+        }
+    }
+    list.extend(rows);
+    None
 }
 
 pub(crate) fn available(value: &str) -> String {
