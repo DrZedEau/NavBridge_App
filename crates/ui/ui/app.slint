@@ -76,6 +76,9 @@ export struct SettingsRow {
     // A switch in place of the value, on or off.
     toggle: bool,
     on: bool,
+    // The value in a monospace font, as a password, where I, l and 1, or O
+    // and 0, must not look alike.
+    mono: bool,
 }
 
 // A shape of the PDC's page, as SVG path commands in the page's pixels: a
@@ -757,9 +760,17 @@ export component AppWindow inherits Window {
                                 inverse: line.chosen && !line.open;
                             }
                         }
-                        if !row.toggle: Text {
+                        if !row.toggle && !row.mono: Text {
                             text: row.value;
                             color: line.ink; font-size: root.settings-font; font-weight: 700;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if !row.toggle && row.mono: Text {
+                            text: row.value;
+                            color: line.ink; font-size: root.settings-font; font-weight: 700;
+                            font-family: "DejaVu Sans Mono";
                             horizontal-alignment: right;
                             vertical-alignment: center;
                             overflow: elide;

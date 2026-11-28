@@ -151,6 +151,7 @@ pub(crate) fn tap_setting(state: &mut UiState, index: usize, half: i32, commands
     }
     match SETTINGS[index] {
         Setting::Hotspot
+        | Setting::Password
         | Setting::DefaultPhone
         | Setting::Disconnect
         | Setting::Dpi
@@ -308,9 +309,9 @@ pub(crate) fn handle_action(
         }
         // A page: Left/Right choose a row and Enter opens it; then Left/Right
         // change its value and Enter or Back close it again. Enter flips a
-        // switch, the hotspot's or the automatic switch's, at once,
-        // disconnects or connects the phone, and sets the car's clock. Back
-        // returns to the list.
+        // switch, the hotspot's or the automatic switch's, at once, shows or
+        // hides the password, disconnects or connects the phone, and sets the
+        // car's clock. Back returns to the list.
         Screen::Settings => {
             let places = state.settings_page.map_or(0..1, |page| page.places());
             let (first, rows) = (places.start, places.len().max(1));
@@ -326,6 +327,7 @@ pub(crate) fn handle_action(
                     if matches!(
                         selected_setting(state),
                         Setting::Hotspot
+                            | Setting::Password
                             | Setting::AutoSwitch
                             | Setting::Disconnect
                             | Setting::CarClock

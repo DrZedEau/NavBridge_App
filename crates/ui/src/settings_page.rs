@@ -58,6 +58,8 @@ impl SettingsPage {
 pub(crate) enum Setting {
     /// Wireless Android Auto: the hotspot, and Bluetooth for phones.
     Hotspot,
+    /// The hotspot's password, hidden until shown, for a computer to join it.
+    Password,
     /// The one paired phone called for wireless Android Auto, or any.
     DefaultPhone,
     /// Ends the wireless session; then, Connect phone calls phones again.
@@ -84,10 +86,11 @@ pub(crate) enum Setting {
 }
 
 /// Every row, page by page in the list's order.
-pub(crate) const SETTINGS: [Setting; 14] = [
+pub(crate) const SETTINGS: [Setting; 15] = [
     Setting::Theme,
     Setting::AspectRatio,
     Setting::Hotspot,
+    Setting::Password,
     Setting::DefaultPhone,
     Setting::Disconnect,
     Setting::Volume,
@@ -132,7 +135,8 @@ pub(crate) fn place(row: Setting) -> usize {
 }
 
 /// Changes the open row's value, up or down: the hotspot, the DPI and the
-/// video codec switch, the audio codec's levels move by 1%, the call volume by
+/// video codec switch, the password shows or hides, the audio codec's levels
+/// move by 1%, the call volume by
 /// 1 dB, the theme, the default phone, Reverse and Car step to the next or
 /// previous one, the aspect ratio and the automatic switch switch, Disconnect
 /// ends the wireless session, or once ended calls phones again, and Set car
@@ -154,6 +158,16 @@ pub(crate) fn change_setting(
             let enabled = !snapshot.wireless.enabled;
             let _ = commands.send(ClientCommand::SetWireless { enabled });
             snapshot.wireless.enabled = enabled;
+        }
+        // Hidden at once; shown once the core's snapshot brings the password,
+        // which it sends as soon as it is asked.
+        Setting::Password => {
+            let show = !snapshot.wireless.show_password;
+            let _ = commands.send(ClientCommand::ShowWifiPassword { show });
+            if !show {
+                snapshot.wireless.show_password = false;
+                snapshot.wireless.password = None;
+            }
         }
         // Any phone, then each paired one.
         Setting::DefaultPhone => {
@@ -318,7 +332,9 @@ pub(crate) fn louder(db: Option<i8>, up: bool) -> Option<i8> {
 pub(crate) fn page(row: Setting) -> SettingsPage {
     match row {
         Setting::Theme | Setting::AspectRatio => SettingsPage::Application,
-        Setting::Hotspot | Setting::DefaultPhone | Setting::Disconnect => SettingsPage::Wireless,
+        Setting::Hotspot | Setting::Password | Setting::DefaultPhone | Setting::Disconnect => {
+            SettingsPage::Wireless
+        }
         Setting::Volume | Setting::CallVolume | Setting::Microphone => SettingsPage::Audio,
         Setting::Dpi | Setting::Codec => SettingsPage::Video,
         Setting::AutoSwitch | Setting::Reverse | Setting::CarModel | Setting::CarClock => {
@@ -358,6 +374,14 @@ pub(crate) fn setting_text(state: &UiState, row: Setting) -> (&'static str, Stri
     };
     match row {
         Setting::Hotspot => ("Hotspot", String::new()),
+        // Shown, it is n/a until the hotspot has started since the core did.
+        Setting::Password => (
+            "Password",
+            match &snapshot.wireless {
+                wireless if !wireless.show_password => "Hidden".into(),
+                wireless => wireless.password.clone().unwrap_or_else(|| "n/a".into()),
+            },
+        ),
         Setting::DefaultPhone => (
             "Default phone",
             default_phone(state).unwrap_or("Any").into(),

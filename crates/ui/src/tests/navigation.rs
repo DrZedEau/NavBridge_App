@@ -406,7 +406,7 @@ fn settings_rows_are_chosen_with_left_right_and_enter_opens_or_switches_them() {
     assert_eq!(selected_setting(&state), Setting::Hotspot);
     // Left/Right only move between the page's rows, and wrap.
     press(&mut state, KeyAction::Right, false);
-    assert_eq!(selected_setting(&state), Setting::DefaultPhone);
+    assert_eq!(selected_setting(&state), Setting::Password);
     press(&mut state, KeyAction::Left, false);
     press(&mut state, KeyAction::Left, false);
     // The page's last row.
@@ -426,7 +426,7 @@ fn settings_rows_are_chosen_with_left_right_and_enter_opens_or_switches_them() {
     assert!(rx.try_recv().is_err(), "a held key switched it twice");
     // Left/Right still move on to the next row.
     press(&mut state, KeyAction::Right, false);
-    assert_eq!(selected_setting(&state), Setting::DefaultPhone);
+    assert_eq!(selected_setting(&state), Setting::Password);
     assert!(rx.try_recv().is_err());
     press(&mut state, KeyAction::Left, false);
     // A phone on USB does not stop it; a missing core does.
@@ -440,9 +440,11 @@ fn settings_rows_are_chosen_with_left_right_and_enter_opens_or_switches_them() {
     press(&mut state, KeyAction::Select, false);
     assert!(rx.try_recv().is_err());
     state.core_connected = true;
-    // Enter opens the other rows and closes them again, then Back
-    // returns to the list.
+    // Enter opens the other rows, as the default phone's, and closes them
+    // again, then Back returns to the list.
     press(&mut state, KeyAction::Right, false);
+    press(&mut state, KeyAction::Right, false);
+    assert_eq!(selected_setting(&state), Setting::DefaultPhone);
     press(&mut state, KeyAction::Select, false);
     assert!(state.settings_editing);
     press(&mut state, KeyAction::Select, false);
@@ -895,7 +897,10 @@ fn each_settings_page_has_its_rows_in_the_keys_order() {
         pages,
         [
             ("Application", vec![Theme, AspectRatio]),
-            ("Wireless", vec![Hotspot, DefaultPhone, Disconnect]),
+            (
+                "Wireless",
+                vec![Hotspot, Password, DefaultPhone, Disconnect]
+            ),
             ("Audio", vec![Volume, CallVolume, Microphone]),
             ("Video", vec![Dpi, Codec]),
             (
@@ -966,6 +971,50 @@ fn the_automatic_switch_flips_at_once_for_the_cores_next_start() {
         .filter(|&row| setting_switch(&state, row).is_some())
         .collect();
     assert_eq!(switches, [Setting::Hotspot, Setting::AutoSwitch]);
+}
+
+#[test]
+fn the_password_shows_when_the_core_sends_it_and_hides_at_once() {
+    let (tx, rx) = mpsc::channel();
+    let mut state = UiState {
+        screen: Screen::Settings,
+        core_connected: true,
+        ..UiState::default()
+    };
+    let value = |state: &UiState| setting_text(state, Setting::Password);
+    // Under the hotspot's switch, hidden.
+    assert_eq!(page(Setting::Password), SettingsPage::Wireless);
+    assert_eq!(value(&state), ("Password", "Hidden".into()));
+    assert_eq!(setting_switch(&state, Setting::Password), None);
+    // Enter asks the core for it, without opening the row; it stays hidden
+    // until the core's snapshot has it.
+    open_settings_page(&mut state, SettingsPage::Wireless);
+    state.settings_index = place(Setting::Password);
+    handle_key_event(&mut state, KeyAction::Select, true, false, &tx);
+    assert!(!state.settings_editing);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::ShowWifiPassword { show: true })
+    ));
+    assert_eq!(value(&state).1, "Hidden");
+    state.snapshot.wireless.show_password = true;
+    assert_eq!(value(&state).1, "n/a", "no hotspot has started yet");
+    state.snapshot.wireless.password = Some("Il1O0oK7mQ2pL9vR4tW8".into());
+    assert_eq!(value(&state).1, "Il1O0oK7mQ2pL9vR4tW8");
+    // A tap hides it again, at once.
+    tap_setting(&mut state, place(Setting::Password), 0, &tx);
+    assert!(!state.settings_editing, "a tap acts at once");
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::ShowWifiPassword { show: false })
+    ));
+    assert_eq!(value(&state).1, "Hidden");
+    assert_eq!(state.snapshot.wireless.password, None);
+    // Without the core, it does nothing.
+    state.core_connected = false;
+    tap_setting(&mut state, place(Setting::Password), 0, &tx);
+    handle_key_event(&mut state, KeyAction::Select, true, false, &tx);
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]

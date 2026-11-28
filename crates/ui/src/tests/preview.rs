@@ -205,10 +205,10 @@ fn preview() {
     for y in [52.0, 92.0, 132.0, 172.0, 212.0] {
         tap(200.0, y);
     }
-    // The Wireless page: its three rows, below them nothing, then its title.
+    // The Wireless page: its four rows, below them nothing, then its title.
     open_settings_page(&mut state, SettingsPage::Wireless);
     render_state(&ui, &state);
-    for y in [52.0, 92.0, 132.0, 172.0] {
+    for y in [52.0, 92.0, 132.0, 172.0, 212.0] {
         tap(200.0, y);
     }
     tap(40.0, 15.0);
@@ -229,8 +229,8 @@ fn preview() {
         *taps.borrow(),
         [
             "tile 1", "back", "page 0", "page 1", "page 2", "page 3", "page 4", "row 2 0",
-            "row 3 0", "row 4 0", "back", "row 5 0", "row 5 -1", "row 5 1", "row 10 0", "row 11 0",
-            "row 12 0", "row 13 0"
+            "row 3 0", "row 4 0", "row 5 0", "back", "row 6 0", "row 6 -1", "row 6 1", "row 11 0",
+            "row 12 0", "row 13 0", "row 14 0"
         ]
     );
     state.settings_page = None;
@@ -380,6 +380,13 @@ fn stage(state: &mut UiState, name: &str) {
     state.snapshot.bluetooth.pairing = name == "phone";
     // The automatic switch on, on its chosen row.
     state.snapshot.auto_switch = name == "settings-ibus";
+    // The hotspot's password shown, on the Wireless page: its I, l and 1,
+    // and O, o and 0 apart.
+    let wireless = &mut state.snapshot.wireless;
+    wireless.show_password = name == "settings-wireless";
+    wireless.password = wireless
+        .show_password
+        .then(|| "Il1O0oK7mQ2pL9vR4tW8".into());
     // The car in reverse, over the Phone page: the PDC's page, then the
     // camera's while it has no picture.
     state.snapshot.vehicle.reverse = Some(name.starts_with("reverse"));

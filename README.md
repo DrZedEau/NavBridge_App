@@ -305,7 +305,8 @@ PC window works alongside the keyboard:
 - **Settings**: a tap on a line of the list opens its page, and a tap on the
   page's title (‹ Wireless, say) goes back to the list. On a page, a tap
   switches Hotspot, Default phone, Theme, Aspect ratio, Automatic switch, Reverse, DPI
-  and Codec, and Disconnect or Connect and Set car clock act at once. A tap
+  and Codec, shows or hides Password, and Disconnect or Connect and Set car
+  clock act at once. A tap
   opens a level (Speakers, Calls, Microphone); then a tap on
   the left or right half of its value steps it (by 1%, or 1 dB for Calls),
   repeating while held, and a tap on its label closes it.
@@ -326,7 +327,8 @@ returns:
   phone's name), "Disconnected" once Settings disconnected the phone, or while
   pairing is open, the name to pair with and the time left.
 - **Settings**: a list of pages: the UI's theme and aspect ratio; the hotspot
-  for wireless Android Auto, the phone it connects and the end of its session;
+  for wireless Android Auto, its password, the phone it connects and the end
+  of its session;
   the audio codec's speaker volume and microphone gain, and the call volume;
   the phone's DPI and video codec; and whether the screen switches to
   NavBridge when it starts, what it shows in reverse, and the car's clock (see
@@ -349,8 +351,8 @@ Back returns to the menu.
 
 A page shows its rows, the width of the screen, under its name. Left/Right
 (or Up/Down) choose a row. Enter flips
-a switch, Hotspot or Automatic switch, disconnects or connects the phone, and
-sets the car's clock, at once; on the
+a switch, Hotspot or Automatic switch, shows or hides the password,
+disconnects or connects the phone, and sets the car's clock, at once; on the
 other rows, it opens the row: it is outlined
 and its value takes arrows. Left/Right then change the value, which takes effect
 at once, and Enter or Back close the row again. Back on a closed row returns
@@ -362,6 +364,7 @@ anywhere.
 | Application | Theme | Amber / Blue / Green | The UI's colours, on black; at once |
 | | Aspect ratio | 16:9 / 4:3 | The UI's shape, 400x240 or 320x240, at once; a phone in a session starts it again (see [A 4:3 panel](#a-43-panel)) |
 | Wireless | Hotspot | Switch, on / off | Wireless Android Auto (see below) |
+| | Password | Hidden / the hotspot's password | For a computer to join the hotspot (see below), in a monospace font; n/a until the hotspot has started since the core did, and hidden again when the core restarts |
 | | Default phone | Any / each paired phone | The only phone NavBridge calls; Any calls them all |
 | | Disconnect | The phone in a wireless session, else n/a | Ends its session; the row then reads Connect, which calls the phones again |
 | Audio | Speakers | 0-100%, 1% steps | The codec's `Speaker` level; held keys repeat |
@@ -650,9 +653,9 @@ NavBridge:
   `NavBridge-XXXX` (5 GHz, channel 36 unless core.toml's `[wireless]` names
   another, WPA2, address 10.42.0.1) and Bluetooth
   takes the same name. NetworkManager's profile `navbridge-hotspot` is created on
-  first use with a random password, which
-  `sudo nmcli -s -g 802-11-wireless-security.psk connection show navbridge-hotspot`
-  shows. Off, and whenever NavBridge stops: NetworkManager reconnects the saved
+  first use with a random password, which Settings' Password shows, as does
+  `sudo nmcli -s -g 802-11-wireless-security.psk connection show navbridge-hotspot`.
+  Off, and whenever NavBridge stops: NetworkManager reconnects the saved
   home network; the hotspot never starts on its own, so a reboot also returns to
   it.
 - **Enable pairing**, the switch at the top of the Phone page while no phone
@@ -686,8 +689,12 @@ after NetworkManager, is tried again 2 seconds later, then after twice as long
 each time, up to 5 minutes. To start with wireless mode on whatever was saved,
 pass `--wireless` to `navbridge-core` or `./scripts/run_kms.sh`. The UI can
 still turn it off; that choice is saved for starts without the flag. While
-wireless mode is on, the Pi is off the home network and SSH drops; start
-NavBridge with `--detach` so that it keeps running without the SSH session:
+wireless mode is on, the Pi is off the home network and SSH drops. A computer
+can join the hotspot instead, with the password Settings' Password shows, and
+reach the Pi at 10.42.0.1; Windows asks for a PIN first, and "Connect using a
+security key instead" takes the password. To start NavBridge from SSH on the
+home network, start it with `--detach` so that it keeps running without the
+SSH session:
 
 ```bash
 ./scripts/run_kms.sh --wireless --detach

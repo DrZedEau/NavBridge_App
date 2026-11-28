@@ -276,6 +276,14 @@ pub struct WirelessSnapshot {
     #[serde(default)]
     pub hotspot: bool,
     pub status: String,
+    /// Settings shows the hotspot's password, until it hides it again or the
+    /// core restarts.
+    #[serde(default)]
+    pub show_password: bool,
+    /// The hotspot's password, only while it is shown, and once the hotspot
+    /// has been made; none the rest of the time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
 }
 
 /// Bluetooth for wireless Android Auto: pairing, and reaching paired phones.
@@ -647,6 +655,11 @@ pub enum ClientCommand {
     },
     SetWireless {
         enabled: bool,
+    },
+    /// Shows the hotspot's password in Settings, so that a computer can join
+    /// the hotspot, or hides it again.
+    ShowWifiPassword {
+        show: bool,
     },
     SetDpi {
         dpi: u32,

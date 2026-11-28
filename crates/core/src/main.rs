@@ -242,6 +242,7 @@ impl Core {
             ClientCommand::PhoneAction { action } => self.projection.phone_action(action),
             // The choice shows at once; the Wi-Fi follows.
             ClientCommand::SetWireless { enabled } => self.wifi.set_enabled(enabled),
+            ClientCommand::ShowWifiPassword { show } => self.wifi.show_password(show),
             ClientCommand::SetDpi { dpi } => {
                 if (1..=1000).contains(&dpi) {
                     info!(dpi, "projection DPI for the next phone");

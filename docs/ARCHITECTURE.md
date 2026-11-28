@@ -183,7 +183,9 @@ autoconnects. Off, and when the core stops, it deactivates the profile, and
 NetworkManager's autoconnect returns to the saved home network; a crash or a
 reboot also ends there. The choice is kept in `/var/lib/navbridge`; the core's
 `--wireless` flag starts with it on without changing what is kept. A hotspot
-that fails or drops is started again, waiting longer each time.
+that fails or drops is started again, waiting longer each time. Once the
+hotspot has started, the service keeps its password, which the snapshot
+carries only while Settings' Password shows it (`ClientCommand::ShowWifiPassword`).
 
 The Bluetooth service, also on its own thread, talks to BlueZ over D-Bus (zbus)
 while wireless mode is on. It registers:

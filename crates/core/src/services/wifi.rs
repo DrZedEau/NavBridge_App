@@ -125,6 +125,8 @@ impl WifiService {
             enabled,
             hotspot: false,
             status: String::new(),
+            show_password: false,
+            password: None,
         }));
         let (requests, received) = mpsc::channel();
         let interface = config.interface.clone();
@@ -170,8 +172,18 @@ impl WifiService {
         }
     }
 
+    /// Shows the hotspot's password in Settings, or hides it, at once.
+    pub fn show_password(&self, show: bool) {
+        self.shared.write().unwrap().show_password = show;
+    }
+
+    /// With the hotspot's password only while Settings shows it.
     pub fn snapshot(&self) -> WirelessSnapshot {
-        self.shared.read().unwrap().clone()
+        let mut snapshot = self.shared.read().unwrap().clone();
+        if !snapshot.show_password {
+            snapshot.password = None;
+        }
+        snapshot
     }
 
     pub fn watch(&self) -> HotspotWatch {
@@ -312,6 +324,7 @@ impl Wifi {
             let ssid = ssid.trim().to_string();
             self.ssid = Some(ssid.clone());
             self.follow_config();
+            self.keep_password();
             return Ok(ssid);
         }
         let ssid = hotspot_ssid(&mac_address(&self.config.interface).unwrap_or_default());
@@ -322,7 +335,31 @@ impl Wifi {
             .run(&profile_args(&self.config, &ssid, &password))?;
         info!(%ssid, "created the wireless Android Auto hotspot");
         self.ssid = Some(ssid.clone());
+        self.shared.write().unwrap().password = Some(password);
         Ok(ssid)
+    }
+
+    /// Keeps the password of a profile made earlier, for Settings to show.
+    /// Read once: it stays with the profile.
+    fn keep_password(&self) {
+        if self.shared.read().unwrap().password.is_some() {
+            return;
+        }
+        let field = "802-11-wireless-security.psk";
+        match self
+            .nmcli
+            .run(&["-s", "-t", "-g", field, "connection", "show", PROFILE])
+        {
+            Ok(password) => {
+                let password = password.strip_suffix('\n').unwrap_or(&password);
+                if password.is_empty() {
+                    warn!("the hotspot's profile has no password");
+                } else {
+                    self.shared.write().unwrap().password = Some(password.into());
+                }
+            }
+            Err(e) => warn!(%e, "the hotspot's password cannot be read"),
+        }
     }
 
     /// Moves a profile created earlier to core.toml's interface and channel,
@@ -602,6 +639,7 @@ case "$*" in
   "-t -g 802-11-wireless.ssid connection show navbridge-hotspot")
     if [ -f created ]; then echo NavBridge-TEST; else
       echo "Error: navbridge-hotspot - no such connection profile." >&2; exit 10; fi ;;
+  "-s -t -g 802-11-wireless-security.psk connection show navbridge-hotspot") echo Secret-TEST ;;
   "connection add "*) touch created ;;
   "-w 30 connection up navbridge-hotspot")
     if [ -f notready ]; then rm notready
@@ -744,6 +782,60 @@ esac
 
         let calls = fs::read_to_string(dir.join("calls")).unwrap();
         assert_eq!(calls.matches("connection up navbridge-hotspot").count(), 2);
+        assert!(!calls.contains("unexpected"), "{calls}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_password_goes_to_the_ui_only_while_settings_shows_it() {
+        let dir = std::env::temp_dir().join(format!(
+            "navbridge-wifi-password-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("nmcli"), FAKE_NMCLI).unwrap();
+        fs::write(dir.join("active"), "home\n").unwrap();
+        let start = || {
+            let script = dir.join("nmcli").into_os_string();
+            let nmcli = Nmcli(vec!["sh".into(), script]);
+            let settings = Arc::new(Settings::new(dir.join("state/settings.toml")));
+            WifiService::with(nmcli, settings, false, WirelessConfig::default())
+        };
+        let hotspot_on = |s: &WirelessSnapshot| s.status.starts_with("Hotspot NavBridge");
+        let at_home = |s: &WirelessSnapshot| s.status == "Home Wi-Fi: Home Net";
+
+        // Before the hotspot has started, there is none to show.
+        let wifi = start();
+        wait_for(&wifi, at_home);
+        wifi.show_password(true);
+        let shown = wifi.snapshot();
+        assert!(shown.show_password && shown.password.is_none());
+        // The hotspot made now: its new password, as soon as it is up.
+        wifi.set_enabled(true);
+        wait_for(&wifi, hotspot_on);
+        let made = wifi.snapshot().password.unwrap();
+        assert_eq!(made.len(), 20);
+        // Hidden: not in the snapshot at all.
+        wifi.show_password(false);
+        assert_eq!(wifi.snapshot().password, None);
+        drop(wifi);
+
+        // A profile made earlier: its password, read once.
+        let wifi = start();
+        wifi.set_enabled(true);
+        wait_for(&wifi, hotspot_on);
+        assert_eq!(wifi.snapshot().password, None);
+        wifi.show_password(true);
+        assert_eq!(wifi.snapshot().password.as_deref(), Some("Secret-TEST"));
+        wifi.set_enabled(false);
+        wait_for(&wifi, at_home);
+        wifi.set_enabled(true);
+        wait_for(&wifi, hotspot_on);
+        drop(wifi);
+
+        let calls = fs::read_to_string(dir.join("calls")).unwrap();
+        assert_eq!(calls.matches("security.psk").count(), 1, "{calls}");
         assert!(!calls.contains("unexpected"), "{calls}");
         fs::remove_dir_all(dir).unwrap();
     }

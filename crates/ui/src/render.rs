@@ -4,8 +4,8 @@ use crate::actions::reversing;
 use crate::pdc;
 use crate::projection::{read_frame_header, refresh_camera, refresh_projection};
 use crate::settings_page::{
-    default_phone, setting_switch, setting_text, settings_choice, settings_index, SETTINGS,
-    SETTINGS_PAGES,
+    default_phone, setting_switch, setting_text, settings_choice, settings_index, Setting,
+    SETTINGS, SETTINGS_PAGES,
 };
 use crate::state::{Screen, UiState, VideoSettings, USB_ROWS};
 use crate::{AppWindow, LedState, Palette, SettingsRow, Theme};
@@ -115,6 +115,7 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
                 value: value.into(),
                 toggle: switch.is_some(),
                 on: switch.unwrap_or(false),
+                mono: row == Setting::Password,
             }
         })
         .collect();
