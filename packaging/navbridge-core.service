@@ -1,7 +1,10 @@
 [Unit]
 Description=NavBridge Android Auto, audio, GNSS and I-Bus backend
 Wants=gpsd.socket
-After=local-fs.target sound.target gpsd.socket
+# Wireless mode's hotspot and Bluetooth start with the core: at boot, it waits
+# for NetworkManager and BlueZ, so that both are already running. A machine
+# that does not run them still starts the core.
+After=local-fs.target sound.target gpsd.socket NetworkManager.service bluetooth.service
 StartLimitIntervalSec=0
 
 [Service]
