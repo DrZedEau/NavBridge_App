@@ -31,6 +31,9 @@ pub struct CarBluetooth {
     pub hands_free_address: fn() -> Option<String>,
     /// Whether the car has paired with the phone at this address.
     pub paired: fn(&str) -> bool,
+    /// Opens the hands-free connection with the paired phone at this address,
+    /// for its calls, unless it is open; returns at once.
+    pub connect_hands_free: fn(&str),
 }
 
 pub struct ProjectionService {

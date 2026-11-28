@@ -739,6 +739,12 @@ rate, and `the call's audio ended`.
 - The phone has to be paired with NavBridge's Bluetooth, as for wireless
   Android Auto, and allowed *Phone calls* for it (the phone's Bluetooth
   settings). Pairing a new phone still needs wireless mode on.
+- When Android Auto asks whether the car knows the phone, in each session, the
+  core opens the phone's hands-free connection if it is not open: a phone
+  opens it itself on a pairing it has taken calls on before, but not always on
+  a new one. The core logs `opened the phone's hands-free connection for
+  calls`, or `could not open the phone's hands-free connection` with BlueZ's
+  reason.
 - On a Raspberry Pi's own Bluetooth chip, call audio is sent over its HCI link
   (a command run before bluez-alsa starts) and LC3-SWB is turned off: the chip
   loses its packets, so phones use mSBC (16 kHz).

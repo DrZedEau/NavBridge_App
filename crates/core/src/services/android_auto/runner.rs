@@ -209,6 +209,7 @@ pub(super) fn runner(
             if let Some(address) = &hands_free {
                 info!(%address, "Android Auto is offered the car's Bluetooth for calls");
             }
+            let takes_calls = hands_free.is_some();
             let mut session = session::Session::new(config, night, parked, gnss)?
                 .with_speedometer(speedometer, speed)
                 .with_bluetooth(hands_free);
@@ -310,6 +311,11 @@ pub(super) fn runner(
                             let paired = (bluetooth.paired)(&phone);
                             info!(%phone, paired, "the phone asks whether the car's Bluetooth knows it");
                             session.bluetooth_paired(paired)?;
+                            // As a car does: a phone does not always open
+                            // hands-free itself on a new pairing.
+                            if paired && takes_calls {
+                                (bluetooth.connect_hands_free)(&phone);
+                            }
                         }
                         Action::Shutdown => {
                             for out in session.outgoing.drain(..) {

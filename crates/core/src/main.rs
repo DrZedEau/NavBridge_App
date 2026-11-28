@@ -68,6 +68,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         CarBluetooth {
             hands_free_address: services::bluetooth::hands_free_address,
             paired: services::bluetooth::paired,
+            connect_hands_free: services::bluetooth::connect_hands_free,
         },
     )?;
     // While a receiver is connected, the phone gets the car's position.

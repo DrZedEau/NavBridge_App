@@ -112,7 +112,9 @@ each one.
   bus), the service discovery also offers the car's Bluetooth (channel 8: the
   adapter's address, pairing by comparing a code), so the phone takes its calls
   there. The phone asks whether the car has paired with it, and the core answers
-  from BlueZ. The calls service asks bluez-alsa four times a second (every two
+  from BlueZ; paired, the core then opens the phone's hands-free connection
+  (BlueZ's `ConnectProfile`, on a thread), as a phone does not always open it
+  itself on a new pairing. The calls service asks bluez-alsa four times a second (every two
   seconds while it is not running) whether a hands-free source runs; while one
   does, a call is on, and two threads copy 20 ms blocks at its rate: the
   caller to the playback device, and the capture device to the caller. Each

@@ -13,7 +13,7 @@ mod rfcomm;
 mod tests;
 mod worker;
 
-pub use bluez::{hands_free_address, paired};
+pub use bluez::{connect_hands_free, hands_free_address, paired};
 
 use std::cell::Cell;
 use std::sync::atomic::AtomicBool;

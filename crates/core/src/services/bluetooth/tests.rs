@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use super::agent::{Agent, CONFIRM_TIME};
 use super::bluez::{
-    adapter, bluetooth_address, describe, is_phone, paired_phones, register_services,
-    unregister_services, AGENT, HANDS_FREE_GATEWAY_UUID, HEADSET_GATEWAY_UUID, HEADSET_PROFILE,
-    WIRELESS_PROFILE,
+    adapter, already_open, bluetooth_address, describe, device_path, is_phone, paired_phones,
+    register_services, unregister_services, AGENT, HANDS_FREE_GATEWAY_UUID, HEADSET_GATEWAY_UUID,
+    HEADSET_PROFILE, WIRELESS_PROFILE,
 };
 use super::profiles::{HeadsetProfile, WirelessProfile, JOINING_TIME};
 use super::rfcomm::listened;
@@ -27,6 +27,19 @@ fn adapter_addresses_reach_sockets_least_significant_byte_first() {
     assert_eq!(bluetooth_address("2C:CF:67:E1:98"), None);
     assert_eq!(bluetooth_address("2C:CF:67:E1:98:4D:00"), None);
     assert_eq!(bluetooth_address("2C:CF:67:E1:98:XX"), None);
+}
+
+#[test]
+fn hands_free_opens_on_the_phones_bluez_object_unless_already_open() {
+    assert_eq!(
+        device_path("64:9d:38:e1:b6:24"),
+        "/org/bluez/hci0/dev_64_9D_38_E1_B6_24"
+    );
+    assert!(already_open("org.bluez.Error.AlreadyConnected"));
+    assert!(already_open("org.bluez.Error.InProgress"));
+    // A phone out of range, or one refusing calls, is a failure to log.
+    assert!(!already_open("org.bluez.Error.Failed"));
+    assert!(!already_open("org.bluez.Error.NotAvailable"));
 }
 
 #[test]

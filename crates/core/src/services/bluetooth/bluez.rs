@@ -2,11 +2,13 @@
 //! the services NavBridge registers with them, and the phones BlueZ knows.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use super::rfcomm::{free_channel, listened};
 use super::Phone;
 use crate::services::android_auto::wireless;
+use tracing::{debug, info, warn};
 use zbus::blocking::Connection;
 use zbus::proxy::CacheProperties;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
@@ -132,10 +134,7 @@ pub fn paired(address: &str) -> bool {
     if bluetooth_address(address).is_none() {
         return false;
     }
-    let path = format!(
-        "/org/bluez/hci0/dev_{}",
-        address.to_uppercase().replace(':', "_")
-    );
+    let path = device_path(address);
     let device = Connection::system().and_then(|connection| {
         Device1ProxyBlocking::builder(&connection)
             .path(path)?
@@ -143,6 +142,63 @@ pub fn paired(address: &str) -> bool {
             .build()
     });
     device.and_then(|device| device.paired()).unwrap_or(false)
+}
+
+/// Opens the hands-free connection, for its calls, with the paired phone at
+/// `address`, on a thread of its own, as a phone may take seconds to answer.
+/// A phone opens it itself on a pairing it has taken calls on before, but not
+/// always on a new one; one already open, or that the phone is opening, stays
+/// as it is.
+pub fn connect_hands_free(address: &str) {
+    if bluetooth_address(address).is_none() {
+        return;
+    }
+    let (phone, path) = (address.to_uppercase(), device_path(address));
+    let spawned = thread::Builder::new()
+        .name("hands-free".into())
+        .spawn(move || {
+            let started = Instant::now();
+            let opened = Connection::system().and_then(|connection| {
+                Device1ProxyBlocking::builder(&connection)
+                    .path(path)?
+                    .cache_properties(CacheProperties::No)
+                    .build()?
+                    .connect_profile(HANDS_FREE_GATEWAY_UUID)
+            });
+            match opened {
+                Ok(()) => info!(
+                    %phone,
+                    ms = started.elapsed().as_millis() as u64,
+                    "opened the phone's hands-free connection for calls"
+                ),
+                Err(zbus::Error::MethodError(name, _, _)) if already_open(name.as_str()) => {
+                    debug!(%phone, %name, "the phone's hands-free connection is open")
+                }
+                Err(e) => {
+                    warn!(%phone, %e, "could not open the phone's hands-free connection")
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        warn!(%e, "could not open the phone's hands-free connection");
+    }
+}
+
+/// BlueZ's answer for a connection already open, or opening from the other
+/// side.
+pub(super) fn already_open(error: &str) -> bool {
+    matches!(
+        error,
+        "org.bluez.Error.AlreadyConnected" | "org.bluez.Error.InProgress"
+    )
+}
+
+/// BlueZ's object for the device at `address`, as "64:9D:38:E1:B6:24".
+pub(super) fn device_path(address: &str) -> String {
+    format!(
+        "/org/bluez/hci0/dev_{}",
+        address.to_uppercase().replace(':', "_")
+    )
 }
 
 pub(super) fn adapter(connection: &Connection) -> zbus::Result<Adapter1ProxyBlocking<'static>> {
