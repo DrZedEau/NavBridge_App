@@ -681,7 +681,9 @@ away, `the phone's Android Auto turned away`.
 
 The choice is kept in `/var/lib/navbridge/settings.toml`, so the next start
 brings the hotspot back. At boot, the core's service waits for NetworkManager
-and BlueZ. To start with wireless mode on whatever was saved,
+and BlueZ. A hotspot that does not start, as when the Wi-Fi is ready a moment
+after NetworkManager, is tried again 2 seconds later, then after twice as long
+each time, up to 5 minutes. To start with wireless mode on whatever was saved,
 pass `--wireless` to `navbridge-core` or `./scripts/run_kms.sh`. The UI can
 still turn it off; that choice is saved for starts without the flag. While
 wireless mode is on, the Pi is off the home network and SSH drops; start

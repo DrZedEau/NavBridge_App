@@ -32,8 +32,9 @@ const REFRESH: Duration = Duration::from_secs(10);
 /// How long the home network may take to reconnect, read every second.
 const SETTLE: Duration = Duration::from_secs(20);
 /// A hotspot that failed or dropped is started again after this long, doubled
-/// up to `RETRY_MAX` while it keeps failing.
-const RETRY: Duration = Duration::from_secs(30);
+/// up to `RETRY_MAX` while it keeps failing. Short at first: at boot, the
+/// Wi-Fi can be ready a moment after NetworkManager.
+const RETRY: Duration = Duration::from_secs(2);
 const RETRY_MAX: Duration = Duration::from_secs(300);
 
 /// What a phone needs to join the hotspot.
@@ -219,6 +220,11 @@ impl Wifi {
             let settling = self.settle_until.is_some_and(|end| Instant::now() < end);
             let wait = if settling {
                 Duration::from_secs(1)
+            } else if self.enabled && self.connection.as_deref() != Some(PROFILE) {
+                // The hotspot should be up but is not: the next try comes on
+                // time, not at the next refresh.
+                let since = self.attempt.map_or(self.retry, |at| at.elapsed());
+                self.retry.saturating_sub(since).min(REFRESH)
             } else {
                 REFRESH
             };
@@ -259,12 +265,13 @@ impl Wifi {
     }
 
     fn hotspot(&mut self) {
-        self.attempt = Some(Instant::now());
         self.status("Starting the hotspot…".into());
         let started = self.profile().and_then(|ssid| {
             self.nmcli.run(&["-w", "30", "connection", "up", PROFILE])?;
             Ok(ssid)
         });
+        // From its end: a try can take up to 30 s.
+        self.attempt = Some(Instant::now());
         match started {
             Ok(ssid) => {
                 info!(%ssid, "wireless Android Auto hotspot on");
@@ -596,7 +603,10 @@ case "$*" in
     if [ -f created ]; then echo NavBridge-TEST; else
       echo "Error: navbridge-hotspot - no such connection profile." >&2; exit 10; fi ;;
   "connection add "*) touch created ;;
-  "-w 30 connection up navbridge-hotspot") echo navbridge-hotspot > active ;;
+  "-w 30 connection up navbridge-hotspot")
+    if [ -f notready ]; then rm notready
+      echo "Error: Connection activation failed: device wlan0 not available." >&2; exit 4; fi
+    echo navbridge-hotspot > active ;;
   "-w 30 connection down navbridge-hotspot") echo home > active ;;
   *) echo "Error: unexpected $*" >&2; exit 2 ;;
 esac
@@ -703,6 +713,38 @@ esac
         assert!(wifi.snapshot().enabled);
         wait_for(&wifi, hotspot_on);
         drop(wifi);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_hotspot_that_fails_at_boot_is_tried_again_2_s_later() {
+        let dir =
+            std::env::temp_dir().join(format!("navbridge-wifi-retry-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("nmcli"), FAKE_NMCLI).unwrap();
+        fs::write(dir.join("active"), "home\n").unwrap();
+        fs::write(dir.join("created"), "").unwrap();
+        // The Wi-Fi is not ready yet at the first try.
+        fs::write(dir.join("notready"), "").unwrap();
+        let script = dir.join("nmcli").into_os_string();
+        let settings = Arc::new(Settings::new(dir.join("state/settings.toml")));
+        let started = Instant::now();
+        let wifi = WifiService::with(
+            Nmcli(vec!["sh".into(), script]),
+            settings,
+            true,
+            WirelessConfig::default(),
+        );
+        wait_for(&wifi, |s| s.status.starts_with("Hotspot failed: "));
+        // Not at the next refresh, 10 s on, which wait_for would not reach.
+        wait_for(&wifi, |s| s.status.starts_with("Hotspot NavBridge"));
+        assert!(started.elapsed() >= RETRY);
+        drop(wifi);
+
+        let calls = fs::read_to_string(dir.join("calls")).unwrap();
+        assert_eq!(calls.matches("connection up navbridge-hotspot").count(), 2);
+        assert!(!calls.contains("unexpected"), "{calls}");
         fs::remove_dir_all(dir).unwrap();
     }
 
