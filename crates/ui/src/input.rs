@@ -12,7 +12,6 @@ pub enum KeyAction {
     Right,
     Select,
     Back,
-    Home,
     Quit,
     /// Android Auto in day (false) or night (true) mode.
     NightMode(bool),
@@ -33,7 +32,7 @@ impl From<InputAction> for KeyAction {
             InputAction::Right => Self::Right,
             InputAction::Select => Self::Select,
             InputAction::Back => Self::Back,
-            InputAction::Home => Self::Home,
+            InputAction::Home => Self::Phone(PhoneAction::PhoneHome),
             InputAction::NormalMode => Self::NightMode(false),
             InputAction::NightMode => Self::NightMode(true),
             InputAction::ParkingBrakeOn => Self::ParkingBrake(true),
@@ -76,7 +75,11 @@ impl KeyMap {
         add(&mut bindings, &b.right, KeyAction::Right)?;
         add(&mut bindings, &b.select, KeyAction::Select)?;
         add(&mut bindings, &b.back, KeyAction::Back)?;
-        add(&mut bindings, &b.home, KeyAction::Home)?;
+        add(
+            &mut bindings,
+            &b.home,
+            KeyAction::Phone(PhoneAction::PhoneHome),
+        )?;
         add(&mut bindings, &b.quit, KeyAction::Quit)?;
         add(&mut bindings, &b.normal_mode, KeyAction::NightMode(false))?;
         add(&mut bindings, &b.night_mode, KeyAction::NightMode(true))?;

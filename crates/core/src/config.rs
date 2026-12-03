@@ -254,8 +254,8 @@ impl Default for AudioConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct IbusConfig {
     pub enabled: bool,
-    /// The carrier board's microcontroller, which passes on each I-Bus frame
-    /// as a line on its USB serial port.
+    /// The carrier board's microcontroller's USB serial port, on which it
+    /// tells what happens on the I-Bus.
     pub device: String,
     /// What each of the car's buttons does; a button left out does nothing.
     pub buttons: BTreeMap<Button, InputAction>,
@@ -263,7 +263,10 @@ pub struct IbusConfig {
     /// for `shutdown_delay_s` seconds, unless it comes back first.
     pub shutdown: bool,
     pub shutdown_delay_s: u64,
-    /// Not from core.toml: Settings' Automatic switch, which asks the board
+    /// The car's clock gets the Pi's local time once a start, as soon as the
+    /// Pi's clock is synchronized and the board can set it.
+    pub set_car_clock: bool,
+    /// Not from core.toml: settings.toml's auto_switch, which asks the board
     /// for NavBridge's picture the first time its port opens.
     #[serde(skip)]
     pub auto_switch: bool,
@@ -276,6 +279,7 @@ impl Default for IbusConfig {
             buttons: default_buttons(),
             shutdown: true,
             shutdown_delay_s: 0,
+            set_car_clock: true,
             auto_switch: false,
         }
     }
@@ -457,7 +461,7 @@ mod tests {
             // An address, not a host name: resolving one could stall startup.
             "[android_auto]\nhead_unit_server = \"phone:5277\"",
             "[wireless]\nchanel = 44",
-            // Settings' Reverse switches the camera, not core.toml.
+            // settings.toml's reverse_view switches the camera, not core.toml.
             "[camera]\nenabled = true",
         ] {
             assert!(toml::from_str::<CoreConfig>(typo).is_err(), "{typo}");

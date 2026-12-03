@@ -1,5 +1,4 @@
-//! Choices made in Settings that survive a restart, kept together in one
-//! file. Each service changes only its own, and the others stay as they were.
+//! File-backed projection, audio, wireless and vehicle preferences.
 use navbridge_common::{AspectRatio, CarModel, ReverseView, Theme, VideoCodec};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -48,14 +47,42 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Reads the file at `path`, once: from then on, the choices are kept
-    /// here, and each change writes the file again.
-    pub fn new(path: impl Into<PathBuf>) -> Self {
+    /// Older installations may have no state file until the first change.
+    /// An explicitly selected file must exist.
+    pub fn load(configured: Option<&Path>) -> io::Result<Self> {
+        let path = configured.unwrap_or_else(|| Path::new(PATH));
+        let saved = match fs::read_to_string(path) {
+            Ok(raw) => toml::from_str(&raw).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{}: {error}", path.display()),
+                )
+            })?,
+            Err(error) if configured.is_none() && error.kind() == io::ErrorKind::NotFound => {
+                Saved::default()
+            }
+            Err(error) => {
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!("{}: {error}", path.display()),
+                ))
+            }
+        };
+        Ok(Self {
+            path: path.into(),
+            saved: Mutex::new(saved),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
-        let saved = read(&path);
+        if path.exists() {
+            return Self::load(Some(&path)).unwrap();
+        }
         Self {
             path,
-            saved: Mutex::new(saved),
+            saved: Mutex::new(Saved::default()),
         }
     }
 
@@ -112,13 +139,6 @@ impl<T> Unsaved<T> {
     }
 }
 
-fn read(path: &Path) -> Saved {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| toml::from_str(&raw).ok())
-        .unwrap_or_default()
-}
-
 /// Written beside, then renamed, so that a power cut leaves the old file or
 /// the new one.
 fn write(path: &Path, saved: &Saved) -> io::Result<()> {
@@ -133,6 +153,17 @@ fn write(path: &Path, saved: &Saved) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shipped_preferences_load_and_leave_projection_geometry_to_its_config_files() {
+        let saved: Saved = toml::from_str(include_str!("../../../config/settings.toml")).unwrap();
+        assert_eq!(saved.reverse_view, ReverseView::Pdc);
+        assert!(saved.auto_switch);
+        assert_eq!(
+            (saved.aspect_ratio, saved.dpi, saved.video_codec),
+            (None, None, None)
+        );
+    }
 
     #[test]
     fn a_level_is_kept_once_it_has_settled() {

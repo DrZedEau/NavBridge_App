@@ -43,8 +43,8 @@ impl WirelessProfile {
         {
             let mut shared = self.0.lock().unwrap();
             // Closing the link turns it away.
-            if shared.paused && shared.turned_away.as_ref() == Some(&device) {
-                info!(phone = %name, "the phone's Android Auto turned away: Settings disconnected it");
+            if shared.turned_away.contains(&device) {
+                info!(phone = %name, "the phone's Android Auto turned away: disconnected from the menu");
                 return;
             }
             info!(phone = %name, "the phone's Android Auto connected over Bluetooth");

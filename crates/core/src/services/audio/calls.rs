@@ -3,7 +3,8 @@
 //! runs, the caller plays on the car's speakers and the car's microphone goes
 //! to the phone. bluez-alsa is asked four times a second whether a call's
 //! audio runs, as its D-Bus service only announces its devices, not calls.
-//! The caller plays at the call volume, set in Settings over the codec's.
+//! The caller plays at the call volume, set in settings.toml or the CD
+//! changer menu, over the codec's.
 use super::{open_buffered_pcm, AudioFormat};
 use crate::config::AudioConfig;
 use alsa::Direction;

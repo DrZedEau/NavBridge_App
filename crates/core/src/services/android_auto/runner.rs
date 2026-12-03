@@ -50,7 +50,6 @@ pub(super) fn clear(
     s.projection.phone_name.clear();
     s.projection.phase = ProjectionPhase::WaitingForPhone;
     s.projection.status = "Connect an Android phone by USB".into();
-    s.usb.selected = None;
     let _ = events.send(ProjectionEvent::PhoneDisconnected);
 }
 
@@ -137,7 +136,6 @@ pub(super) fn runner(
             Err(e) => {
                 warn!(%e,"Android USB discovery failed");
                 let mut s = state.write().unwrap();
-                s.usb.error = Some(e.clone());
                 s.projection.status = e;
                 s.projection.phase = ProjectionPhase::Error;
                 (None, Duration::from_secs(2))
@@ -157,6 +155,9 @@ pub(super) fn runner(
             Transport::Usb(usb) => info!(
                 vid = usb.info.vendor_id,
                 pid = usb.info.product_id,
+                manufacturer = %usb.info.manufacturer,
+                product = %usb.info.product,
+                speed = %usb.info.speed,
                 "Android accessory connected"
             ),
             Transport::Wifi(tcp) => {
@@ -170,8 +171,6 @@ pub(super) fn runner(
         audio.reset();
         let (night, parked, gnss, speedometer, speed, dpi, codec) = {
             let mut s = state.write().unwrap();
-            s.usb.selected = transport.usb().cloned();
-            s.usb.error = None;
             s.projection.wireless = matches!(transport, Transport::Wifi(_));
             s.projection.phase = ProjectionPhase::Starting;
             s.projection.status = format!("Negotiating Android Auto over {}", transport.kind());
@@ -218,7 +217,6 @@ pub(super) fn runner(
             while !stop.load(Ordering::Relaxed) {
                 for c in inbox.commands.try_iter().take(128) {
                     match c {
-                        Command::Hide => session.hide()?,
                         Command::Resume => session.resume()?,
                         Command::Key(k, p) => session.navigation_input(k, p)?,
                         Command::Touch(kind, x, y) => session.touch(kind, x, y)?,
@@ -233,7 +231,7 @@ pub(super) fn runner(
                         Command::Speed(kmh) => session.vehicle_speed(kmh)?,
                         Command::Disconnect => {
                             if let Transport::Wifi(_) = &transport {
-                                info!("ending the wireless Android Auto session: Settings disconnected the phone");
+                                info!("ending the wireless Android Auto session: the menu disconnected the phone");
                                 return close_session(&mut session, &transport, &inbox.woken);
                             }
                         }
@@ -333,11 +331,7 @@ pub(super) fn runner(
         if let Err(e) = result {
             transport.reset();
             warn!(%e, link = transport.kind(), "Android Auto session ended");
-            let mut s = state.write().unwrap();
-            if transport.usb().is_some() {
-                s.usb.error = Some(e.clone());
-            }
-            s.projection.status = e;
+            state.write().unwrap().projection.status = e;
         }
         // Video would stay black from now on: Android Auto stops, and the
         // core with it.

@@ -1,5 +1,5 @@
 //! Choosing and opening a decoder: the board's hardware ones, FFmpeg's DRM
-//! hwaccel, or FFmpeg's software one, and how the System page names it.
+//! hwaccel, or FFmpeg's software one, and how the log names it.
 
 use std::ffi::CStr;
 use std::sync::atomic::Ordering;
@@ -115,7 +115,7 @@ pub(super) fn open_decoder(
     Ok((decoder, on_hardware))
 }
 
-/// Names the decoder in use for the System page.
+/// Names the decoder in use, for the log and the snapshot.
 pub(super) fn show_decoder(info: &DecoderInfo, name: &str, hardware: bool) {
     // SAFETY: av_version_info returns a static string.
     let version = unsafe { CStr::from_ptr(ffmpeg::ffi::av_version_info()) }.to_string_lossy();

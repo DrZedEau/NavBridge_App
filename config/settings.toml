@@ -1,0 +1,29 @@
+# Operational preferences, read when the core starts: the display has no
+# settings screen. On an installed Pi, edit /var/lib/navbridge/settings.toml and
+# restart the core. The installer preserves existing values, and a choice made
+# in the CD changer menu is written here too.
+# In reverse show "pdc", "camera", or "none" (keep showing projection).
+reverse_view = "pdc"
+# PDC drawing: "default", "e85", "e86", "e46", "e38", "e39", or "e83".
+car_model = "default"
+# PDC colours: "amber", "green", or "blue".
+theme = "amber"
+# Ask the carrier board to select the Pi display when its port opens.
+auto_switch = true
+
+# Wireless Android Auto: the Wi-Fi becomes NavBridge's hotspot. The CD changer
+# menu's Wireless page switches it too. Phones pair with the menu's Pair phone,
+# or from bluetoothctl on the Pi (see the README).
+wireless_android_auto = false
+# With wireless enabled, optionally call only this paired Bluetooth address.
+# default_phone = "00:11:22:33:44:55"
+
+# Codec mixer levels (0..100). Omit to keep the hardware levels.
+# volume = 75
+# microphone = 50
+call_volume_db = 0 # -12..18
+
+# Optional overrides for core.toml's projection settings and frontend.toml's width.
+# dpi = 160
+# video_codec = "h264"
+# aspect_ratio = "4:3"

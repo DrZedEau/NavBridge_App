@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::rfcomm::{free_channel, listened};
 use super::Phone;
@@ -69,6 +69,7 @@ pub(super) trait Adapter1 {
 #[zbus::proxy(interface = "org.bluez.Device1", default_service = "org.bluez")]
 pub(super) trait Device1 {
     fn connect_profile(&self, uuid: &str) -> zbus::Result<()>;
+    fn disconnect(&self) -> zbus::Result<()>;
     #[zbus(property)]
     fn alias(&self) -> zbus::Result<String>;
     #[zbus(property)]
@@ -248,12 +249,22 @@ pub(super) fn register_services(connection: &Connection) -> zbus::Result<u8> {
         HEADSET_UUID,
         options("Headset"),
     ))?;
+    register_agent(connection)?;
+    Ok(channel)
+}
+
+/// Registers NavBridge's agent as BlueZ's default: it lets a phone that asks
+/// pair only while Pair phone is open. bluetoothctl's agent answers for the
+/// pairings bluetoothctl asks.
+pub(super) fn register_agent(connection: &Connection) -> zbus::Result<()> {
     let agents = AgentManager1ProxyBlocking::new(connection)?;
     let agent = ObjectPath::try_from(AGENT)?;
-    // The phone shows a code; the user compares it and confirms here.
-    agents.register_agent(&agent, "DisplayYesNo")?;
-    agents.request_default_agent(&agent)?;
-    Ok(channel)
+    tolerate_existing(agents.register_agent(&agent, "DisplayYesNo"))?;
+    agents.request_default_agent(&agent)
+}
+
+pub(super) fn unregister_agent(connection: &Connection) -> zbus::Result<()> {
+    AgentManager1ProxyBlocking::new(connection)?.unregister_agent(&ObjectPath::try_from(AGENT)?)
 }
 
 /// The adapter's address as RFCOMM sockets take it, least significant byte
@@ -268,8 +279,7 @@ pub(super) fn bluetooth_address(text: &str) -> Option<[u8; 6]> {
 }
 
 pub(super) fn unregister_services(connection: &Connection) -> zbus::Result<()> {
-    let agents = AgentManager1ProxyBlocking::new(connection)?;
-    let agent = agents.unregister_agent(&ObjectPath::try_from(AGENT)?);
+    let agent = unregister_agent(connection);
     let profiles = ProfileManager1ProxyBlocking::new(connection)?;
     let wireless = profiles.unregister_profile(&ObjectPath::try_from(WIRELESS_PROFILE)?);
     let headset = profiles.unregister_profile(&ObjectPath::try_from(HEADSET_PROFILE)?);
@@ -288,20 +298,56 @@ pub(super) fn tolerate_existing(result: zbus::Result<()>) -> zbus::Result<()> {
     }
 }
 
-/// Paired devices that have a phone's side of a headset or hands-free
-/// connection, by name.
-pub(super) fn paired_phones(connection: &Connection) -> zbus::Result<Vec<Phone>> {
+/// Every device BlueZ knows, with its properties.
+fn device_objects(
+    connection: &Connection,
+) -> zbus::Result<Vec<(OwnedObjectPath, HashMap<String, OwnedValue>)>> {
     let objects = zbus::blocking::fdo::ObjectManagerProxy::builder(connection)
         .destination("org.bluez")?
         .path("/")?
         .build()?
         .get_managed_objects()?;
-    let mut phones: Vec<_> = objects
+    Ok(objects
         .into_iter()
         .filter_map(|(path, interfaces)| {
             let (_, device) = interfaces
                 .into_iter()
                 .find(|(name, _)| name.as_str() == "org.bluez.Device1")?;
+            let device = device
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value))
+                .collect();
+            Some((path, device))
+        })
+        .collect())
+}
+
+/// A device BlueZ knows, phone or not, as pairing watches them.
+pub(super) struct Device {
+    pub(super) path: OwnedObjectPath,
+    pub(super) name: String,
+    pub(super) paired: bool,
+    pub(super) connected: bool,
+}
+
+pub(super) fn devices(connection: &Connection) -> zbus::Result<Vec<Device>> {
+    Ok(device_objects(connection)?
+        .into_iter()
+        .map(|(path, device)| Device {
+            name: property(&device, "Alias").unwrap_or_else(|| path.to_string()),
+            paired: property(&device, "Paired").unwrap_or(false),
+            connected: property(&device, "Connected").unwrap_or(false),
+            path,
+        })
+        .collect())
+}
+
+/// Paired devices that have a phone's side of a headset or hands-free
+/// connection, by name.
+pub(super) fn paired_phones(connection: &Connection) -> zbus::Result<Vec<Phone>> {
+    let mut phones: Vec<_> = device_objects(connection)?
+        .into_iter()
+        .filter_map(|(path, device)| {
             let paired = property(&device, "Paired").unwrap_or(false);
             let uuids: Vec<String> = property(&device, "UUIDs").unwrap_or_default();
             let name = property(&device, "Alias").unwrap_or_else(|| "phone".to_string());
@@ -332,41 +378,6 @@ pub(super) fn is_phone(paired: bool, uuids: &[String]) -> bool {
         })
 }
 
-pub(super) fn describe(
-    wireless: bool,
-    error: Option<&str>,
-    pairing_left: Option<Duration>,
-    joining: Option<&str>,
-    paused: bool,
-    phones: &[String],
-    name: &str,
-) -> String {
-    if !wireless {
-        return String::new();
-    }
-    if let Some(e) = error {
-        return format!("Bluetooth unavailable: {e}");
-    }
-    if let Some(left) = pairing_left {
-        let seconds = left.as_secs();
-        return format!(
-            "Pairing open ({}:{:02}): on your phone, pair with {name}",
-            seconds / 60,
-            seconds % 60
-        );
-    }
-    if let Some(phone) = joining {
-        return format!("{phone} is joining the hotspot");
-    }
-    if paused {
-        return "Disconnected: Connect phone in Settings calls the phones again".into();
-    }
-    match phones {
-        [] => "No phone paired: enable pairing".into(),
-        phones => format!("Waiting for {}", phones.join(", ")),
-    }
-}
-
 pub(super) async fn device_alias(
     connection: &zbus::Connection,
     device: &OwnedObjectPath,
@@ -380,7 +391,6 @@ pub(super) async fn device_alias(
         .await
 }
 
-/// Lets the phone connect its services without asking this agent.
 pub(super) async fn trust(
     connection: &zbus::Connection,
     device: &OwnedObjectPath,

@@ -67,7 +67,8 @@ impl IpcServer {
             socket_path: socket_path.into(),
         })
     }
-    /// The UI's shape as Settings chose it, sent in each hello from now on.
+    /// The UI's shape as settings.toml or the CD changer menu chose it, sent in
+    /// each hello from now on.
     pub fn set_aspect_ratio(&mut self, aspect_ratio: Option<AspectRatio>) {
         self.aspect_ratio = aspect_ratio;
     }

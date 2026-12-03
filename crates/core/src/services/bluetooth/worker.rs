@@ -1,5 +1,6 @@
 //! The Bluetooth thread: it brings NavBridge's services up and down with
-//! wireless mode, opens and closes pairing, and calls paired phones in turn.
+//! wireless mode, opens and closes pairing, lists the paired phones for the
+//! menu, and calls paired phones in turn.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -9,20 +10,17 @@ use std::time::{Duration, Instant};
 
 use super::agent::Agent;
 use super::bluez::{
-    adapter, describe, paired_phones, register_services, unregister_services, Device1ProxyBlocking,
-    AGENT, HEADSET_GATEWAY_UUID, HEADSET_PROFILE, WIRELESS_PROFILE,
+    adapter, devices, paired_phones, register_agent, register_services, unregister_agent,
+    unregister_services, Device, Device1ProxyBlocking, AGENT, HEADSET_GATEWAY_UUID,
+    HEADSET_PROFILE, WIRELESS_PROFILE,
 };
 use super::profiles::{HeadsetProfile, WirelessProfile, HOTSPOT_WAIT};
-use super::{Phone, Request, Shared, PAIRING_TIME};
+use super::{Phone, Request, Shared, Update, PAIRING_TIME};
 use crate::services::wifi;
-use navbridge_common::BluetoothPhone;
 use tracing::{debug, info, warn};
 use zbus::blocking::Connection;
 use zbus::proxy::CacheProperties;
 use zbus::zvariant::OwnedObjectPath;
-
-/// How long BlueZ may take to finish pairing once the code is confirmed.
-pub(super) const PAIRED_TIME: Duration = Duration::from_secs(15);
 
 /// How often paired phones are called while no phone is connected.
 pub(super) const CALL_INTERVAL: Duration = Duration::from_secs(20);
@@ -31,8 +29,9 @@ pub(super) const CALL_INTERVAL: Duration = Duration::from_secs(20);
 /// usually under a second, before the next paired phone is called.
 pub(super) const ANSWER_TO_SETUP: Duration = Duration::from_secs(3);
 
-/// How often the paired phones are listed again, for the status.
-pub(super) const PHONES_REFRESH: Duration = Duration::from_secs(5);
+/// The menu asks for the phones every 2 s while it shows them: they are listed
+/// again at most this often.
+pub(super) const PHONES_REFRESH: Duration = Duration::from_secs(1);
 
 pub(super) const RETRY: Duration = Duration::from_secs(10);
 
@@ -43,6 +42,8 @@ pub(super) struct Worker {
     pub(super) connection: Option<Connection>,
     /// The Bluetooth name, as the hotspot's: NavBridge-984B.
     pub(super) name: String,
+    /// settings.toml's: the one phone called, by address, while it is paired.
+    pub(super) default_phone: Option<String>,
     pub(super) wireless: bool,
     /// Phones are called once the hotspot they will join is up, or while it
     /// starts, until `early_until`.
@@ -53,7 +54,14 @@ pub(super) struct Worker {
     pub(super) session: bool,
     /// The agent and profiles are registered with BlueZ.
     pub(super) registered: bool,
-    pub(super) error: Option<String>,
+    /// The agent alone is registered, for pairing while wireless mode is off.
+    pub(super) agent: bool,
+    /// Phones can find NavBridge and pair.
+    pub(super) pairing: bool,
+    /// The devices paired as pairing opened: another is a new phone.
+    pub(super) paired_before: Vec<OwnedObjectPath>,
+    /// The devices that connected while pairing is open, logged once each.
+    pub(super) seen: Vec<OwnedObjectPath>,
     pub(super) next_setup: Instant,
     pub(super) phones: Vec<Phone>,
     pub(super) next_refresh: Instant,
@@ -61,19 +69,6 @@ pub(super) struct Worker {
     pub(super) calling: Arc<AtomicBool>,
     /// A phone answered the latest round of calls.
     pub(super) answered: Arc<AtomicBool>,
-    /// A phone whose code the user confirmed, until BlueZ has paired it.
-    pub(super) confirmed: Option<(OwnedObjectPath, Instant)>,
-}
-
-/// The phone among `phones` at `address`, if it is paired.
-pub(super) fn default_of<'a>(
-    phones: &'a [BluetoothPhone],
-    address: Option<&str>,
-) -> Option<&'a BluetoothPhone> {
-    let address = address?;
-    phones
-        .iter()
-        .find(|phone| phone.address.eq_ignore_ascii_case(address))
 }
 
 /// The phones to call: the default one while it is paired, else every one.
@@ -87,6 +82,15 @@ pub(super) fn to_call(phones: &[Phone], default: Option<&str>) -> Vec<Phone> {
         Some(phone) => vec![phone.clone()],
         None => phones.to_vec(),
     }
+}
+
+/// A device paired since pairing opened, whichever way it paired.
+pub(super) fn newly_paired<'a>(
+    before: &[OwnedObjectPath],
+    now: &'a [Device],
+) -> Option<&'a Device> {
+    now.iter()
+        .find(|device| device.paired && !before.contains(&device.path))
 }
 
 /// Calls the phones one after another until one's Android Auto connects: a
@@ -130,39 +134,22 @@ impl Worker {
     pub(super) fn run(mut self, requests: Receiver<Request>) {
         loop {
             match requests.recv_timeout(TICK) {
-                Ok(Request::Update {
-                    wireless,
-                    hotspot,
-                    session,
-                }) => {
-                    self.session = session;
-                    if hotspot && !self.hotspot && !self.answered.load(Ordering::Relaxed) {
-                        // Call at once: phones can join now. A phone that
-                        // answered an early call is already setting up.
-                        self.next_call = Instant::now();
-                    }
-                    self.hotspot = hotspot;
-                    if wireless != self.wireless {
-                        self.wireless = wireless;
-                        if wireless {
-                            self.early_until = Some(Instant::now() + HOTSPOT_WAIT);
-                            self.up();
-                        } else {
-                            self.down();
-                        }
-                    }
-                }
+                Ok(Request::Update(update)) => self.update(update),
+                // Again while open: the adapter's own time restarts with ours.
                 Ok(Request::Pair) => self.open_pairing(),
-                Ok(Request::ClosePairing) => {
-                    self.hide();
-                    self.next_call = Instant::now();
+                // The tick closes it.
+                Ok(Request::ClosePairing) => {}
+                Ok(Request::ListPhones) => {
+                    if Instant::now() >= self.next_refresh {
+                        self.refresh_phones();
+                    }
                 }
-                Ok(Request::Confirmed(device)) => {
-                    self.confirmed = Some((device, Instant::now() + PAIRED_TIME));
-                }
-                Ok(Request::Call) => self.next_call = Instant::now(),
+                Ok(Request::Disconnect(device)) => self.disconnect(&device),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
+                    if self.pairing {
+                        self.close_pairing();
+                    }
                     if self.wireless {
                         self.down();
                     }
@@ -173,84 +160,61 @@ impl Worker {
         }
     }
 
+    pub(super) fn update(&mut self, update: Update) {
+        let Update {
+            wireless,
+            hotspot,
+            session,
+        } = update;
+        self.session = session;
+        if hotspot && !self.hotspot && !self.answered.load(Ordering::Relaxed) {
+            // Call at once: phones can join now. A phone that answered an
+            // early call is already setting up.
+            self.next_call = Instant::now();
+        }
+        self.hotspot = hotspot;
+        if wireless != self.wireless {
+            self.wireless = wireless;
+            if wireless {
+                // Turned on again, wireless mode calls every phone afresh.
+                self.shared.lock().unwrap().turned_away.clear();
+                self.early_until = Some(Instant::now() + HOTSPOT_WAIT);
+                self.up();
+            } else {
+                self.down();
+            }
+        }
+    }
+
     pub(super) fn tick(&mut self) {
         let now = Instant::now();
         if self.wireless && !self.registered && now >= self.next_setup {
             self.up();
         }
-        let (expired, pairing_over) = {
-            let mut shared = self.shared.lock().unwrap();
-            let expired = shared.confirm.as_ref().is_some_and(|c| now >= c.until);
-            let expired = if expired { shared.confirm.take() } else { None };
-            let over = shared.pairing_until.is_some_and(|until| now >= until);
-            (expired, over)
-        };
-        if let Some(confirm) = expired {
-            info!(phone = %confirm.name, "Bluetooth pairing code not confirmed in time");
-            let _ = confirm.reply.try_send(false);
+        if self.pairing {
+            self.watch_pairing();
         }
-        if pairing_over {
+        // While pairing is open, paired phones are not called: the user is
+        // pairing another one.
+        let (joining, pairing) = {
+            let shared = self.shared.lock().unwrap();
+            (shared.is_joining(), shared.pairing())
+        };
+        if self.pairing && !pairing {
             self.close_pairing();
             self.next_call = now;
         }
-        if let Some((device, until)) = self.confirmed.clone() {
-            if self.trust(&device) {
-                self.confirmed = None;
-                self.close_pairing();
-                self.refresh_phones();
-                self.next_call = now;
-            } else if now >= until {
-                self.confirmed = None;
-            }
-        }
-        // While pairing is open, paired phones are not called: the user is
-        // pairing another one. Nor after Disconnect phone.
-        let (joining, pairing, paused) = {
-            let shared = self.shared.lock().unwrap();
-            (
-                shared.is_joining(),
-                shared.pairing_until.is_some(),
-                shared.paused,
-            )
-        };
         let early = self.early_until.is_some_and(|until| now < until);
         if self.registered
             && (self.hotspot || early)
             && !self.session
             && !joining
             && !pairing
-            && !paused
             && now >= self.next_call
         {
             self.next_call = now + CALL_INTERVAL;
             self.call_phones();
-        } else if self.registered && now >= self.next_refresh {
-            self.refresh_phones();
         }
-        let mut shared = self.shared.lock().unwrap();
-        let names: Vec<String> = to_call(&self.phones, shared.default_phone.as_deref())
-            .into_iter()
-            .map(|phone| phone.name)
-            .collect();
-        let pairing_left = shared
-            .pairing_until
-            .map(|until| until.saturating_duration_since(now))
-            .filter(|left| !left.is_zero());
-        let joining = shared
-            .joining
-            .as_ref()
-            .filter(|(_, until)| now < *until)
-            .map(|(name, _)| name.as_str());
-        shared.status = describe(
-            self.wireless,
-            self.error.as_deref(),
-            pairing_left,
-            joining,
-            shared.paused,
-            &names,
-            &self.name,
-        );
-        shared.ready = self.wireless && self.registered;
     }
 
     pub(super) fn up(&mut self) {
@@ -259,14 +223,11 @@ impl Worker {
             Ok(channel) => {
                 info!(name = %self.name, channel, "Bluetooth ready for wireless Android Auto");
                 self.registered = true;
-                self.error = None;
-                self.refresh_phones();
+                // The agent is registered with the profiles now.
+                self.agent = false;
                 self.next_call = Instant::now();
             }
-            Err(e) => {
-                warn!(%e, "Bluetooth setup for wireless Android Auto failed");
-                self.error = Some(e.to_string());
-            }
+            Err(e) => warn!(%e, "Bluetooth setup for wireless Android Auto failed"),
         }
     }
 
@@ -284,20 +245,18 @@ impl Worker {
             if let Err(e) = unregister_services(connection) {
                 debug!(%e, "Bluetooth services already gone");
             }
+            // Pairing stays open until its time is up.
+            if self.pairing {
+                match register_agent(connection) {
+                    Ok(()) => self.agent = true,
+                    Err(e) => warn!(%e, "Bluetooth pairing agent gone with wireless mode"),
+                }
+            }
         }
-        self.close_pairing();
         self.registered = false;
-        self.error = None;
-        self.confirmed = None;
         let mut shared = self.shared.lock().unwrap();
-        if let Some(confirm) = shared.confirm.take() {
-            let _ = confirm.reply.try_send(false);
-        }
         shared.joining = None;
-        // Turned on again, wireless mode calls the phones afresh.
-        shared.paused = false;
-        shared.turned_away = None;
-        shared.status.clear();
+        shared.last_setup = None;
         info!("Bluetooth off for wireless Android Auto");
     }
 
@@ -318,46 +277,105 @@ impl Worker {
         Ok(connection)
     }
 
-    /// Makes NavBridge visible and pairable; start_pairing has already set
-    /// when that ends.
+    /// Makes NavBridge visible and pairable, with the agent registered even
+    /// while wireless mode is off; start_pairing has already set when that
+    /// ends.
     pub(super) fn open_pairing(&mut self) {
-        let Some(connection) = self.connection.clone().filter(|_| self.registered) else {
-            self.shared.lock().unwrap().pairing_until = None;
-            return;
-        };
-        let open = || -> zbus::Result<()> {
-            let adapter = adapter(&connection)?;
-            let seconds = PAIRING_TIME.as_secs() as u32;
-            adapter.set_pairable_timeout(seconds)?;
-            adapter.set_discoverable_timeout(seconds)?;
-            adapter.set_pairable(true)?;
-            adapter.set_discoverable(true)
-        };
-        match open() {
-            Ok(()) => info!(name = %self.name, "Bluetooth pairing open"),
+        match self.make_pairable() {
+            Ok((discoverable, pairable)) => {
+                if !self.pairing {
+                    info!(
+                        name = %self.name,
+                        seconds = PAIRING_TIME.as_secs(),
+                        discoverable,
+                        pairable,
+                        "Bluetooth pairing open"
+                    );
+                    let devices = self.connection.as_ref().map(devices);
+                    self.paired_before = match devices {
+                        Some(Ok(devices)) => devices
+                            .into_iter()
+                            .filter(|device| device.paired)
+                            .map(|device| device.path)
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    self.seen.clear();
+                }
+                self.pairing = true;
+            }
             Err(e) => {
                 warn!(%e, "could not open Bluetooth pairing");
                 self.shared.lock().unwrap().pairing_until = None;
+                if self.pairing {
+                    self.close_pairing();
+                } else if let (true, Some(connection)) = (self.agent, &self.connection) {
+                    let _ = unregister_agent(connection);
+                    self.agent = false;
+                }
             }
         }
     }
 
-    pub(super) fn close_pairing(&mut self) {
-        let was_open = self.shared.lock().unwrap().pairing_until.take().is_some();
-        if was_open {
-            self.hide();
+    /// Returns whether the adapter now says it is discoverable and pairable.
+    pub(super) fn make_pairable(&mut self) -> zbus::Result<(bool, bool)> {
+        let connection = self.connection()?;
+        let adapter = adapter(&connection)?;
+        if !self.registered && !self.agent {
+            adapter.set_powered(true)?;
+            adapter.set_alias(&self.name)?;
+            register_agent(&connection)?;
+            self.agent = true;
         }
+        let seconds = PAIRING_TIME.as_secs() as u32;
+        adapter.set_pairable_timeout(seconds)?;
+        adapter.set_discoverable_timeout(seconds)?;
+        adapter.set_pairable(true)?;
+        adapter.set_discoverable(true)?;
+        Ok((adapter.discoverable()?, adapter.pairable()?))
+    }
+
+    /// While pairing is open: logs the devices that connect, and once a new
+    /// phone has paired, however it did, trusts it and closes pairing.
+    pub(super) fn watch_pairing(&mut self) {
+        let Some(connection) = self.connection.clone() else {
+            return;
+        };
+        let devices = match devices(&connection) {
+            Ok(devices) => devices,
+            Err(e) => return debug!(%e, "could not list Bluetooth devices"),
+        };
+        for device in devices.iter().filter(|device| device.connected) {
+            if !self.seen.contains(&device.path) {
+                self.seen.push(device.path.clone());
+                info!(device = %device.name, paired = device.paired, "Bluetooth device connected while pairing is open");
+            }
+        }
+        let Some(phone) = newly_paired(&self.paired_before, &devices) else {
+            return;
+        };
+        if !self.trust(&phone.path) {
+            warn!(phone = %phone.name, "the new Bluetooth phone could not be trusted");
+        }
+        // One phone at a time: pairing closes once it has paired.
+        self.shared.lock().unwrap().pairing_until = None;
+        self.refresh_phones();
     }
 
     /// Phones can no longer find NavBridge or pair with it.
-    pub(super) fn hide(&self) {
-        if let Some(connection) = &self.connection {
-            if let Ok(adapter) = adapter(connection) {
-                let _ = adapter.set_discoverable(false);
-                let _ = adapter.set_pairable(false);
-            }
-            info!("Bluetooth pairing closed");
+    pub(super) fn close_pairing(&mut self) {
+        self.pairing = false;
+        let Some(connection) = &self.connection else {
+            return;
+        };
+        if let Ok(adapter) = adapter(connection) {
+            let _ = adapter.set_discoverable(false);
+            let _ = adapter.set_pairable(false);
         }
+        if std::mem::take(&mut self.agent) {
+            let _ = unregister_agent(connection);
+        }
+        info!("Bluetooth pairing closed");
     }
 
     /// Trusts a phone once BlueZ has paired it. Returns whether it is paired.
@@ -380,41 +398,53 @@ impl Worker {
         paired().unwrap_or(false)
     }
 
-    /// Lists the paired phones again, and publishes them for the snapshot.
-    /// Only here: between listings the snapshot keeps the phones it has, so a
-    /// tick does not rewrite them.
+    /// Lists the paired phones again, for the calls and the menu.
     pub(super) fn refresh_phones(&mut self) {
         self.next_refresh = Instant::now() + PHONES_REFRESH;
-        let Some(connection) = &self.connection else {
-            return;
+        let connection = match self.connection() {
+            Ok(connection) => connection,
+            Err(e) => return debug!(%e, "could not list paired phones: no D-Bus"),
         };
-        match paired_phones(connection) {
+        match paired_phones(&connection) {
             Ok(phones) => {
-                self.shared.lock().unwrap().phones = phones
-                    .iter()
-                    .map(|phone| BluetoothPhone {
-                        address: phone.address.clone(),
-                        name: phone.name.clone(),
-                    })
-                    .collect();
+                self.shared.lock().unwrap().phones = phones.clone();
                 self.phones = phones;
             }
             Err(e) => debug!(%e, "could not list paired phones"),
         }
     }
 
+    /// Ends every connection with a phone: calls, audio, and wireless
+    /// Android Auto's.
+    pub(super) fn disconnect(&mut self, device: &OwnedObjectPath) {
+        let disconnected = self.connection().and_then(|connection| {
+            Device1ProxyBlocking::builder(&connection)
+                .path(device.as_str())?
+                .build()?
+                .disconnect()
+        });
+        match disconnected {
+            Ok(()) => info!(%device, "phone disconnected over Bluetooth"),
+            Err(e) => warn!(%e, %device, "could not disconnect the phone"),
+        }
+        self.refresh_phones();
+    }
+
     /// Calls the paired phones as a headset, or only the default one, on a
-    /// thread of its own: a phone out of range takes seconds to fail.
+    /// thread of its own: a phone out of range takes seconds to fail. Phones
+    /// disconnected from the menu are left alone.
     pub(super) fn call_phones(&mut self) {
         self.refresh_phones();
         let Some(connection) = self.connection.clone() else {
             return;
         };
-        let default = self.shared.lock().unwrap().default_phone.clone();
-        let phones: Vec<(OwnedObjectPath, String)> = to_call(&self.phones, default.as_deref())
-            .into_iter()
-            .map(|phone| (phone.path, phone.name))
-            .collect();
+        let turned_away = self.shared.lock().unwrap().turned_away.clone();
+        let phones: Vec<(OwnedObjectPath, String)> =
+            to_call(&self.phones, self.default_phone.as_deref())
+                .into_iter()
+                .filter(|phone| !turned_away.contains(&phone.path))
+                .map(|phone| (phone.path, phone.name))
+                .collect();
         if phones.is_empty() || self.calling.swap(true, Ordering::Relaxed) {
             return;
         }

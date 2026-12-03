@@ -1,9 +1,11 @@
-//! Bluetooth for wireless Android Auto, through BlueZ over D-Bus. While
-//! wireless mode is on, NavBridge offers the Android Auto wireless service and
-//! a headset service, and calls paired phones as a headset: that makes Android
-//! Auto on the phone connect to the wireless service, where the handshake sends
-//! it to the hotspot. Phones pair only while the user has opened pairing, and
-//! only once the user has confirmed on screen the code the phone shows.
+//! Bluetooth for wireless Android Auto and calls, through BlueZ over D-Bus.
+//! While wireless mode is on, NavBridge offers the Android Auto wireless
+//! service and a headset service, and calls paired phones as a headset: that
+//! makes Android Auto on the phone connect to the wireless service, where the
+//! handshake sends it to the hotspot. Phones pair while the CD changer menu's
+//! Pair phone is open, wireless mode on or off: NavBridge accepts any phone,
+//! as the car's screen has no code to compare, and closes pairing once a new
+//! one has paired. `bluetoothctl` on the Pi pairs them too.
 
 mod agent;
 mod bluez;
@@ -23,34 +25,27 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::services::wifi;
-use navbridge_common::{BluetoothPhone, BluetoothSnapshot, PairingRequest};
 use tracing::info;
-use worker::{default_of, Worker};
+use worker::Worker;
 use zbus::zvariant::OwnedObjectPath;
 
-/// How long phones can find NavBridge and pair once the user opens pairing.
+/// How long phones can find NavBridge and pair once Pair phone is pressed.
 const PAIRING_TIME: Duration = Duration::from_secs(120);
 
 /// State shared with the D-Bus objects, which run on zbus's own thread.
 #[derive(Default)]
 struct Shared {
-    status: String,
-    /// The agent and profiles are registered while wireless mode is on.
-    ready: bool,
+    /// Until when phones can find NavBridge and pair.
     pairing_until: Option<Instant>,
-    confirm: Option<Confirm>,
     /// A phone that got the hotspot's details, until it should have joined.
     joining: Option<(String, Instant)>,
-    /// The paired phones, for the snapshot.
-    phones: Vec<BluetoothPhone>,
-    /// The one phone called, by address, as Settings chose it.
-    default_phone: Option<String>,
-    /// Disconnect phone ended the wireless session: no phone is called, and
-    /// `turned_away` cannot set up, until Connect phone.
-    paused: bool,
-    turned_away: Option<OwnedObjectPath>,
-    /// The phone that last got the hotspot's details.
+    /// The phone that last got the hotspot's details: the wireless session's.
     last_setup: Option<OwnedObjectPath>,
+    /// The paired phones, as BlueZ last listed them, for the menu.
+    phones: Vec<Phone>,
+    /// Phones disconnected from the menu: they are not called, and their
+    /// Android Auto is turned away, until wireless mode is next turned on.
+    turned_away: Vec<OwnedObjectPath>,
 }
 
 impl Shared {
@@ -68,65 +63,61 @@ impl Shared {
     }
 }
 
-/// A pairing code waiting for the user.
-struct Confirm {
-    device: OwnedObjectPath,
-    name: String,
-    code: String,
-    reply: async_channel::Sender<bool>,
-    until: Instant,
+/// What the Bluetooth thread follows: wireless mode, the hotspot, and whether
+/// a phone has a session.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Update {
+    wireless: bool,
+    hotspot: bool,
+    session: bool,
 }
 
 enum Request {
-    Update {
-        wireless: bool,
-        hotspot: bool,
-        session: bool,
-    },
+    Update(Update),
     Pair,
     ClosePairing,
-    Confirmed(OwnedObjectPath),
-    /// Call the phones now, if no phone is connected.
-    Call,
+    /// List the paired phones again, for the menu.
+    ListPhones,
+    /// Ends a phone's Bluetooth connection.
+    Disconnect(OwnedObjectPath),
 }
 
 pub struct BluetoothService {
     requests: Option<Sender<Request>>,
     shared: Arc<Mutex<Shared>>,
-    name: String,
     /// The last update sent, so that unchanged ones are not.
-    last: Cell<Option<(bool, bool, bool)>>,
+    last: Cell<Option<Update>>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl BluetoothService {
-    /// Nothing reaches BlueZ until wireless mode is first turned on. Only
-    /// `default_phone` is called, while it is paired.
+    /// Nothing reaches BlueZ until wireless mode is first turned on, pairing
+    /// opens, or the menu lists the phones. Only `default_phone` is called,
+    /// while it is paired.
     pub fn start(hotspot: wifi::HotspotWatch, default_phone: Option<String>) -> Self {
-        let shared = Arc::new(Mutex::new(Shared {
-            default_phone,
-            ..Shared::default()
-        }));
+        let shared = Arc::new(Mutex::new(Shared::default()));
         let (requests, received) = mpsc::channel();
-        let name = hotspot.unit_name();
         let worker = Worker {
             shared: shared.clone(),
             connection: None,
-            name: name.clone(),
+            name: hotspot.unit_name(),
+            default_phone,
             wireless: false,
             hotspot: false,
             watch: hotspot,
             early_until: None,
             session: false,
             registered: false,
-            error: None,
+            agent: false,
+            pairing: false,
+            paired_before: Vec::new(),
+            seen: Vec::new(),
             next_setup: Instant::now(),
             phones: Vec::new(),
             next_refresh: Instant::now(),
             next_call: Instant::now(),
             calling: Arc::new(AtomicBool::new(false)),
             answered: Arc::new(AtomicBool::new(false)),
-            confirmed: None,
         };
         let worker = thread::Builder::new()
             .name("bluetooth".into())
@@ -135,7 +126,6 @@ impl BluetoothService {
         Self {
             requests: Some(requests),
             shared,
-            name,
             last: Cell::new(None),
             worker: Some(worker),
         }
@@ -144,18 +134,18 @@ impl BluetoothService {
     /// Bluetooth is up while wireless mode is on; paired phones are called
     /// while the hotspot is up and no phone has a session.
     pub fn update(&self, wireless: bool, hotspot: bool, session: bool) {
-        let state = (wireless, hotspot, session);
-        if self.last.replace(Some(state)) != Some(state) {
-            self.send(Request::Update {
-                wireless,
-                hotspot,
-                session,
-            });
+        let update = Update {
+            wireless,
+            hotspot,
+            session,
+        };
+        if self.last.replace(Some(update)) != Some(update) {
+            self.send(Request::Update(update));
         }
     }
 
-    /// Opens pairing for PAIRING_TIME. The snapshot shows it open at once;
-    /// the Bluetooth thread closes it again if it cannot open.
+    /// Opens pairing for PAIRING_TIME, shown at once; the Bluetooth thread
+    /// closes it again if it cannot open.
     pub fn start_pairing(&self) {
         self.shared.lock().unwrap().pairing_until = Some(Instant::now() + PAIRING_TIME);
         self.send(Request::Pair);
@@ -167,65 +157,45 @@ impl BluetoothService {
         self.send(Request::ClosePairing);
     }
 
-    /// The user's answer to the pairing code on screen.
-    pub fn confirm(&self, accept: bool) {
-        let Some(confirm) = self.shared.lock().unwrap().confirm.take() else {
-            return;
-        };
-        info!(phone = %confirm.name, accept, "Bluetooth pairing code answered");
-        let _ = confirm.reply.try_send(accept);
-        if accept {
-            self.send(Request::Confirmed(confirm.device));
-        }
+    /// The seconds pairing stays open, while it is.
+    pub fn pairing_left(&self) -> Option<u64> {
+        let until = self.shared.lock().unwrap().pairing_until?;
+        let left = until.saturating_duration_since(Instant::now());
+        (!left.is_zero()).then(|| left.as_secs() + u64::from(left.subsec_nanos() > 0))
     }
 
-    /// The one phone called from now on, or every paired phone; called at
-    /// once if no phone is connected.
-    pub fn set_default_phone(&self, address: Option<String>) {
-        self.shared.lock().unwrap().default_phone = address;
-        self.send(Request::Call);
+    /// Lists the paired phones again, for `phones` a moment later.
+    pub fn list_phones(&self) {
+        self.send(Request::ListPhones);
     }
 
-    /// The user ended the wireless session: no phone is called, and the one
-    /// that set up last is turned away, until `connect`.
-    pub fn disconnect(&self) {
-        let mut shared = self.shared.lock().unwrap();
-        shared.paused = true;
-        shared.turned_away = shared.last_setup.clone();
-        info!("wireless Android Auto paused: no phone is called");
-    }
-
-    /// Calls the phones again, at once.
-    pub fn connect(&self) {
-        {
-            let mut shared = self.shared.lock().unwrap();
-            shared.paused = false;
-            shared.turned_away = None;
-        }
-        info!("wireless Android Auto resumed: phones are called");
-        self.send(Request::Call);
-    }
-
-    pub fn snapshot(&self) -> BluetoothSnapshot {
+    /// The paired phones' names, as BlueZ last listed them.
+    pub fn phones(&self) -> Vec<String> {
         let shared = self.shared.lock().unwrap();
-        BluetoothSnapshot {
-            status: shared.status.clone(),
-            ready: shared.ready,
-            pairing: shared.pairing(),
-            pairing_seconds: shared.pairing_until.map_or(0, |until| {
-                until.saturating_duration_since(Instant::now()).as_secs() as u32
-            }),
-            name: self.name.clone(),
-            confirm: shared.confirm.as_ref().map(|confirm| PairingRequest {
-                device: confirm.name.clone(),
-                code: confirm.code.clone(),
-            }),
-            phones: shared.phones.clone(),
-            // As BlueZ writes the address, whichever case Settings kept.
-            default_phone: default_of(&shared.phones, shared.default_phone.as_deref())
-                .map(|phone| phone.address.clone()),
-            paused: shared.paused,
-        }
+        shared
+            .phones
+            .iter()
+            .map(|phone| phone.name.clone())
+            .collect()
+    }
+
+    /// Ends the Bluetooth connection of the phone at `index` among `phones`,
+    /// which is then not called, and its Android Auto turned away, until
+    /// wireless mode is next turned on. Returns whether it is the phone that
+    /// set up the wireless session; none without such a phone.
+    pub fn disconnect(&self, index: usize) -> Option<bool> {
+        let (phone, in_session) = {
+            let mut shared = self.shared.lock().unwrap();
+            let phone = shared.phones.get(index)?.clone();
+            if !shared.turned_away.contains(&phone.path) {
+                shared.turned_away.push(phone.path.clone());
+            }
+            let in_session = shared.last_setup.as_ref() == Some(&phone.path);
+            (phone, in_session)
+        };
+        info!(phone = %phone.name, "disconnecting the phone: it is not called until wireless mode is next turned on");
+        self.send(Request::Disconnect(phone.path));
+        Some(in_session)
     }
 
     fn send(&self, request: Request) {

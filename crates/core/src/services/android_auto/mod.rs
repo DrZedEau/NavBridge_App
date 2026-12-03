@@ -24,13 +24,12 @@ use std::sync::mpsc::{Receiver, SyncSender};
 use crate::services::events;
 use crate::services::gnss::Fix;
 use navbridge_common::{
-    NavigationKey, PhoneAction, ProjectionEvent, ProjectionSnapshot, TouchKind, UsbSnapshot,
+    NavigationKey, PhoneAction, ProjectionEvent, ProjectionSnapshot, TouchKind,
 };
 
 #[derive(Clone)]
 struct State {
     projection: ProjectionSnapshot,
-    usb: UsbSnapshot,
     night: bool,
     /// The parking brake is on: the phone lifts its driving restrictions,
     /// unless the I-Bus reports the car moving.
@@ -52,7 +51,6 @@ struct State {
 }
 
 enum Command {
-    Hide,
     Resume,
     Key(NavigationKey, bool),
     Touch(TouchKind, u32, u32),
@@ -61,7 +59,7 @@ enum Command {
     ParkingBrake(bool),
     Location(Fix),
     Speed(Option<u16>),
-    /// End a wireless session, as Settings' Disconnect phone asks.
+    /// End a wireless session, as the menu's Disconnect asks for its phone.
     Disconnect,
 }
 

@@ -1,6 +1,6 @@
-//! The USB codec as the System page shows it: the card that the configured
-//! ALSA devices name, the rates its hardware runs at and its mixer levels,
-//! which Settings also changes.
+//! The USB codec: the card that the configured ALSA devices name, the rates
+//! its hardware runs at and its mixer levels, which settings.toml and the CD
+//! changer menu set.
 use crate::config::AudioConfig;
 use crate::settings::{Settings, Unsaved};
 use alsa::mixer::{Mixer, Selem, SelemChannelId};
@@ -41,7 +41,7 @@ impl Level {
         percent(self.value, self.range)
     }
 
-    /// The percentage Settings shows: the one it chose while the control is
+    /// The percentage the menu shows: the one chosen while the control is
     /// still where that put it, as several percentages share each step.
     fn shown(self, chosen: Option<u8>) -> u8 {
         match chosen {
@@ -51,14 +51,14 @@ impl Level {
     }
 }
 
-/// The two levels Settings changes.
+/// The two levels settings.toml and the CD changer menu set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gain {
     Speaker,
     Microphone,
 }
 
-/// `chosen` holds the output volume and microphone gain Settings last set,
+/// `chosen` holds the output volume and microphone gain last chosen,
 /// in percent.
 pub fn status(config: &AudioConfig, chosen: (Option<u8>, Option<u8>)) -> AudioSnapshot {
     let cards = cards(&fs::read_to_string("/proc/asound/cards").unwrap_or_default());
@@ -104,7 +104,7 @@ pub fn set(config: &AudioConfig, gain: Gain, percent: u8) -> Result<(), String> 
     };
     let (card, _) = find(&cards, device).ok_or("the codec is not connected")?;
     let mixer = Mixer::new(&format!("hw:{}", card.index), false).map_err(|e| e.to_string())?;
-    // The control the System page shows for it.
+    // The control for it.
     let control = mixer
         .iter()
         .filter_map(Selem::new)
@@ -137,7 +137,7 @@ pub fn set(config: &AudioConfig, gain: Gain, percent: u8) -> Result<(), String> 
 }
 
 /// The control's value for a percentage of its range.
-/// The levels chosen in Settings. They are set again whenever the codec
+/// The levels chosen in settings.toml or the menu. They are set again whenever the codec
 /// appears, as a power cut can lose ALSA's own copy, and kept in `settings`.
 pub struct ChosenLevels {
     audio: AudioConfig,
@@ -163,7 +163,7 @@ impl ChosenLevels {
         }
     }
 
-    /// The codec as the System page and Settings show it; a codec that has
+    /// The codec, with the levels the menu shows; a codec that has
     /// just appeared gets the chosen levels first.
     pub fn status(&mut self) -> AudioSnapshot {
         let mut snapshot = status(&self.audio, self.chosen);
@@ -184,7 +184,7 @@ impl ChosenLevels {
         snapshot
     }
 
-    /// Sets a level chosen in Settings at once; it is kept once it has
+    /// Sets a level chosen in the menu at once; it is kept once it has
     /// settled (`keep_settled`), or when the service stops (`keep`).
     pub fn set(&mut self, gain: Gain, percent: u8) {
         apply(&self.audio, gain, percent);
@@ -494,7 +494,7 @@ mod tests {
         // percentage exists on them: 15% of 76 reads back as 14%.
         assert_eq!(percent(raw(15, (0, 76)), (0, 76)), 14);
         assert_eq!(raw(150, (0, 76)), 76);
-        // Settings still shows each 1% step it set, as long as the control
+        // The menu still shows each 1% step it set, as long as the control
         // stays at that step.
         for range in [(0, 76), (0, 42), (-10, 30)] {
             for chosen in 0..=100 {

@@ -43,7 +43,7 @@
 //! own. LIVI's terms ask any work that contains its code, even translated, to
 //! show "Based on LIVI by Lasse Heitgres (https://github.com/f-io/LIVI)" in
 //! its legal notices and documentation: should code from it be ported, that
-//! line goes in the README and on the System page.
+//! line goes in the README.
 
 // Until the core starts CarPlay.
 #![allow(dead_code)]

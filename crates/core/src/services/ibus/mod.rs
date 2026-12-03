@@ -1,36 +1,42 @@
-//! The car's I-Bus, through the carrier board's microcontroller, which passes
-//! on each frame it hears as a line on its USB serial port. The core only
-//! reads the I-Bus: whatever goes on it, the board's firmware builds and
-//! sends, from three commands. With Settings' Automatic switch on, "RGB RPI",
-//! for NavBridge's picture, the first time its port opens after the core
-//! starts. At Settings' Set car clock, the Pi's local date and time,
-//! "TIME 2026-11-26 19:45:30", which the firmware puts on the car's I-Bus for
-//! its clock. And "PDC ON" or "PDC OFF", whether Settings' Reverse is PDC: on,
-//! the firmware asks the PDC for its distances while the car is in reverse,
-//! and its answer is read as any frame. The firmware starts with it off at
-//! each opening of the port, so the core says "PDC ON" again then.
+//! The car's I-Bus, through the carrier board's microcontroller, which
+//! decodes the bus and tells NavBridge what happens there, by name, on its USB
+//! serial port, in the protocol that protocol.rs reads.
 //!
-//! The car's buttons become UI inputs, as from keys, but only while the board
-//! says the display shows NavBridge's picture ("RGB RPI"). While it shows the
-//! factory navigation's ("RGB NAV"), and until the board says which, the
-//! buttons are for the navigation and the radio, and are dropped. Readings
-//! count whatever the picture, among them the cluster's ignition-off, after
-//! which the Pi shuts down.
-mod frame;
+//! At each opening of the port, NavBridge says "HELLO 1". The board replies
+//! with what its firmware has, then sends each reading as it is now, and each
+//! change from then on. NavBridge then tells it again what it wants for the
+//! session, which the board forgets when the port closes: "PDC ON" while the
+//! reverse view is the PDC, so that the board asks the PDC for its distances
+//! while the car is in reverse, and "MENU ON", as NavBridge fills the CD
+//! changer menu's values. With settings.toml's auto_switch on, the first time
+//! after the core starts, it asks for NavBridge's picture: "RGB RPI". Asked
+//! to set the car's clock, it sends the Pi's local date and time, "TIME
+//! 2026-11-26 19:45:30", which the board puts on the car's I-Bus at the next
+//! minute.
+//!
+//! A firmware from before protocol 1 does not know "HELLO": NavBridge then
+//! says that the board's firmware is too old, and reads nothing from it.
+//!
+//! The car's buttons become UI inputs, as from keys. The board sends them
+//! only while the display shows NavBridge's picture: while it shows the
+//! factory navigation's, they are for the navigation and the radio. The
+//! readings count whatever the picture, among them the ignition going off,
+//! after which the Pi shuts down.
+mod protocol;
 mod serial;
 #[cfg(test)]
 mod tests;
 
 use crate::config::IbusConfig;
 use crate::services::events::{self, EventReceiver, EventSender};
-pub use frame::Button;
-use frame::{Phase, Picture, Press, Reading};
-use navbridge_common::{Ignition, InputAction, PdcDistances, VehicleSnapshot};
+use navbridge_common::{Ignition, InputAction, VehicleSnapshot};
+pub use protocol::Button;
+use protocol::{Caps, ClockResult, Event, Hello, Line, Phase, Press, PROTOCOL};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashSet, VecDeque},
     io,
     os::fd::BorrowedFd,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -40,20 +46,19 @@ use std::{
 };
 use tracing::{debug, info, warn};
 
-/// Without a frame for this long, the bus is asleep or disconnected, and
-/// nothing heard before is current.
-const SILENCE: Duration = Duration::from_secs(10);
-/// The cluster sends road and engine speed every 2 seconds with the ignition
-/// on; older ones no longer describe the car.
-const SPEED_EXPIRY: Duration = Duration::from_secs(10);
 /// How often an interface that is missing or went away is opened again.
 const RETRY: Duration = Duration::from_secs(2);
-/// The PDC's distances are current for this long after its answer.
-const PDC_EXPIRY: Duration = Duration::from_secs(2);
 /// The longest the thread waits for bytes before checking whether to stop.
 const READ_WAIT: Duration = Duration::from_millis(500);
-/// A longer line is not one of the board's.
-const MAX_LINE: usize = 512;
+/// A longer line is not one of the board's, whose longest, "OK STATUS", is
+/// about 700 bytes.
+const MAX_LINE: usize = 1024;
+/// The most characters a CD changer menu value has.
+const MENU_VALUE_MAX: usize = 14;
+/// The status while the board has not replied to "HELLO".
+const WAITING: &str = "Waiting for the board";
+/// The status with a firmware from before protocol 1.
+const TOO_OLD: &str = "MCU firmware too old";
 
 /// A car button's action for the UI, as a key's: pressed, then released.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,9 +67,23 @@ pub struct ButtonInput {
     pub pressed: bool,
 }
 
+/// What the CD changer menu, which the board draws on the factory screen,
+/// asks of NavBridge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuRequest {
+    /// NavBridge was chosen in the menu: the display shows its picture.
+    Open,
+    /// The menu shows this section: send each of its values, with
+    /// `IbusService::menu_value`.
+    Get { section: String },
+    /// A choice made in the menu: apply it, then send the value as it is.
+    Set { key: String, value: String },
+}
+
 /// What the I-Bus thread passes to the main loop.
-enum Event {
+enum Report {
     Input(ButtonInput),
+    Menu(MenuRequest),
     /// A reading changed.
     Changed,
 }
@@ -74,95 +93,114 @@ enum Event {
 pub struct Heard {
     /// The car's buttons, for the UI.
     pub inputs: Vec<ButtonInput>,
+    /// The CD changer menu's requests, in order.
+    pub menu: Vec<MenuRequest>,
     /// A reading changed: the UI should see it now, not at the next snapshot.
     pub changed: bool,
 }
 
 /// What the main loop asks of the I-Bus thread.
-#[derive(Default)]
-struct Flags {
-    /// Settings asked to set the car's clock, which the thread does once, as
-    /// soon as it can.
-    clock: AtomicBool,
-    /// Settings' Reverse is PDC: the board asks the PDC for its distances
-    /// while in reverse.
-    pdc: AtomicBool,
-    stop: AtomicBool,
-}
-
-/// The car's buttons, and the channel to the main loop.
-struct Buttons {
-    bindings: BTreeMap<Button, InputAction>,
-    events: EventSender<Event>,
+#[derive(Debug)]
+enum Request {
+    /// Whether the reverse view is the PDC.
+    Pdc(bool),
+    /// Set the car's clock to the Pi's local time, as it is when it goes.
+    Clock,
+    /// A CD changer menu value.
+    MenuValue { key: String, value: String },
 }
 
 pub struct IbusService {
     state: Arc<Mutex<State>>,
-    events: EventReceiver<Event>,
+    reports: EventReceiver<Report>,
+    /// To the I-Bus thread, while there is one.
+    requests: Option<EventSender<Request>>,
     /// How long after the ignition goes off the Pi shuts down, if it does.
     shutdown_delay: Option<Duration>,
-    /// Shared with the I-Bus thread.
-    flags: Arc<Flags>,
+    stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl IbusService {
     pub fn start(config: IbusConfig) -> Self {
         let state = Arc::new(Mutex::new(State::default()));
-        let flags = Arc::new(Flags::default());
-        let (sender, events) = events::channel().expect("create the I-Bus event channel");
+        let stop = Arc::new(AtomicBool::new(false));
+        let (reports_sender, reports) = events::channel().expect("create the I-Bus event channel");
         let shutdown_delay = config
             .shutdown
             .then(|| Duration::from_secs(config.shutdown_delay_s));
         state.lock().unwrap().shutdown_delay = shutdown_delay;
-        let worker = if config.enabled {
+        let (requests, worker) = if config.enabled {
             state.lock().unwrap().problem = Some("Opening the interface".into());
-            let shared = state.clone();
-            let thread_flags = flags.clone();
-            let device = PathBuf::from(config.device);
-            let buttons = Buttons {
+            let (sender, receiver) = events::channel().expect("create the I-Bus request channel");
+            let mut link = Link {
+                device: PathBuf::from(config.device),
+                state: state.clone(),
+                stop: stop.clone(),
+                requests: receiver,
+                reports: reports_sender,
                 bindings: config.buttons,
-                events: sender,
+                pdc: false,
+                auto_switch: config.auto_switch,
+                skipped: HashSet::new(),
             };
-            let auto_switch = config.auto_switch;
             let worker = thread::Builder::new()
                 .name("ibus".into())
-                .spawn(move || run(&device, &shared, &thread_flags, &buttons, auto_switch))
+                .spawn(move || run(&mut link))
                 .expect("start the I-Bus thread");
-            Some(worker)
+            (Some(sender), Some(worker))
         } else {
             state.lock().unwrap().problem = Some("Off in core.toml".into());
-            None
+            (None, None)
         };
         Self {
             state,
-            events,
+            reports,
+            requests,
             shutdown_delay,
-            flags,
+            stop,
             worker,
         }
     }
 
+    fn request(&self, request: Request) {
+        if let Some(requests) = &self.requests {
+            let _ = requests.send(request);
+        }
+    }
+
     /// Whether the board asks the PDC for its distances while the car is in
-    /// reverse: while Settings' Reverse is PDC. The board is told, "PDC ON" or
-    /// "PDC OFF", within half a second, and again whenever its port opens.
+    /// reverse: while the reverse view is the PDC. The board is told, "PDC ON" or
+    /// "PDC OFF", at once, and again at each session.
     pub fn set_pdc(&self, on: bool) {
-        self.flags.pdc.store(on, Ordering::Relaxed);
+        self.request(Request::Pdc(on));
     }
 
     pub fn snapshot(&self) -> VehicleSnapshot {
-        self.state.lock().unwrap().snapshot(Instant::now())
+        self.state.lock().unwrap().snapshot()
     }
 
     /// Asks the board to set the car's clock to the Pi's local time, which
-    /// it reads when it sends the command, within half a second. Returns
-    /// false, asking nothing, while the board's port is not open.
+    /// it reads when it sends the command, at once. Returns false, asking
+    /// nothing, while the board is not connected or its firmware cannot.
     pub fn set_car_clock(&self) -> bool {
-        let open = self.worker.is_some() && self.state.lock().unwrap().problem.is_none();
-        if open {
-            self.flags.clock.store(true, Ordering::Relaxed);
+        let able = {
+            let state = self.state.lock().unwrap();
+            state.problem.is_none() && state.caps.clock
+        };
+        if able {
+            self.request(Request::Clock);
         }
-        open
+        able
+    }
+
+    /// Sends a value the CD changer menu asked for, as it shows it: 1 to 14
+    /// characters, "-" for none.
+    pub fn menu_value(&self, key: &str, value: &str) {
+        self.request(Request::MenuValue {
+            key: key.into(),
+            value: menu_text(value),
+        });
     }
 
     /// The ignition has been off for the shutdown delay, and stayed off: time
@@ -178,13 +216,15 @@ impl IbusService {
             .is_some_and(|at| at.elapsed() >= delay)
     }
 
-    /// The car's buttons, and whether a reading changed, since the last call.
+    /// The car's buttons, the CD changer menu's requests, and whether a
+    /// reading changed, since the last call.
     pub fn take(&self) -> Heard {
         let mut heard = Heard::default();
-        for event in self.events.take() {
-            match event {
-                Event::Input(input) => heard.inputs.push(input),
-                Event::Changed => heard.changed = true,
+        for report in self.reports.take() {
+            match report {
+                Report::Input(input) => heard.inputs.push(input),
+                Report::Menu(request) => heard.menu.push(request),
+                Report::Changed => heard.changed = true,
             }
         }
         heard
@@ -192,53 +232,68 @@ impl IbusService {
 
     /// Readable whenever `take` has something to return.
     pub fn event_fd(&self) -> BorrowedFd<'_> {
-        self.events.fd()
+        self.reports.fd()
     }
 }
 
 impl Drop for IbusService {
     fn drop(&mut self) {
-        self.flags.stop.store(true, Ordering::Relaxed);
+        self.stop.store(true, Ordering::Relaxed);
+        // Wakes the thread from its wait for the board.
+        drop(self.requests.take());
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
     }
 }
 
+/// A menu value as the board takes it: printable ASCII, at most 14
+/// characters, and "-" rather than none.
+fn menu_text(value: &str) -> String {
+    let text: String = value
+        .chars()
+        .filter(|c| (' '..='~').contains(c))
+        .take(MENU_VALUE_MAX)
+        .collect();
+    match text.trim() {
+        "" => "-".into(),
+        text => text.into(),
+    }
+}
+
+/// What the I-Bus thread works with.
+struct Link {
+    device: PathBuf,
+    state: Arc<Mutex<State>>,
+    stop: Arc<AtomicBool>,
+    requests: EventReceiver<Request>,
+    reports: EventSender<Report>,
+    bindings: BTreeMap<Button, InputAction>,
+    /// The reverse view is the PDC.
+    pdc: bool,
+    /// settings.toml's auto_switch, until the board has been asked once for
+    /// NavBridge's picture.
+    auto_switch: bool,
+    /// The events NavBridge does not use, each logged once.
+    skipped: HashSet<String>,
+}
+
+impl Link {
+    fn report(&self, report: Report) {
+        let _ = self.reports.send(report);
+    }
+}
+
 /// Keeps the interface open, opening it again whenever it is missing or goes
-/// away, until the core stops. With `auto_switch`, the first time it opens,
-/// asks the board for NavBridge's picture; later openings leave the picture
-/// as it is. While it is open, does what `flags` ask: sets the car's clock,
-/// and tells the board whether to ask the PDC for its distances.
-fn run(
-    device: &Path,
-    state: &Mutex<State>,
-    flags: &Flags,
-    buttons: &Buttons,
-    mut auto_switch: bool,
-) {
-    let stop = &flags.stop;
+/// away, until the core stops.
+fn run(link: &mut Link) {
     let mut reported: Option<String> = None;
-    let mut undecoded = HashSet::new();
-    while !stop.load(Ordering::Relaxed) {
-        let problem = match serial::Port::open(device) {
+    while !link.stop.load(Ordering::Relaxed) {
+        let problem = match serial::Port::open(&link.device) {
             Ok(mut port) => {
-                info!(device = %device.display(), "reading the I-Bus");
-                // Only asked while it is open, as now.
-                flags.clock.store(false, Ordering::Relaxed);
-                state.lock().unwrap().opened();
-                // The board replies with the picture's line, as at each change.
-                if auto_switch {
-                    match port.send("RGB RPI") {
-                        Ok(()) => {
-                            info!("asked the board for NavBridge's picture");
-                            auto_switch = false;
-                        }
-                        // Again when the port opens next.
-                        Err(e) => warn!(%e, "could not ask the board for NavBridge's picture"),
-                    }
-                }
-                let Some(e) = listen(&mut port, state, flags, &mut undecoded, buttons) else {
+                info!(device = %link.device.display(), "the board's port is open");
+                link.state.lock().unwrap().opened();
+                let Some(e) = listen(&mut port, link) else {
                     return;
                 };
                 warn!(%e, "I-Bus interface lost");
@@ -248,15 +303,15 @@ fn run(
                 let problem = unavailable(&e);
                 // Once, not at every retry.
                 if reported.as_deref() != Some(problem.as_str()) {
-                    info!(%e, device = %device.display(), "I-Bus interface unavailable");
+                    info!(%e, device = %link.device.display(), "I-Bus interface unavailable");
                 }
                 problem
             }
         };
         reported = Some(problem.clone());
-        state.lock().unwrap().closed(problem);
+        link.state.lock().unwrap().closed(problem);
         let retry_at = Instant::now() + RETRY;
-        while Instant::now() < retry_at && !stop.load(Ordering::Relaxed) {
+        while Instant::now() < retry_at && !link.stop.load(Ordering::Relaxed) {
             thread::sleep(Duration::from_millis(100));
         }
     }
@@ -270,121 +325,283 @@ fn unavailable(e: &io::Error) -> String {
     }
 }
 
-/// Reads lines until the interface goes away, which returns why, or the core
-/// stops, and does what `flags` ask: sets the car's clock, and tells the
-/// board whether to ask the PDC for its distances in reverse.
-fn listen(
-    port: &mut serial::Port,
-    state: &Mutex<State>,
-    flags: &Flags,
-    undecoded: &mut HashSet<(u8, u8, u8)>,
-    buttons: &Buttons,
-) -> Option<io::Error> {
+/// One opening of the board's port, which is one session for the board.
+#[derive(Default)]
+struct Session {
+    /// The commands sent, oldest first, each until its reply.
+    sent: VecDeque<String>,
+    /// What the firmware has, from its reply to "HELLO"; `None` until then,
+    /// and with a firmware that does not speak protocol 1.
+    caps: Option<Caps>,
+    /// "PDC ON" was sent, this session.
+    pdc: bool,
+    /// A line that is not protocol 1's was logged.
+    foreign: bool,
+}
+
+impl Session {
+    fn send(&mut self, port: &mut serial::Port, command: String) -> io::Result<()> {
+        debug!(%command, "to the board");
+        port.send(&command)?;
+        self.sent.push_back(command);
+        Ok(())
+    }
+
+    /// Tells the board whether to ask the PDC, if the firmware can and it
+    /// was told otherwise.
+    fn tell_pdc(&mut self, port: &mut serial::Port, on: bool) -> io::Result<()> {
+        if self.caps.is_some_and(|caps| caps.pdc) && self.pdc != on {
+            self.pdc = on;
+            self.send(port, if on { "PDC ON" } else { "PDC OFF" }.into())?;
+        }
+        Ok(())
+    }
+
+    /// The command a reply is for: the oldest still waiting.
+    fn replied(&mut self, line: &str) -> Option<String> {
+        let command = self.sent.pop_front();
+        if command.is_none() {
+            debug!(line, "a reply to no command");
+        }
+        command
+    }
+}
+
+/// Talks with the board until the interface goes away, which returns why, or
+/// the core stops, and does what the main loop asks.
+fn listen(port: &mut serial::Port, link: &mut Link) -> Option<io::Error> {
+    let mut session = Session::default();
     let mut pending = Vec::new();
     let mut chunk = [0u8; 1024];
-    // The board starts without asking the PDC, at each opening of its port.
-    let mut pdc_told = false;
-    while !flags.stop.load(Ordering::Relaxed) {
-        // The time as it is now, not when Settings asked.
-        if flags.clock.swap(false, Ordering::Relaxed) {
-            let command = clock_command(&navbridge_common::local_time());
-            match port.send(&command) {
-                Ok(()) => info!(%command, "asked the board to set the car's clock"),
-                Err(e) => warn!(%e, "could not ask the board to set the car's clock"),
+    // A line too long to be the board's is being dropped, up to its end.
+    let mut overlong = false;
+    // Asked while no session was open: only the PDC's choice still holds.
+    for request in link.requests.take() {
+        if let Request::Pdc(on) = request {
+            link.pdc = on;
+        }
+    }
+    if let Err(e) = session.send(port, format!("HELLO {PROTOCOL}")) {
+        return Some(e);
+    }
+    while !link.stop.load(Ordering::Relaxed) {
+        for request in link.requests.take() {
+            if let Err(e) = requested(request, port, &mut session, link) {
+                return Some(e);
             }
         }
-        let pdc = flags.pdc.load(Ordering::Relaxed);
-        if pdc != pdc_told {
-            // Once: a port that fails is opened again, and told again.
-            pdc_told = pdc;
-            let command = if pdc { "PDC ON" } else { "PDC OFF" };
-            match port.send(command) {
-                Ok(()) => info!(command, "told the board whether to ask the PDC in reverse"),
-                Err(e) => warn!(%e, command, "could not tell the board about the PDC"),
-            }
-        }
-        let n = match port.read(&mut chunk, READ_WAIT) {
+        let n = match port.read(&mut chunk, READ_WAIT, link.requests.fd()) {
             Ok(n) => n,
             Err(e) => return Some(e),
         };
         pending.extend_from_slice(&chunk[..n]);
         while let Some(end) = pending.iter().position(|&byte| byte == b'\n') {
-            received(
-                &String::from_utf8_lossy(&pending[..end]),
-                state,
-                undecoded,
-                buttons,
-            );
-            pending.drain(..=end);
+            let bytes: Vec<u8> = pending.drain(..=end).collect();
+            if std::mem::take(&mut overlong) {
+                continue;
+            }
+            if end > MAX_LINE {
+                link.state.lock().unwrap().bad_lines += 1;
+                continue;
+            }
+            let line = String::from_utf8_lossy(&bytes[..end]);
+            if let Err(e) = received(&line, port, &mut session, link) {
+                return Some(e);
+            }
         }
-        if pending.len() > MAX_LINE {
-            state.lock().unwrap().bad_lines += 1;
+        if pending.len() > MAX_LINE && !overlong {
+            link.state.lock().unwrap().bad_lines += 1;
+            overlong = true;
+        }
+        if overlong {
             pending.clear();
         }
     }
     None
 }
 
+/// Does what the main loop asked, if the board can.
+fn requested(
+    request: Request,
+    port: &mut serial::Port,
+    session: &mut Session,
+    link: &mut Link,
+) -> io::Result<()> {
+    let caps = session.caps.unwrap_or_default();
+    match request {
+        Request::Pdc(on) => {
+            link.pdc = on;
+            session.tell_pdc(port, on)?;
+        }
+        // The time as it is now, not when the main loop asked.
+        Request::Clock if caps.clock => {
+            let command = clock_command(&navbridge_common::local_time());
+            info!(%command, "asking the board to set the car's clock");
+            session.send(port, command)?;
+        }
+        Request::MenuValue { key, value } if caps.menu => {
+            session.send(port, format!("MENU VALUE {key} {value}"))?;
+        }
+        // The session it was for has ended.
+        request => debug!(?request, "not sent: the board cannot take it now"),
+    }
+    Ok(())
+}
+
+/// A line from the board.
 fn received(
     line: &str,
-    state: &Mutex<State>,
-    undecoded: &mut HashSet<(u8, u8, u8)>,
-    buttons: &Buttons,
-) {
-    if let Some(picture) = frame::picture(line) {
-        if state.lock().unwrap().picture.replace(picture) != Some(picture) {
-            info!(?picture, "the display's picture");
-        }
-        return;
-    }
-    // The board's answer to the clock's or the PDC's command, or to one it
-    // does not know, as a firmware from before them says.
-    let reply = line.trim();
-    if ["TIME", "PDC", "ERROR"]
-        .iter()
-        .any(|word| reply.starts_with(word))
-    {
-        info!(reply, "the board replied");
-        return;
-    }
-    match frame::parse_line(line) {
-        Ok(Some(frame)) => {
-            let reading = frame::decode(&frame);
-            let press = frame::button(&frame);
-            if let Some(press) = press {
-                let picture = state.lock().unwrap().picture;
-                if picture == Some(Picture::Pi) {
-                    debug!(?press, "I-Bus button");
-                    for input in inputs(press, &buttons.bindings) {
-                        let _ = buttons.events.send(Event::Input(input));
+    port: &mut serial::Port,
+    session: &mut Session,
+    link: &mut Link,
+) -> io::Result<()> {
+    match protocol::parse(line) {
+        Line::Ok { command, fields } => {
+            let Some(sent) = session.replied(line) else {
+                return Ok(());
+            };
+            if !command.eq_ignore_ascii_case(first_word(&sent)) {
+                warn!(%sent, reply = line, "the board's reply is not for the command sent");
+                return Ok(());
+            }
+            match first_word(&sent) {
+                "HELLO" => {
+                    let hello = Hello::new(&fields);
+                    if hello.protocol == Some(PROTOCOL) {
+                        return connected(&hello, port, session, link);
                     }
-                } else {
-                    debug!(
-                        ?press,
-                        ?picture,
-                        "I-Bus button dropped: not NavBridge's picture"
-                    );
+                    warn!(reply = line, "the board's firmware speaks another protocol");
+                    let speaks = fields.get("proto").unwrap_or("?");
+                    link.state.lock().unwrap().problem =
+                        Some(format!("MCU firmware speaks protocol {speaks}"));
+                }
+                "TIME" => info!(
+                    at = fields.get("at").unwrap_or("?"),
+                    wait_s = fields.get("wait").unwrap_or("?"),
+                    "the board sets the car's clock at the next minute"
+                ),
+                "PDC" => info!(
+                    state = fields.get("state").unwrap_or("?"),
+                    "told the board whether to ask the PDC in reverse"
+                ),
+                "RGB" => info!(
+                    source = fields.get("source").unwrap_or("?"),
+                    "the board switched the picture"
+                ),
+                "MENU" => {
+                    if let Some(state) = fields.get("state") {
+                        info!(state, "the CD changer menu's values are NavBridge's");
+                    }
+                }
+                _ => debug!(%sent, reply = line, "the board replied"),
+            }
+        }
+        Line::Err {
+            command, fields, ..
+        } => {
+            let Some(sent) = session.replied(line) else {
+                return Ok(());
+            };
+            warn!(%sent, reply = line, "the board did not do a command");
+            if first_word(&sent) == "HELLO" && command.eq_ignore_ascii_case("HELLO") {
+                let speaks = fields.get("proto").unwrap_or("?");
+                link.state.lock().unwrap().problem =
+                    Some(format!("MCU firmware speaks protocol {speaks}"));
+            }
+        }
+        Line::Event { topic, fields } => {
+            link.state.lock().unwrap().events += 1;
+            match protocol::event(topic, &fields) {
+                Some(event) => happened(event, link),
+                // Each once, to find out what else the board sends.
+                None => {
+                    if link.skipped.insert(topic.to_owned()) {
+                        debug!(line, "an event NavBridge does not use");
+                    }
                 }
             }
-            let kind = (frame.source, frame.destination, frame.message[0]);
-            // Each kind once, to find out what else the car sends.
-            if reading.is_none() && press.is_none() && undecoded.insert(kind) {
-                debug!(
-                    source = %format!("{:02X}", kind.0),
-                    destination = %format!("{:02X}", kind.1),
-                    message = %format!("{:02X}", kind.2),
-                    "I-Bus message not decoded"
+        }
+        Line::Debug => {}
+        // A firmware from before protocol 1: its reply to "HELLO".
+        Line::Other(text) if text.starts_with("ERROR") && !session.sent.is_empty() => {
+            if session.replied(line).as_deref().map(first_word) == Some("HELLO") {
+                warn!(
+                    reply = line,
+                    "the board's firmware is from before protocol 1: update it, with DFU"
                 );
-            }
-            if state.lock().unwrap().frame(reading, Instant::now()) {
-                debug!(?reading, "I-Bus reading");
-                let _ = buttons.events.send(Event::Changed);
+                link.state.lock().unwrap().problem = Some(TOO_OLD.into());
             }
         }
-        Ok(None) => {}
-        Err(e) => {
-            debug!(%e, line, "damaged I-Bus line");
-            state.lock().unwrap().bad_lines += 1;
+        // Such as a firmware from before protocol 1's frames.
+        Line::Other(_) => {
+            if !std::mem::replace(&mut session.foreign, true) {
+                debug!(line, "a line that is not protocol 1's");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn first_word(command: &str) -> &str {
+    command.split(' ').next().unwrap_or_default()
+}
+
+/// The board speaks protocol 1: what NavBridge wants for this session, which
+/// starts with none of it.
+fn connected(
+    hello: &Hello,
+    port: &mut serial::Port,
+    session: &mut Session,
+    link: &mut Link,
+) -> io::Result<()> {
+    info!(
+        firmware = hello.firmware.unwrap_or("?"),
+        board = hello.board.unwrap_or("?"),
+        caps = ?hello.caps,
+        "the board's microcontroller speaks protocol 1"
+    );
+    session.caps = Some(hello.caps);
+    session.pdc = false;
+    link.state.lock().unwrap().connected(hello.caps);
+    session.tell_pdc(port, link.pdc)?;
+    if hello.caps.menu {
+        session.send(port, "MENU ON".into())?;
+    }
+    // Once: later sessions leave the picture as it is.
+    if std::mem::take(&mut link.auto_switch) {
+        info!("asking the board for NavBridge's picture");
+        session.send(port, "RGB RPI".into())?;
+    }
+    Ok(())
+}
+
+/// What the board says happened in the car.
+fn happened(event: Event, link: &mut Link) {
+    match event {
+        Event::Button(press) => {
+            debug!(?press, "I-Bus button");
+            for input in inputs(press, &link.bindings) {
+                link.report(Report::Input(input));
+            }
+        }
+        Event::Clock { result, at } => {
+            let at = at.as_deref().unwrap_or("?");
+            match result {
+                Some(ClockResult::Sent) => info!(at, "the car's clock was set"),
+                _ => warn!(
+                    at,
+                    "the board's I-Bus queue was full: the car's clock was not set"
+                ),
+            }
+        }
+        Event::MenuOpen => link.report(Report::Menu(MenuRequest::Open)),
+        Event::MenuGet { section } => link.report(Report::Menu(MenuRequest::Get { section })),
+        Event::MenuSet { key, value } => link.report(Report::Menu(MenuRequest::Set { key, value })),
+        reading => {
+            if link.state.lock().unwrap().reading(&reading, Instant::now()) {
+                debug!(?reading, "I-Bus reading");
+                link.report(Report::Changed);
+            }
         }
     }
 }
@@ -433,39 +650,29 @@ fn inputs(press: Press, bindings: &BTreeMap<Button, InputAction>) -> Vec<ButtonI
 
 #[derive(Default)]
 struct State {
-    /// Why the interface is not open; `None` while it is.
+    /// Why there is no session with the board; `None` while there is one.
     problem: Option<String>,
-    /// The picture the board last said the display shows; `None` until it
-    /// says, which drops the buttons as for the navigation's.
-    picture: Option<Picture>,
-    /// When the cluster said the ignition went off, until it says otherwise;
-    /// it outlasts the bus falling asleep and the interface going away.
+    /// What the board's firmware has, this session.
+    caps: Caps,
+    /// The car, as the board last said: each reading holds until it says
+    /// otherwise.
+    car: VehicleSnapshot,
+    /// When the board said the ignition went off, until it says otherwise;
+    /// it outlasts the interface going away.
     ignition_off_at: Option<Instant>,
     shutdown_delay: Option<Duration>,
-    frames: u64,
+    events: u64,
     bad_lines: u64,
-    heard_at: Option<Instant>,
-    ignition: Option<Ignition>,
-    /// km/h, rpm, and when the cluster sent them.
-    speed: Option<(u16, u16, Instant)>,
-    /// Outside and coolant, in °C.
-    temperatures: Option<(i8, i8)>,
-    /// The on-board computer's range, in km, and consumption, in tenths of a
-    /// litre per 100 km: they hold until it sends them again.
-    range_km: Option<u16>,
-    consumption_dl: Option<u16>,
-    /// The cluster says so when they change: they hold until then.
-    handbrake: Option<bool>,
-    reverse: Option<bool>,
-    /// The light module says so when it changes: it holds until then.
-    low_beam: Option<bool>,
-    /// The PDC's last answer, and when it came.
-    pdc: Option<(PdcDistances, Instant)>,
 }
 
 impl State {
     fn opened(&mut self) {
+        self.problem = Some(WAITING.into());
+    }
+
+    fn connected(&mut self, caps: Caps) {
         self.problem = None;
+        self.caps = caps;
     }
 
     /// Off starts the shutdown delay; any other position ends it.
@@ -486,11 +693,11 @@ impl State {
         }
     }
 
-    /// Nothing the interface said before holds any more; the counts stay.
+    /// Nothing the board said before holds any more; the counts stay.
     fn closed(&mut self, problem: String) {
         *self = Self {
             problem: Some(problem),
-            frames: self.frames,
+            events: self.events,
             bad_lines: self.bad_lines,
             ignition_off_at: self.ignition_off_at,
             shutdown_delay: self.shutdown_delay,
@@ -498,81 +705,65 @@ impl State {
         };
     }
 
-    /// A valid frame, and what it says if NavBridge knows the message.
-    /// Returns whether a reading changed.
-    fn frame(&mut self, reading: Option<Reading>, now: Instant) -> bool {
-        self.frames += 1;
-        self.heard_at = Some(now);
-        match reading {
-            Some(Reading::Ignition(ignition)) => {
-                self.ignition_changed(ignition, now);
-                self.ignition.replace(ignition) != Some(ignition)
-            }
-            Some(Reading::Speed { kmh, rpm }) => self
-                .speed
-                .replace((kmh, rpm, now))
-                .is_none_or(|(old_kmh, old_rpm, _)| (old_kmh, old_rpm) != (kmh, rpm)),
-            Some(Reading::Temperatures { outside, coolant }) => {
-                self.temperatures.replace((outside, coolant)) != Some((outside, coolant))
-            }
-            Some(Reading::Range(km)) => std::mem::replace(&mut self.range_km, km) != km,
-            Some(Reading::Consumption(dl)) => std::mem::replace(&mut self.consumption_dl, dl) != dl,
-            Some(Reading::Sensors { handbrake, reverse }) => {
-                let pulled = self.handbrake.replace(handbrake) != Some(handbrake);
-                let shifted = self.reverse.replace(reverse) != Some(reverse);
-                if shifted {
-                    info!(reverse, "reverse gear");
+    /// One of the board's state events, each with its whole topic. Returns
+    /// whether a reading changed.
+    fn reading(&mut self, event: &Event, now: Instant) -> bool {
+        let before = self.car.clone();
+        let car = &mut self.car;
+        match *event {
+            Event::Ignition(ignition) => {
+                car.ignition = ignition;
+                // Unknown, as before the cluster has said, changes nothing.
+                if let Some(ignition) = ignition {
+                    self.ignition_changed(ignition, now);
                 }
-                pulled || shifted
             }
-            Some(Reading::LowBeam(on)) => self.low_beam.replace(on) != Some(on),
-            Some(Reading::Pdc(distances)) => self
-                .pdc
-                .replace((distances, now))
-                .is_none_or(|(old, _)| old != distances),
-            None => false,
+            Event::Speed { kmh, rpm } => (car.speed_kmh, car.rpm) = (kmh, rpm),
+            Event::Temperatures { outside, coolant } => {
+                (car.outside_c, car.coolant_c) = (outside, coolant)
+            }
+            Event::Obc {
+                range_km,
+                consumption_dl,
+            } => (car.range_km, car.consumption_dl) = (range_km, consumption_dl),
+            Event::Sensors { handbrake, reverse } => {
+                if car.reverse != reverse {
+                    info!(?reverse, "reverse gear");
+                }
+                (car.handbrake, car.reverse) = (handbrake, reverse);
+            }
+            Event::Lights { low_beam } => car.low_beam = low_beam,
+            Event::Pdc { distances, .. } => car.pdc = distances,
+            Event::Picture(picture) => {
+                if car.picture != picture {
+                    info!(?picture, "the display's picture");
+                }
+                car.picture = picture;
+            }
+            _ => {}
         }
+        self.car != before
     }
 
-    fn snapshot(&self, now: Instant) -> VehicleSnapshot {
-        let mut vehicle = VehicleSnapshot {
-            interface: self.problem.is_none(),
-            frames: self.frames,
-            bad_lines: self.bad_lines,
-            ..Default::default()
+    fn snapshot(&self) -> VehicleSnapshot {
+        let mut vehicle = match &self.problem {
+            Some(problem) => VehicleSnapshot {
+                status: problem.clone(),
+                ..Default::default()
+            },
+            None => VehicleSnapshot {
+                status: "Connected".into(),
+                interface: true,
+                ..self.car.clone()
+            },
         };
-        let recent = |at: Instant, limit: Duration| now.saturating_duration_since(at) < limit;
-        if let Some(problem) = &self.problem {
-            vehicle.status = problem.clone();
-            return vehicle;
+        vehicle.events = self.events;
+        vehicle.bad_lines = self.bad_lines;
+        // With the ignition off, the engine is not running, whatever the
+        // cluster last said.
+        if matches!(vehicle.ignition, Some(Ignition::Off | Ignition::Accessory)) {
+            (vehicle.speed_kmh, vehicle.rpm) = (None, None);
         }
-        if !self.heard_at.is_some_and(|at| recent(at, SILENCE)) {
-            vehicle.status = "No I-Bus traffic".into();
-            return vehicle;
-        }
-        vehicle.status = "Receiving".into();
-        vehicle.ignition = self.ignition;
-        // With the ignition off, the engine is not running, whatever was last heard.
-        let running = !matches!(self.ignition, Some(Ignition::Off | Ignition::Accessory));
-        if let Some((kmh, rpm, at)) = self.speed {
-            if running && recent(at, SPEED_EXPIRY) {
-                vehicle.speed_kmh = Some(kmh);
-                vehicle.rpm = Some(rpm);
-            }
-        }
-        if let Some((outside, coolant)) = self.temperatures {
-            vehicle.outside_c = Some(outside);
-            vehicle.coolant_c = Some(coolant);
-        }
-        vehicle.range_km = self.range_km;
-        vehicle.consumption_dl = self.consumption_dl;
-        vehicle.handbrake = self.handbrake;
-        vehicle.reverse = self.reverse;
-        vehicle.low_beam = self.low_beam;
-        vehicle.pdc = self
-            .pdc
-            .filter(|&(_, at)| recent(at, PDC_EXPIRY))
-            .map(|(distances, _)| distances);
         vehicle
     }
 }

@@ -1,10 +1,11 @@
 //! The built-in Wi-Fi for wireless Android Auto. While wireless mode is on,
 //! the Wi-Fi is a 5 GHz hotspot; otherwise NetworkManager keeps it on the saved
-//! home network. The choice is kept across restarts, and the home network comes
-//! back whenever NavBridge stops, as the hotspot is no use without it.
+//! home network. Wireless mode is settings.toml's, or the command line's, as
+//! the core starts; the CD changer menu switches it and saves the choice. The
+//! home network comes back whenever NavBridge stops, as the hotspot is no use
+//! without it.
 use crate::config::WirelessConfig;
 use crate::settings::Settings;
-use navbridge_common::WirelessSnapshot;
 use std::{
     ffi::{OsStr, OsString},
     fs,
@@ -29,13 +30,13 @@ const PROFILE: &str = "navbridge-hotspot";
 pub const HOTSPOT_IP: Ipv4Addr = Ipv4Addr::new(10, 42, 0, 1);
 const ADDRESS: &str = "10.42.0.1/24";
 const REFRESH: Duration = Duration::from_secs(10);
-/// How long the home network may take to reconnect, read every second.
-const SETTLE: Duration = Duration::from_secs(20);
 /// A hotspot that failed or dropped is started again after this long, doubled
 /// up to `RETRY_MAX` while it keeps failing. Short at first: at boot, the
 /// Wi-Fi can be ready a moment after NetworkManager.
 const RETRY: Duration = Duration::from_secs(2);
 const RETRY_MAX: Duration = Duration::from_secs(300);
+/// The longest password the car's screen shows: the CD changer menu's row.
+pub const PASSWORD_LENGTH: usize = 14;
 
 /// What a phone needs to join the hotspot.
 pub struct Hotspot {
@@ -43,6 +44,20 @@ pub struct Hotspot {
     pub ssid: String,
     pub key: String,
     pub bssid: String,
+}
+
+/// What the Wi-Fi does, as the Wi-Fi thread last saw it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WifiState {
+    /// Wireless mode: the built-in Wi-Fi is the hotspot, not on the home
+    /// network.
+    pub enabled: bool,
+    /// The hotspot is up, so phones can join it.
+    pub hotspot: bool,
+    /// What it does, as the debug log says it.
+    pub status: String,
+    /// The hotspot's password, once its profile exists.
+    pub password: Option<String>,
 }
 
 /// The Wi-Fi interface's own address, as "2c:cf:67:e1:98:4b".
@@ -55,7 +70,7 @@ fn mac_address(interface: &str) -> io::Result<String> {
 /// sooner, and then its details.
 #[derive(Clone, Default)]
 pub struct HotspotWatch {
-    shared: Arc<RwLock<WirelessSnapshot>>,
+    shared: Arc<RwLock<WifiState>>,
     /// The Wi-Fi interface, from core.toml.
     interface: String,
 }
@@ -102,15 +117,15 @@ impl HotspotWatch {
 
 pub struct WifiService {
     requests: Option<Sender<bool>>,
-    shared: Arc<RwLock<WirelessSnapshot>>,
+    shared: Arc<RwLock<WifiState>>,
     interface: String,
     worker: Option<JoinHandle<()>>,
 }
 
 impl WifiService {
-    /// With `wireless` (`--wireless`), wireless mode starts on whatever the
-    /// saved choice; the saved choice itself only changes from the UI. The
-    /// hotspot runs on `config`'s interface and channel.
+    /// With `wireless` (`--wireless`), wireless mode is on whatever
+    /// settings.toml says. The hotspot runs on `config`'s interface and
+    /// channel.
     pub fn start(wireless: bool, settings: Arc<Settings>, config: WirelessConfig) -> Self {
         Self::with(Nmcli(vec!["nmcli".into()]), settings, wireless, config)
     }
@@ -121,12 +136,9 @@ impl WifiService {
             info!("wireless Android Auto on from the command line");
         }
         let enabled = wireless || saved;
-        let shared = Arc::new(RwLock::new(WirelessSnapshot {
+        let shared = Arc::new(RwLock::new(WifiState {
             enabled,
-            hotspot: false,
-            status: String::new(),
-            show_password: false,
-            password: None,
+            ..WifiState::default()
         }));
         let (requests, received) = mpsc::channel();
         let interface = config.interface.clone();
@@ -141,7 +153,6 @@ impl WifiService {
             error: None,
             attempt: None,
             retry: RETRY,
-            settle_until: None,
         };
         let worker = thread::Builder::new()
             .name("wifi".into())
@@ -155,7 +166,8 @@ impl WifiService {
         }
     }
 
-    /// Turns wireless mode on or off; the Wi-Fi follows in the background.
+    /// Turns wireless mode on or off, and saves the choice; the Wi-Fi follows
+    /// in the background.
     pub fn set_enabled(&self, enabled: bool) {
         {
             let mut shared = self.shared.write().unwrap();
@@ -172,18 +184,8 @@ impl WifiService {
         }
     }
 
-    /// Shows the hotspot's password in Settings, or hides it, at once.
-    pub fn show_password(&self, show: bool) {
-        self.shared.write().unwrap().show_password = show;
-    }
-
-    /// With the hotspot's password only while Settings shows it.
-    pub fn snapshot(&self) -> WirelessSnapshot {
-        let mut snapshot = self.shared.read().unwrap().clone();
-        if !snapshot.show_password {
-            snapshot.password = None;
-        }
-        snapshot
+    pub fn state(&self) -> WifiState {
+        self.shared.read().unwrap().clone()
     }
 
     pub fn watch(&self) -> HotspotWatch {
@@ -208,7 +210,7 @@ struct Wifi {
     nmcli: Nmcli,
     /// The interface and channel of the hotspot, from core.toml.
     config: WirelessConfig,
-    shared: Arc<RwLock<WirelessSnapshot>>,
+    shared: Arc<RwLock<WifiState>>,
     settings: Arc<Settings>,
     /// The latest choice: while it is on, the hotspot is kept up.
     enabled: bool,
@@ -219,20 +221,17 @@ struct Wifi {
     error: Option<String>,
     attempt: Option<Instant>,
     retry: Duration,
-    settle_until: Option<Instant>,
 }
 
 impl Wifi {
     fn run(mut self, requests: Receiver<bool>) {
+        self.keep_password();
         if self.enabled {
             self.hotspot();
         }
         self.refresh();
         loop {
-            let settling = self.settle_until.is_some_and(|end| Instant::now() < end);
-            let wait = if settling {
-                Duration::from_secs(1)
-            } else if self.enabled && self.connection.as_deref() != Some(PROFILE) {
+            let wait = if self.enabled && self.connection.as_deref() != Some(PROFILE) {
                 // The hotspot should be up but is not: the next try comes on
                 // time, not at the next refresh.
                 let since = self.attempt.map_or(self.retry, |at| at.elapsed());
@@ -307,7 +306,6 @@ impl Wifi {
             Err(e) => debug!(%e, "hotspot was not on"),
         }
         self.error = None;
-        self.settle_until = Some(Instant::now() + SETTLE);
     }
 
     /// The hotspot's network name, creating its profile on first use.
@@ -324,7 +322,6 @@ impl Wifi {
             let ssid = ssid.trim().to_string();
             self.ssid = Some(ssid.clone());
             self.follow_config();
-            self.keep_password();
             return Ok(ssid);
         }
         let ssid = hotspot_ssid(&mac_address(&self.config.interface).unwrap_or_default());
@@ -339,27 +336,38 @@ impl Wifi {
         Ok(ssid)
     }
 
-    /// Keeps the password of a profile made earlier, for Settings to show.
-    /// Read once: it stays with the profile.
+    /// Reads the password of a profile made earlier, for the CD changer menu,
+    /// and replaces one the car's screen cannot show: phones get the new one
+    /// over Bluetooth as they set up. Once, as the core starts.
     fn keep_password(&self) {
-        if self.shared.read().unwrap().password.is_some() {
-            return;
-        }
         let field = "802-11-wireless-security.psk";
-        match self
-            .nmcli
-            .run(&["-s", "-t", "-g", field, "connection", "show", PROFILE])
-        {
-            Ok(password) => {
-                let password = password.strip_suffix('\n').unwrap_or(&password);
-                if password.is_empty() {
-                    warn!("the hotspot's profile has no password");
-                } else {
-                    self.shared.write().unwrap().password = Some(password.into());
-                }
+        let password =
+            match self
+                .nmcli
+                .run(&["-s", "-t", "-g", field, "connection", "show", PROFILE])
+            {
+                Ok(password) => password.strip_suffix('\n').unwrap_or(&password).to_string(),
+                // Made the first time wireless mode is on.
+                Err(e) => return debug!(%e, "no hotspot password yet"),
+            };
+        let password = if fits_menu(&password) {
+            password
+        } else {
+            let shorter = match self::password() {
+                Ok(shorter) => shorter,
+                Err(e) => return warn!(%e, "hotspot password"),
+            };
+            let changed = ["connection", "modify", PROFILE, field, &shorter];
+            if let Err(e) = self.nmcli.run(&changed) {
+                return warn!(%e, "the hotspot keeps a password the car's screen cannot show");
             }
-            Err(e) => warn!(%e, "the hotspot's password cannot be read"),
-        }
+            info!(
+                length = PASSWORD_LENGTH,
+                "new hotspot password, short enough for the car's screen"
+            );
+            shorter
+        };
+        self.shared.write().unwrap().password = Some(password);
     }
 
     /// Moves a profile created earlier to core.toml's interface and channel,
@@ -430,10 +438,6 @@ impl Wifi {
             }
             _ => None,
         };
-        if home.is_some() {
-            self.settle_until = None;
-        }
-        let settling = self.settle_until.is_some_and(|end| Instant::now() < end);
         let ssid = self.ssid.as_deref().unwrap_or("NavBridge");
         let status = describe(
             self.enabled,
@@ -442,11 +446,13 @@ impl Wifi {
             self.config.channel,
             home.as_deref(),
             self.error.as_deref(),
-            settling,
         );
         let mut shared = self.shared.write().unwrap();
         shared.hotspot = hotspot;
-        shared.status = status;
+        if shared.status != status {
+            debug!(%status, "Wi-Fi");
+            shared.status = status;
+        }
     }
 
     fn status(&self, status: String) {
@@ -461,7 +467,6 @@ fn describe(
     channel: u32,
     home: Option<&str>,
     error: Option<&str>,
-    settling: bool,
 ) -> String {
     match (enabled, hotspot) {
         (true, true) => format!("Hotspot {ssid} is on (5 GHz, channel {channel})"),
@@ -472,7 +477,6 @@ fn describe(
         (false, true) => "Returning to the home Wi-Fi…".into(),
         (false, false) => match home {
             Some(name) => format!("Home Wi-Fi: {name}"),
-            None if settling => "Returning to the home Wi-Fi…".into(),
             None => "Wi-Fi not connected".into(),
         },
     }
@@ -530,7 +534,17 @@ fn hotspot_ssid(mac: &str) -> String {
     }
 }
 
-/// A random WPA2 passphrase of 20 letters and digits; nobody types it.
+/// Whether the CD changer menu can show `password`: printable ASCII, at most
+/// PASSWORD_LENGTH characters, no space at either end, which the menu would
+/// drop. WPA2 needs 8 at least.
+fn fits_menu(password: &str) -> bool {
+    (8..=PASSWORD_LENGTH).contains(&password.len())
+        && password.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+        && password.trim() == password
+}
+
+/// A random WPA2 passphrase of 14 letters and digits, over 80 bits: as long
+/// as the car's screen shows.
 fn password() -> io::Result<String> {
     const SYMBOLS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     let mut random = [0u8; 64];
@@ -539,10 +553,10 @@ fn password() -> io::Result<String> {
     let password: String = random
         .iter()
         .filter(|&&byte| byte < 248)
-        .take(20)
+        .take(PASSWORD_LENGTH)
         .map(|&byte| SYMBOLS[byte as usize % SYMBOLS.len()] as char)
         .collect();
-    if password.len() < 20 {
+    if password.len() < PASSWORD_LENGTH {
         return Err(io::Error::other("not enough random bytes"));
     }
     Ok(password)
@@ -595,16 +609,22 @@ mod tests {
         assert_eq!(hotspot_ssid("2c:cf:67:e1:98:4b\n"), "NavBridge-984B");
         assert_eq!(hotspot_ssid(""), "NavBridge");
         let (first, second) = (password().unwrap(), password().unwrap());
-        assert_eq!(first.len(), 20);
+        assert_eq!(first.len(), 14);
         assert!(first.chars().all(|c| c.is_ascii_alphanumeric()));
+        assert!(fits_menu(&first));
         assert_ne!(first, second);
+        assert!(fits_menu("x7 Kq9!mP2"));
+        assert!(!fits_menu("Secret-TEST-0123456789"));
+        assert!(!fits_menu("Mot de passé"));
+        assert!(!fits_menu("short"));
+        assert!(!fits_menu(" x7Kq9mP2"));
     }
 
     #[test]
     fn the_status_says_what_the_wifi_does() {
-        let on = describe(true, true, "NavBridge-984B", 36, None, None, false);
+        let on = describe(true, true, "NavBridge-984B", 36, None, None);
         assert_eq!(on, "Hotspot NavBridge-984B is on (5 GHz, channel 36)");
-        let other = describe(true, true, "NavBridge-984B", 149, None, None, false);
+        let other = describe(true, true, "NavBridge-984B", 149, None, None);
         assert_eq!(other, "Hotspot NavBridge-984B is on (5 GHz, channel 149)");
         let failed = describe(
             true,
@@ -613,14 +633,13 @@ mod tests {
             36,
             None,
             Some("No suitable device"),
-            false,
         );
         assert_eq!(failed, "Hotspot failed: No suitable device");
-        let home = describe(false, false, "", 36, Some("Freebox"), None, false);
+        let home = describe(false, false, "", 36, Some("Freebox"), None);
         assert_eq!(home, "Home Wi-Fi: Freebox");
-        let settling = describe(false, false, "", 36, None, None, true);
-        assert_eq!(settling, "Returning to the home Wi-Fi…");
-        let away = describe(false, false, "", 36, None, None, false);
+        let left_on = describe(false, true, "NavBridge-984B", 36, None, None);
+        assert_eq!(left_on, "Returning to the home Wi-Fi…");
+        let away = describe(false, false, "", 36, None, None);
         assert_eq!(away, "Wi-Fi not connected");
     }
 
@@ -634,12 +653,16 @@ case "$*" in
   "-t -g GENERAL.CONNECTION device show wlan1") cat active ;;
   "-t -g connection.interface-name,802-11-wireless.channel connection show navbridge-hotspot")
     printf 'wlan0\n36\n' ;;
+  "connection modify navbridge-hotspot 802-11-wireless-security.psk "*) echo "$5" > psk ;;
   "connection modify navbridge-hotspot "*) ;;
+  "-s -t -g 802-11-wireless-security.psk connection show navbridge-hotspot")
+    if [ ! -f created ]; then
+      echo "Error: navbridge-hotspot - no such connection profile." >&2; exit 10
+    elif [ -f psk ]; then cat psk; else echo Secret-TEST; fi ;;
   "-t -g 802-11-wireless.ssid connection show home") echo "Home Net" ;;
   "-t -g 802-11-wireless.ssid connection show navbridge-hotspot")
     if [ -f created ]; then echo NavBridge-TEST; else
       echo "Error: navbridge-hotspot - no such connection profile." >&2; exit 10; fi ;;
-  "-s -t -g 802-11-wireless-security.psk connection show navbridge-hotspot") echo Secret-TEST ;;
   "connection add "*) touch created ;;
   "-w 30 connection up navbridge-hotspot")
     if [ -f notready ]; then rm notready
@@ -650,60 +673,65 @@ case "$*" in
 esac
 "#;
 
-    fn wait_for(wifi: &WifiService, done: impl Fn(&WirelessSnapshot) -> bool) {
+    fn wait_for(wifi: &WifiService, done: impl Fn(&WifiState) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !done(&wifi.snapshot()) {
-            assert!(Instant::now() < deadline, "stuck at {:?}", wifi.snapshot());
+        while !done(&wifi.state()) {
+            assert!(Instant::now() < deadline, "stuck at {:?}", wifi.state());
             thread::sleep(Duration::from_millis(20));
         }
     }
 
     #[test]
-    fn wireless_mode_switches_the_wifi_and_survives_a_restart() {
+    fn wireless_mode_keeps_the_hotspot_up_until_navbridge_stops() {
         let dir = std::env::temp_dir().join(format!("navbridge-wifi-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("nmcli"), FAKE_NMCLI).unwrap();
         fs::write(dir.join("active"), "home\n").unwrap();
+        let settings = Arc::new(Settings::new(dir.join("state/settings.toml")));
         let start = || {
             let script = dir.join("nmcli").into_os_string();
             let nmcli = Nmcli(vec!["sh".into(), script]);
-            let settings = Arc::new(Settings::new(dir.join("state/settings.toml")));
-            WifiService::with(nmcli, settings, false, WirelessConfig::default())
+            WifiService::with(nmcli, settings.clone(), false, WirelessConfig::default())
         };
-        let hotspot_on = |s: &WirelessSnapshot| s.status.starts_with("Hotspot NavBridge");
-        let at_home = |s: &WirelessSnapshot| s.status == "Home Wi-Fi: Home Net";
+        let hotspot_on = |s: &WifiState| s.status.starts_with("Hotspot NavBridge");
+        let at_home = |s: &WifiState| s.status == "Home Wi-Fi: Home Net";
 
-        // Off by default: the home network is left alone.
+        // Off by default: the home network is left alone, and there is no
+        // hotspot password yet.
         let wifi = start();
         wait_for(&wifi, at_home);
-        assert!(!wifi.snapshot().enabled);
-        wifi.set_enabled(true);
-        assert!(wifi.snapshot().enabled);
+        assert!(!wifi.state().enabled);
+        assert_eq!(wifi.state().password, None);
+        drop(wifi);
+        // On in settings.toml: the hotspot comes up...
+        settings.update(|saved| saved.wireless_android_auto = true);
+        let wifi = start();
+        assert!(wifi.state().enabled);
         wait_for(&wifi, hotspot_on);
-        assert!(wifi.snapshot().hotspot);
-        wifi.set_enabled(false);
-        wait_for(&wifi, at_home);
-        assert!(!wifi.snapshot().hotspot);
-        wifi.set_enabled(true);
-        wait_for(&wifi, hotspot_on);
-        // Stopping NavBridge gives the Wi-Fi back to the home network...
+        assert!(wifi.state().hotspot);
+        let password = wifi.state().password.unwrap();
+        assert_eq!(password.len(), 14);
+        // ...and stopping NavBridge gives the Wi-Fi back to the home network.
         drop(wifi);
         assert_eq!(fs::read_to_string(dir.join("active")).unwrap(), "home\n");
-        // ...and the next start brings the hotspot back.
+        // The next start brings the same hotspot back.
         let wifi = start();
-        assert!(wifi.snapshot().enabled);
         wait_for(&wifi, hotspot_on);
         drop(wifi);
 
         let calls = fs::read_to_string(dir.join("calls")).unwrap();
         assert_eq!(calls.matches("connection add ").count(), 1, "{calls}");
+        assert!(
+            calls.contains(&format!("wifi-sec.psk {password} ")),
+            "{calls}"
+        );
         // The profile is where core.toml puts it: left as it is.
         assert!(!calls.contains("connection modify"), "{calls}");
-        assert_eq!(calls.matches("connection up navbridge-hotspot").count(), 3);
+        assert_eq!(calls.matches("connection up navbridge-hotspot").count(), 2);
         assert_eq!(
             calls.matches("connection down navbridge-hotspot").count(),
-            3
+            2
         );
         assert!(!calls.contains("unexpected"));
         fs::remove_dir_all(dir).unwrap();
@@ -724,12 +752,12 @@ esac
             let nmcli = Nmcli(vec!["sh".into(), script]);
             WifiService::with(nmcli, settings.clone(), wireless, WirelessConfig::default())
         };
-        let hotspot_on = |s: &WirelessSnapshot| s.status.starts_with("Hotspot NavBridge");
-        let at_home = |s: &WirelessSnapshot| s.status == "Home Wi-Fi: Home Net";
+        let hotspot_on = |s: &WifiState| s.status.starts_with("Hotspot NavBridge");
+        let at_home = |s: &WifiState| s.status == "Home Wi-Fi: Home Net";
 
         // Nothing saved: the flag alone brings the hotspot up...
         let wifi = start(true);
-        assert!(wifi.snapshot().enabled);
+        assert!(wifi.state().enabled);
         assert!(wifi.watch().wait(Duration::from_secs(5)));
         wait_for(&wifi, hotspot_on);
         drop(wifi);
@@ -737,10 +765,10 @@ esac
         assert!(!path.exists());
         let wifi = start(false);
         wait_for(&wifi, at_home);
-        assert!(!wifi.snapshot().enabled);
+        assert!(!wifi.state().enabled);
         assert!(!wifi.watch().wait(Duration::from_millis(100)));
         drop(wifi);
-        // The UI can still turn it off; the flag wins again at the next start.
+        // The menu can still turn it off; the flag wins again at the next start.
         let wifi = start(true);
         wait_for(&wifi, hotspot_on);
         wifi.set_enabled(false);
@@ -748,9 +776,108 @@ esac
         drop(wifi);
         assert!(!settings.saved().wireless_android_auto);
         let wifi = start(true);
-        assert!(wifi.snapshot().enabled);
+        assert!(wifi.state().enabled);
         wait_for(&wifi, hotspot_on);
         drop(wifi);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_menu_switches_wireless_mode_and_saves_it() {
+        let dir =
+            std::env::temp_dir().join(format!("navbridge-wifi-menu-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("nmcli"), FAKE_NMCLI).unwrap();
+        fs::write(dir.join("active"), "home\n").unwrap();
+        let settings = Arc::new(Settings::new(dir.join("state/settings.toml")));
+        let start = || {
+            let script = dir.join("nmcli").into_os_string();
+            let nmcli = Nmcli(vec!["sh".into(), script]);
+            WifiService::with(nmcli, settings.clone(), false, WirelessConfig::default())
+        };
+        let hotspot_on = |s: &WifiState| s.status.starts_with("Hotspot NavBridge");
+        let at_home = |s: &WifiState| s.status == "Home Wi-Fi: Home Net";
+
+        let wifi = start();
+        wait_for(&wifi, at_home);
+        // Shown on at once, for the menu's answer...
+        wifi.set_enabled(true);
+        assert!(wifi.state().enabled);
+        wait_for(&wifi, hotspot_on);
+        assert!(wifi.state().hotspot);
+        assert!(settings.saved().wireless_android_auto);
+        wifi.set_enabled(false);
+        assert!(!wifi.state().enabled);
+        wait_for(&wifi, at_home);
+        assert!(!wifi.state().hotspot);
+        assert!(!settings.saved().wireless_android_auto);
+        wifi.set_enabled(true);
+        wait_for(&wifi, hotspot_on);
+        drop(wifi);
+        // ...and kept for the next start.
+        let wifi = start();
+        assert!(wifi.state().enabled);
+        wait_for(&wifi, hotspot_on);
+        drop(wifi);
+
+        let calls = fs::read_to_string(dir.join("calls")).unwrap();
+        assert_eq!(calls.matches("connection add ").count(), 1, "{calls}");
+        assert_eq!(calls.matches("connection up navbridge-hotspot").count(), 3);
+        assert_eq!(
+            calls.matches("connection down navbridge-hotspot").count(),
+            3
+        );
+        assert!(!calls.contains("unexpected"), "{calls}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_password_too_long_for_the_car_screen_is_replaced() {
+        let dir = std::env::temp_dir().join(format!(
+            "navbridge-wifi-password-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("nmcli"), FAKE_NMCLI).unwrap();
+        fs::write(dir.join("active"), "home\n").unwrap();
+        // A profile made by an earlier NavBridge, with 20 characters.
+        fs::write(dir.join("created"), "").unwrap();
+        fs::write(dir.join("psk"), "Abcdefghij0123456789\n").unwrap();
+        let settings = Arc::new(Settings::new(dir.join("state/settings.toml")));
+        let start = || {
+            let script = dir.join("nmcli").into_os_string();
+            let nmcli = Nmcli(vec!["sh".into(), script]);
+            WifiService::with(nmcli, settings.clone(), false, WirelessConfig::default())
+        };
+        let at_home = |s: &WifiState| s.status == "Home Wi-Fi: Home Net";
+
+        // Replaced as the core starts, wireless mode off.
+        let wifi = start();
+        wait_for(&wifi, at_home);
+        let password = wifi.state().password.unwrap();
+        assert_eq!(password.len(), 14);
+        assert_eq!(
+            fs::read_to_string(dir.join("psk")).unwrap(),
+            password + "\n"
+        );
+        drop(wifi);
+        // One that fits is kept.
+        fs::write(dir.join("psk"), "x7 Kq9!mP2\n").unwrap();
+        let wifi = start();
+        wait_for(&wifi, at_home);
+        assert_eq!(wifi.state().password.as_deref(), Some("x7 Kq9!mP2"));
+        drop(wifi);
+
+        let calls = fs::read_to_string(dir.join("calls")).unwrap();
+        assert_eq!(
+            calls.matches("security.psk connection show").count(),
+            2,
+            "{calls}"
+        );
+        assert_eq!(calls.matches("connection modify").count(), 1, "{calls}");
+        assert!(!calls.contains("unexpected"), "{calls}");
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -782,60 +909,6 @@ esac
 
         let calls = fs::read_to_string(dir.join("calls")).unwrap();
         assert_eq!(calls.matches("connection up navbridge-hotspot").count(), 2);
-        assert!(!calls.contains("unexpected"), "{calls}");
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn the_password_goes_to_the_ui_only_while_settings_shows_it() {
-        let dir = std::env::temp_dir().join(format!(
-            "navbridge-wifi-password-test-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("nmcli"), FAKE_NMCLI).unwrap();
-        fs::write(dir.join("active"), "home\n").unwrap();
-        let start = || {
-            let script = dir.join("nmcli").into_os_string();
-            let nmcli = Nmcli(vec!["sh".into(), script]);
-            let settings = Arc::new(Settings::new(dir.join("state/settings.toml")));
-            WifiService::with(nmcli, settings, false, WirelessConfig::default())
-        };
-        let hotspot_on = |s: &WirelessSnapshot| s.status.starts_with("Hotspot NavBridge");
-        let at_home = |s: &WirelessSnapshot| s.status == "Home Wi-Fi: Home Net";
-
-        // Before the hotspot has started, there is none to show.
-        let wifi = start();
-        wait_for(&wifi, at_home);
-        wifi.show_password(true);
-        let shown = wifi.snapshot();
-        assert!(shown.show_password && shown.password.is_none());
-        // The hotspot made now: its new password, as soon as it is up.
-        wifi.set_enabled(true);
-        wait_for(&wifi, hotspot_on);
-        let made = wifi.snapshot().password.unwrap();
-        assert_eq!(made.len(), 20);
-        // Hidden: not in the snapshot at all.
-        wifi.show_password(false);
-        assert_eq!(wifi.snapshot().password, None);
-        drop(wifi);
-
-        // A profile made earlier: its password, read once.
-        let wifi = start();
-        wifi.set_enabled(true);
-        wait_for(&wifi, hotspot_on);
-        assert_eq!(wifi.snapshot().password, None);
-        wifi.show_password(true);
-        assert_eq!(wifi.snapshot().password.as_deref(), Some("Secret-TEST"));
-        wifi.set_enabled(false);
-        wait_for(&wifi, at_home);
-        wifi.set_enabled(true);
-        wait_for(&wifi, hotspot_on);
-        drop(wifi);
-
-        let calls = fs::read_to_string(dir.join("calls")).unwrap();
-        assert_eq!(calls.matches("security.psk").count(), 1, "{calls}");
         assert!(!calls.contains("unexpected"), "{calls}");
         fs::remove_dir_all(dir).unwrap();
     }

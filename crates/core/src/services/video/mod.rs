@@ -86,7 +86,7 @@ pub struct VideoPipeline {
     codec: Cell<VideoCodec>,
 }
 
-/// The decoder in use, as the System page shows it, shared with the decoder
+/// The decoder in use, as the snapshot names it, shared with the decoder
 /// thread, which can change it.
 #[derive(Clone, Default)]
 struct DecoderInfo {

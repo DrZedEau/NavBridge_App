@@ -1,5 +1,4 @@
 use super::transport::deliver;
-use navbridge_common::UsbDeviceInfo;
 use rusb::{
     Context, Device, DeviceHandle, Direction, Recipient, RequestType, TransferType, UsbContext,
 };
@@ -20,6 +19,15 @@ pub struct Transport {
     reader: Option<JoinHandle<()>>,
     output: u8,
     pub info: UsbDeviceInfo,
+}
+/// The phone, as the log names it when it connects.
+#[derive(Debug, Clone)]
+pub struct UsbDeviceInfo {
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub speed: String,
+    pub manufacturer: String,
+    pub product: String,
 }
 /// Phone-like devices that cannot become an Android accessory, by bus and
 /// address. They are skipped until replugged, which assigns a new address.
@@ -63,8 +71,6 @@ fn info(d: &Device<Context>) -> Result<UsbDeviceInfo, String> {
     Ok(UsbDeviceInfo {
         vendor_id: desc.vendor_id(),
         product_id: desc.product_id(),
-        bus: d.bus_number(),
-        address: d.address(),
         speed: format!("{:?}", d.speed()),
         manufacturer: h.read_manufacturer_string_ascii(&desc).unwrap_or_default(),
         product: h.read_product_string_ascii(&desc).unwrap_or_default(),

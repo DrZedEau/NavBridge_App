@@ -18,7 +18,7 @@ use crate::services::gnss::GnssUpdate;
 use crate::settings::Settings;
 use navbridge_common::{
     NavigationKey, PhoneAction, ProjectionEvent, ProjectionPhase, ProjectionSnapshot, TouchKind,
-    UsbSnapshot, VehicleSnapshot, VideoCodec, UI_HEIGHT,
+    VehicleSnapshot, VideoCodec, UI_HEIGHT,
 };
 use tracing::{debug, error, info, warn};
 
@@ -48,7 +48,7 @@ pub struct ProjectionService {
 }
 
 impl ProjectionService {
-    /// The DPI and codec chosen in Settings, kept in `settings`, replace
+    /// The DPI and codec in settings.toml, kept in `settings`, replace
     /// core.toml's, and its aspect ratio the size frames start at. Decoded
     /// video goes to `frame_path`, for the UI.
     pub fn start(
@@ -65,7 +65,6 @@ impl ProjectionService {
                 codec: saved.video_codec.unwrap_or(config.projection.codec),
                 ..Default::default()
             },
-            usb: Default::default(),
             night: false,
             parked: false,
             gnss: false,
@@ -85,7 +84,7 @@ impl ProjectionService {
             woken,
         };
         let (s, end) = (state.clone(), stop.clone());
-        // In the shape Settings chose, so that a phone that connects before
+        // In settings.toml's shape, so that a phone that connects before
         // the UI gets its margins at once.
         let frame_size = FrameSize::default();
         if let Some(aspect_ratio) = saved.aspect_ratio {
@@ -125,9 +124,6 @@ impl ProjectionService {
             return;
         }
         let _ = self.wake.try_send(());
-    }
-    pub fn hide_session(&self) {
-        self.command(Command::Hide)
     }
     pub fn resume_session(&self) {
         self.command(Command::Resume)
@@ -253,9 +249,6 @@ impl ProjectionService {
     /// Asks a phone on the hotspot to end its session; a phone on USB stays.
     pub fn disconnect_wireless(&self) {
         self.command(Command::Disconnect)
-    }
-    pub fn usb_snapshot(&self) -> UsbSnapshot {
-        self.state.read().unwrap().usb.clone()
     }
     pub fn snapshot(&self) -> ProjectionSnapshot {
         self.state.read().unwrap().projection.clone()

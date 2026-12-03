@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, RwLock};
 use std::thread::{self, JoinHandle};
@@ -11,23 +10,19 @@ use crate::config::AudioConfig;
 use crate::services::audio::mixer::{ChosenLevels, Gain};
 use crate::settings::Settings;
 
-/// How often the module's figures, the codec and the USB devices are read.
+/// How often the module's figures and the codec are read.
 const REFRESH: Duration = Duration::from_secs(1);
-/// Where the kernel lists USB devices, and where udev keeps what it looked up
-/// for each, such as its names in the hardware database.
-const USB_DEVICES: &str = "/sys/bus/usb/devices";
-const UDEV_DATA: &str = "/run/udev/data";
 
 pub struct SystemService {
     snapshot: Arc<RwLock<SystemSnapshot>>,
-    /// Levels for the codec, from Settings.
+    /// Levels for the codec, from the CD changer menu.
     gains: Option<Sender<(Gain, u8)>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl SystemService {
     /// `audio` names the codec whose rates and mixer levels are reported and
-    /// set. Levels chosen in Settings are kept in `settings`, and set again
+    /// set. Levels chosen in the menu are kept in `settings`, and set again
     /// whenever the codec appears, as a power cut can lose ALSA's own copy.
     pub fn start(audio: AudioConfig, settings: Arc<Settings>) -> Self {
         let snapshot = Arc::new(RwLock::new(SystemSnapshot::default()));
@@ -39,8 +34,7 @@ impl SystemService {
             let mut levels = ChosenLevels::new(audio, settings);
             let mut next_refresh = Instant::now();
             loop {
-                // Every REFRESH, whatever Settings asks in between: a held
-                // key sets a level many times a second.
+                // Every REFRESH, whatever the menu asks in between.
                 if Instant::now() >= next_refresh {
                     let next = collect(&mut previous_cpu, &mut levels);
                     if let Ok(mut guard) = snapshot_thread.write() {
@@ -120,71 +114,7 @@ fn collect(previous_cpu: &mut Option<(u64, u64)>, levels: &mut ChosenLevels) -> 
         memory: read_memory(),
         cpu_temp_c: read_cpu_temp(),
         audio: levels.status(),
-        usb_devices: usb_devices(Path::new(USB_DEVICES), Path::new(UDEV_DATA)),
     }
-}
-
-/// The USB devices plugged in, hubs left out, in the order of their ports,
-/// named as lsusb names them: the maker, then the product, each from udev's
-/// hardware database, else as the device gives it; else its IDs.
-fn usb_devices(root: &Path, udev: &Path) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(root) else {
-        return Vec::new();
-    };
-    let mut devices: Vec<(Vec<u32>, String)> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let port = entry.file_name().into_string().ok()?;
-            // Root hubs are "usb1" and so on; interfaces, "2-1:1.0".
-            if port.starts_with("usb") || port.contains(':') {
-                return None;
-            }
-            let read = |attribute: &str| {
-                fs::read_to_string(entry.path().join(attribute))
-                    .ok()
-                    .map(|text| text.trim().to_string())
-                    .filter(|text| !text.is_empty())
-            };
-            if read("bDeviceClass").as_deref() == Some("09") {
-                return None;
-            }
-            // Lines such as "E:ID_VENDOR_FROM_DATABASE=Texas Instruments",
-            // in the file named after the device's numbers ("c189:129").
-            let looked_up = read("dev")
-                .and_then(|numbers| fs::read_to_string(udev.join(format!("c{numbers}"))).ok())
-                .unwrap_or_default();
-            let database = |key: &str| {
-                looked_up
-                    .lines()
-                    .find_map(|line| {
-                        line.strip_prefix("E:")?
-                            .strip_prefix(key)?
-                            .strip_prefix('=')
-                    })
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .map(String::from)
-            };
-            let maker = database("ID_VENDOR_FROM_DATABASE").or_else(|| read("manufacturer"));
-            let product = database("ID_MODEL_FROM_DATABASE").or_else(|| read("product"));
-            let name = match (maker, product) {
-                (None, None) => format!("USB {}:{}", read("idVendor")?, read("idProduct")?),
-                (maker, product) => [maker, product]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            };
-            // "2-1.4": bus 2, port 1, then port 4 of a hub there.
-            let order = port
-                .split(['-', '.'])
-                .map(|n| n.parse().unwrap_or(0))
-                .collect();
-            Some((order, name))
-        })
-        .collect();
-    devices.sort();
-    devices.into_iter().map(|(_, name)| name).collect()
 }
 
 // Aggregate across all cores; guest time is already included in user/nice.
@@ -271,70 +201,5 @@ mod tests {
             })
         );
         assert_eq!(memory_usage("MemTotal: 8388608 kB"), None);
-    }
-    #[test]
-    fn usb_devices_are_named_as_lsusb_does_in_the_order_of_their_ports() {
-        let root = std::env::temp_dir().join(format!("navbridge-usb-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let udev = root.join("udev");
-        fs::create_dir_all(&udev).unwrap();
-        // What udev found in its hardware database: both names for the
-        // codec, only the maker for the Arduino.
-        fs::write(
-            udev.join("c189:129"),
-            "E:ID_VENDOR=Burr-Brown_from_TI\nE:ID_VENDOR_FROM_DATABASE=Texas Instruments\n\
-             E:ID_MODEL_FROM_DATABASE=PCM2912A Audio Codec\n",
-        )
-        .unwrap();
-        fs::write(
-            udev.join("c189:385"),
-            "E:ID_VENDOR_FROM_DATABASE=Arduino SA\n",
-        )
-        .unwrap();
-        let root = root.join("devices");
-        let device = |port: &str, attributes: &[(&str, &str)]| {
-            let dir = root.join(port);
-            fs::create_dir_all(&dir).unwrap();
-            for (name, value) in attributes {
-                fs::write(dir.join(name), format!("{value}\n")).unwrap();
-            }
-        };
-        device(
-            "usb2",
-            &[("bDeviceClass", "09"), ("product", "xHCI Host Controller")],
-        );
-        device(
-            "4-1",
-            &[
-                ("bDeviceClass", "ef"),
-                ("dev", "189:385"),
-                ("manufacturer", "Arduino LLC"),
-                ("product", "Arduino Micro"),
-            ],
-        );
-        device(
-            "2-1",
-            &[
-                ("bDeviceClass", "00"),
-                ("dev", "189:129"),
-                ("manufacturer", "Burr-Brown from TI"),
-                ("product", "USB audio CODEC"),
-            ],
-        );
-        device("2-1:1.0", &[("bInterfaceClass", "01")]);
-        device("1-1", &[("bDeviceClass", "09"), ("product", "USB2.0 Hub")]);
-        device("1-1.10", &[("manufacturer", "u-blox AG")]);
-        device("1-1.2", &[("idVendor", "18d1"), ("idProduct", "2d00")]);
-        assert_eq!(
-            usb_devices(&root, &udev),
-            [
-                "USB 18d1:2d00",
-                "u-blox AG",
-                "Texas Instruments PCM2912A Audio Codec",
-                "Arduino SA Arduino Micro"
-            ]
-        );
-        fs::remove_dir_all(root.parent().unwrap()).unwrap();
-        assert!(usb_devices(&root, &udev).is_empty());
     }
 }
