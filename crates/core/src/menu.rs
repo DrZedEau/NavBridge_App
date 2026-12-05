@@ -517,7 +517,9 @@ mod tests {
         assert_eq!(next("REVERSE", "None"), "Camera");
         assert_eq!(next("REVERSE", "PDC"), "None");
         assert_eq!(next("BODY_TYPE", "Default"), "E85");
-        assert_eq!(next("BODY_TYPE", "E83"), "Default");
+        assert_eq!(next("BODY_TYPE", "E83"), "Compact");
+        assert_eq!(next("BODY_TYPE", "Coupe"), "Sedan");
+        assert_eq!(next("BODY_TYPE", "Sedan"), "Default");
         assert_eq!(next("DPI", "140"), "160");
         assert_eq!(next("DPI", "160"), "140");
         assert_eq!(next("DPI", "120"), "140");
@@ -533,7 +535,7 @@ mod tests {
             ("CODEC", "Codec"),
         ] {
             let mut value = String::new();
-            for _ in 0..8 {
+            for _ in 0..12 {
                 value = next(key, &value);
                 assert!(choice(key, &value).is_some(), "{key} {value}");
                 assert!(label.len() + 1 + value.len() <= 14, "{key} {value}");

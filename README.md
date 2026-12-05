@@ -380,9 +380,12 @@ Set `reverse_view` in settings.toml to choose the display in reverse:
   `car_model` chooses the drawing. The E86 (Z4 Coupé), E46 (3 Series),
   E38 (7 Series), E39 (5 Series) and E83 (X3) each have their own, built
   into the UI from `crates/ui/ui/cars/e86.svg` and so on; the E85 (Z4
-  Roadster) shows the E86's until it has its own. Default, for any other
-  car, is the E46's (`crates/ui/ui/cars/default.svg`), or the SVG that
-  `pdc_car` in frontend.toml names. Every drawing is seen from above, front
+  Roadster) shows the E86's until it has its own. For other cars there are
+  four body types, each with its own drawing: Compact (a five-door
+  hatchback), SUV, Coupe (a two-door fastback) and Sedan (`compact`,
+  `suv`, `coupe` and `sedan`, from `crates/ui/ui/cars/compact.svg` and so
+  on). Default is the E46's (`crates/ui/ui/cars/default.svg`), or the SVG
+  that `pdc_car` in frontend.toml names. Every drawing is seen from above, front
   to the left, as lines on a transparent background, 512 by 248 for the
   car to fill its place; the page draws every line in the theme's colour.
   A drawing made front up, 248 by 512, goes in turned a quarter to the left

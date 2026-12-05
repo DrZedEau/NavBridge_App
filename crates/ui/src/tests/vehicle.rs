@@ -100,10 +100,13 @@ fn each_car_model_has_its_drawing_and_default_its_own() {
     use navbridge_common::CarModel;
     // The page's numbers: 0 Default's drawing, then each model's
     // cars/<model>.svg, in Settings' order, as app.slint picks them.
-    assert_eq!(CarModel::ALL.map(pdc::drawing), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        CarModel::ALL.map(pdc::drawing),
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    );
     assert_eq!(
         CarModel::ALL.map(CarModel::name),
-        ["Default", "E85", "E86", "E46", "E38", "E39", "E83"]
+        ["Default", "E85", "E86", "E46", "E38", "E39", "E83", "Compact", "SUV", "Coupe", "Sedan"]
     );
     // Each listed model's drawing is in the source, where app.slint finds it.
     let slint = include_str!("../../ui/app.slint");

@@ -258,6 +258,9 @@ mod tests {
         fs::write(&path, "video_codec = \"h265\"\n").unwrap();
         let saved = Settings::new(&path).saved();
         assert_eq!(saved.video_codec, Some(CodecChoice::H265));
+        // A body type, for a car the list has no model of.
+        fs::write(&path, "car_model = \"suv\"\n").unwrap();
+        assert_eq!(Settings::new(&path).saved().car_model, CarModel::Suv);
         fs::remove_dir_all(dir).unwrap();
     }
 }

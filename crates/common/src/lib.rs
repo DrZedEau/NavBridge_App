@@ -382,7 +382,8 @@ pub enum CameraState {
 }
 
 /// The car, as settings.toml's car_model names it, whose drawing the PDC's
-/// page shows; Default for any other.
+/// page shows: a BMW by its chassis code, or a body type for any car;
+/// Default for any other.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CarModel {
@@ -400,11 +401,19 @@ pub enum CarModel {
     E39,
     /// X3.
     E83,
+    /// A five-door hatchback.
+    Compact,
+    /// A five-door SUV with roof rails.
+    Suv,
+    /// A two-door fastback.
+    Coupe,
+    /// A four-door saloon with a boot.
+    Sedan,
 }
 
 impl CarModel {
     /// The CD changer menu's order.
-    pub const ALL: [CarModel; 7] = [
+    pub const ALL: [CarModel; 11] = [
         CarModel::Default,
         CarModel::E85,
         CarModel::E86,
@@ -412,6 +421,10 @@ impl CarModel {
         CarModel::E38,
         CarModel::E39,
         CarModel::E83,
+        CarModel::Compact,
+        CarModel::Suv,
+        CarModel::Coupe,
+        CarModel::Sedan,
     ];
 
     pub fn name(self) -> &'static str {
@@ -423,6 +436,10 @@ impl CarModel {
             CarModel::E38 => "E38",
             CarModel::E39 => "E39",
             CarModel::E83 => "E83",
+            CarModel::Compact => "Compact",
+            CarModel::Suv => "SUV",
+            CarModel::Coupe => "Coupe",
+            CarModel::Sedan => "Sedan",
         }
     }
 }

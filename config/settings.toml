@@ -4,7 +4,8 @@
 # in the CD changer menu is written here too.
 # In reverse show "pdc", "camera", or "none" (keep showing projection).
 reverse_view = "pdc"
-# PDC drawing: "default", "e85", "e86", "e46", "e38", "e39", or "e83".
+# PDC drawing: "default", "e85", "e86", "e46", "e38", "e39", "e83", or a body
+# type for any car: "compact", "suv", "coupe", or "sedan".
 car_model = "default"
 # PDC colours: "amber", "green", or "blue".
 theme = "amber"
