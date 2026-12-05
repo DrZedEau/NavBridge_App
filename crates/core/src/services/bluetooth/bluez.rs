@@ -3,11 +3,12 @@
 
 use std::collections::HashMap;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::rfcomm::{free_channel, listened};
 use super::Phone;
 use crate::services::android_auto::wireless;
+use crate::services::carplay::{CARPLAY_UUID, IAP2_ACCESSORY_UUID, IAP2_DEVICE_UUID};
 use tracing::{debug, info, warn};
 use zbus::blocking::Connection;
 use zbus::proxy::CacheProperties;
@@ -18,6 +19,14 @@ pub(super) const AGENT: &str = "/org/navbridge/agent";
 pub(super) const WIRELESS_PROFILE: &str = "/org/navbridge/wireless";
 
 pub(super) const HEADSET_PROFILE: &str = "/org/navbridge/headset";
+
+/// Wireless CarPlay's: the accessory's iAP2 service, the CarPlay one beside
+/// it, and the iPhone's own iAP2 service, which NavBridge calls.
+pub(super) const IAP2_PROFILE: &str = "/org/navbridge/iap2";
+
+pub(super) const CARPLAY_PROFILE: &str = "/org/navbridge/carplay";
+
+pub(super) const IAP2_CLIENT_PROFILE: &str = "/org/navbridge/iap2_client";
 
 /// A headset: the role NavBridge takes to call a phone.
 pub(super) const HEADSET_UUID: &str = "00001108-0000-1000-8000-00805f9b34fb";
@@ -64,11 +73,14 @@ pub(super) trait Adapter1 {
     fn pairable_timeout(&self) -> zbus::Result<u32>;
     #[zbus(property)]
     fn set_pairable_timeout(&self, value: u32) -> zbus::Result<()>;
+    /// Unpairs a device and drops it, its connections first.
+    fn remove_device(&self, device: &zbus::zvariant::ObjectPath<'_>) -> zbus::Result<()>;
 }
 
 #[zbus::proxy(interface = "org.bluez.Device1", default_service = "org.bluez")]
 pub(super) trait Device1 {
     fn connect_profile(&self, uuid: &str) -> zbus::Result<()>;
+    fn disconnect(&self) -> zbus::Result<()>;
     #[zbus(property)]
     fn alias(&self) -> zbus::Result<String>;
     #[zbus(property)]
@@ -207,11 +219,13 @@ pub(super) fn adapter(connection: &Connection) -> zbus::Result<Adapter1ProxyBloc
         .build()
 }
 
-/// Registers the agent and both profiles with BlueZ, replacing an earlier
-/// registration. Returns the RFCOMM channel of the Android Auto wireless
-/// service: one the kernel finds free, as BlueZ's own services hold some. Its
-/// SIM access service holds 8, the channel wireless dongles use.
-pub(super) fn register_services(connection: &Connection) -> zbus::Result<u8> {
+/// Registers the agent and the profiles with BlueZ, replacing an earlier
+/// registration: Android Auto's and the headset's, and with `carplay`
+/// wireless CarPlay's, whose failure only stops CarPlay. Returns the RFCOMM
+/// channel of the Android Auto wireless service: one the kernel finds free, as
+/// BlueZ's own services hold some. Its SIM access service holds 8, the channel
+/// wireless dongles use.
+pub(super) fn register_services(connection: &Connection, carplay: bool) -> zbus::Result<u8> {
     let _ = unregister_services(connection);
     let address = adapter(connection)?.address()?;
     let device = bluetooth_address(&address)
@@ -248,12 +262,48 @@ pub(super) fn register_services(connection: &Connection) -> zbus::Result<u8> {
         HEADSET_UUID,
         options("Headset"),
     ))?;
+    if carplay {
+        let registered = (|| -> zbus::Result<()> {
+            for (path, uuid, name) in [
+                (IAP2_PROFILE, IAP2_ACCESSORY_UUID, "Wireless iAP"),
+                (CARPLAY_PROFILE, CARPLAY_UUID, "CarPlay"),
+            ] {
+                let channel = free_channel(device)
+                    .map_err(|e| zbus::Error::Failure(format!("no free RFCOMM channel: {e}")))?;
+                let mut service = options(name);
+                service.insert("Role", Value::from("server"));
+                service.insert("Channel", Value::from(u16::from(channel)));
+                profiles.register_profile(&ObjectPath::try_from(path)?, uuid, service)?;
+            }
+            let mut client = options("Wireless iAP");
+            client.insert("Role", Value::from("client"));
+            profiles.register_profile(
+                &ObjectPath::try_from(IAP2_CLIENT_PROFILE)?,
+                IAP2_DEVICE_UUID,
+                client,
+            )
+        })();
+        match registered {
+            Ok(()) => info!("Bluetooth offers wireless CarPlay"),
+            Err(e) => warn!(%e, "Bluetooth setup for wireless CarPlay failed"),
+        }
+    }
+    register_agent(connection)?;
+    Ok(channel)
+}
+
+/// Registers NavBridge's agent as BlueZ's default: it lets a phone that asks
+/// pair only while Pair phone is open. bluetoothctl's agent answers for the
+/// pairings bluetoothctl asks.
+pub(super) fn register_agent(connection: &Connection) -> zbus::Result<()> {
     let agents = AgentManager1ProxyBlocking::new(connection)?;
     let agent = ObjectPath::try_from(AGENT)?;
-    // The phone shows a code; the user compares it and confirms here.
-    agents.register_agent(&agent, "DisplayYesNo")?;
-    agents.request_default_agent(&agent)?;
-    Ok(channel)
+    tolerate_existing(agents.register_agent(&agent, "DisplayYesNo"))?;
+    agents.request_default_agent(&agent)
+}
+
+pub(super) fn unregister_agent(connection: &Connection) -> zbus::Result<()> {
+    AgentManager1ProxyBlocking::new(connection)?.unregister_agent(&ObjectPath::try_from(AGENT)?)
 }
 
 /// The adapter's address as RFCOMM sockets take it, least significant byte
@@ -268,11 +318,14 @@ pub(super) fn bluetooth_address(text: &str) -> Option<[u8; 6]> {
 }
 
 pub(super) fn unregister_services(connection: &Connection) -> zbus::Result<()> {
-    let agents = AgentManager1ProxyBlocking::new(connection)?;
-    let agent = agents.unregister_agent(&ObjectPath::try_from(AGENT)?);
+    let agent = unregister_agent(connection);
     let profiles = ProfileManager1ProxyBlocking::new(connection)?;
     let wireless = profiles.unregister_profile(&ObjectPath::try_from(WIRELESS_PROFILE)?);
     let headset = profiles.unregister_profile(&ObjectPath::try_from(HEADSET_PROFILE)?);
+    // Registered only with CarPlay on.
+    for path in [IAP2_PROFILE, CARPLAY_PROFILE, IAP2_CLIENT_PROFILE] {
+        let _ = profiles.unregister_profile(&ObjectPath::try_from(path)?);
+    }
     agent.and(wireless).and(headset)
 }
 
@@ -288,25 +341,64 @@ pub(super) fn tolerate_existing(result: zbus::Result<()>) -> zbus::Result<()> {
     }
 }
 
-/// Paired devices that have a phone's side of a headset or hands-free
-/// connection, by name.
-pub(super) fn paired_phones(connection: &Connection) -> zbus::Result<Vec<Phone>> {
+/// Every device BlueZ knows, with its properties.
+fn device_objects(
+    connection: &Connection,
+) -> zbus::Result<Vec<(OwnedObjectPath, HashMap<String, OwnedValue>)>> {
     let objects = zbus::blocking::fdo::ObjectManagerProxy::builder(connection)
         .destination("org.bluez")?
         .path("/")?
         .build()?
         .get_managed_objects()?;
-    let mut phones: Vec<_> = objects
+    Ok(objects
         .into_iter()
         .filter_map(|(path, interfaces)| {
             let (_, device) = interfaces
                 .into_iter()
                 .find(|(name, _)| name.as_str() == "org.bluez.Device1")?;
+            let device = device
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value))
+                .collect();
+            Some((path, device))
+        })
+        .collect())
+}
+
+/// A device BlueZ knows, phone or not, as pairing watches them.
+pub(super) struct Device {
+    pub(super) path: OwnedObjectPath,
+    pub(super) name: String,
+    pub(super) paired: bool,
+    pub(super) connected: bool,
+}
+
+pub(super) fn devices(connection: &Connection) -> zbus::Result<Vec<Device>> {
+    Ok(device_objects(connection)?
+        .into_iter()
+        .map(|(path, device)| Device {
+            name: property(&device, "Alias").unwrap_or_else(|| path.to_string()),
+            paired: property(&device, "Paired").unwrap_or(false),
+            connected: property(&device, "Connected").unwrap_or(false),
+            path,
+        })
+        .collect())
+}
+
+/// Paired devices that have a phone's side of a headset or hands-free
+/// connection, by name.
+pub(super) fn paired_phones(connection: &Connection) -> zbus::Result<Vec<Phone>> {
+    let mut phones: Vec<_> = device_objects(connection)?
+        .into_iter()
+        .filter_map(|(path, device)| {
             let paired = property(&device, "Paired").unwrap_or(false);
             let uuids: Vec<String> = property(&device, "UUIDs").unwrap_or_default();
             let name = property(&device, "Alias").unwrap_or_else(|| "phone".to_string());
             let address = property(&device, "Address").unwrap_or_default();
             is_phone(paired, &uuids).then_some(Phone {
+                iphone: uuids
+                    .iter()
+                    .any(|uuid| uuid.eq_ignore_ascii_case(IAP2_DEVICE_UUID)),
                 path,
                 address,
                 name,
@@ -332,41 +424,6 @@ pub(super) fn is_phone(paired: bool, uuids: &[String]) -> bool {
         })
 }
 
-pub(super) fn describe(
-    wireless: bool,
-    error: Option<&str>,
-    pairing_left: Option<Duration>,
-    joining: Option<&str>,
-    paused: bool,
-    phones: &[String],
-    name: &str,
-) -> String {
-    if !wireless {
-        return String::new();
-    }
-    if let Some(e) = error {
-        return format!("Bluetooth unavailable: {e}");
-    }
-    if let Some(left) = pairing_left {
-        let seconds = left.as_secs();
-        return format!(
-            "Pairing open ({}:{:02}): on your phone, pair with {name}",
-            seconds / 60,
-            seconds % 60
-        );
-    }
-    if let Some(phone) = joining {
-        return format!("{phone} is joining the hotspot");
-    }
-    if paused {
-        return "Disconnected: Connect phone in Settings calls the phones again".into();
-    }
-    match phones {
-        [] => "No phone paired: enable pairing".into(),
-        phones => format!("Waiting for {}", phones.join(", ")),
-    }
-}
-
 pub(super) async fn device_alias(
     connection: &zbus::Connection,
     device: &OwnedObjectPath,
@@ -380,7 +437,6 @@ pub(super) async fn device_alias(
         .await
 }
 
-/// Lets the phone connect its services without asking this agent.
 pub(super) async fn trust(
     connection: &zbus::Connection,
     device: &OwnedObjectPath,

@@ -110,9 +110,12 @@ if [[ -f $ROOT/release.info ]]; then
 fi
 "$ROOT/scripts/install_runtime_deps.sh"
 apt-get install -y --no-install-recommends "${CALL_PACKAGES[@]}"
-# Only the hands-free profile, without LC3-SWB where bluez-alsa has it.
+# Only the hands-free profile, and only CVSD: the wideband codecs this
+# bluez-alsa has are turned off.
 CODECS=""
-if bluealsa --help 2>&1 | grep -q 'LC3-SWB'; then CODECS="-c -LC3-SWB"; fi
+for codec in mSBC LC3-SWB; do
+  if bluealsa --help 2>&1 | grep -q "$codec"; then CODECS+=" -c -$codec"; fi
+done
 sed -e "s/@CODECS@/$CODECS/" "$ROOT/packaging/bluealsa-navbridge.conf" > "$STAGE/bluealsa-navbridge.conf"
 for app in navbridge-core navbridge-ui; do
   if ! libraries=$(ldd "$BIN_DIR/$app" 2>&1) || [[ $libraries == *'not found'* ]]; then
@@ -137,6 +140,11 @@ for unit in navbridge-core navbridge-ui; do
   install -m 0755 "$BIN_DIR/$unit" "/opt/navbridge/bin/$unit.new"
   mv -f "/opt/navbridge/bin/$unit.new" "/opt/navbridge/bin/$unit"
 done
+# Older installations already keep these preferences here.
+if [[ ! -e /var/lib/navbridge/settings.toml ]]; then
+  install -d -o "$INSTALL_USER" -g "$INSTALL_GROUP" -m 0750 /var/lib/navbridge
+  install -o "$INSTALL_USER" -g "$INSTALL_GROUP" -m 0640 "$ROOT/config/settings.toml" /var/lib/navbridge/settings.toml
+fi
 for config in core frontend keyboard; do
   if [[ ! -e /opt/navbridge/config/$config.toml ]]; then
     source_config="$ROOT/config/$config.toml"

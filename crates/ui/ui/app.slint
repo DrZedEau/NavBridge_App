@@ -1,84 +1,9 @@
-// The themes Settings offers, each on black. Amber, the first, matches the
-// NavBridge splash artwork.
 export enum Theme { amber, blue, green }
 
-struct Colours {
-    surface: color,
-    selected-surface: color,
-    accent: color,
-    text: color,
-    muted: color,
-    border: color,
-    selected-text: color,
-    // The menu's icons are drawn in amber; other themes draw them in this.
-    icon: color,
-}
-
-// The UI's colours, in the theme chosen in Settings.
 export global Palette {
     in property <Theme> theme;
-    property <Colours> colours: theme == Theme.blue ? {
-        surface: #030a12,
-        selected-surface: #061a30,
-        accent: #2a8cff,
-        text: #9cd2ff,
-        muted: #4f8fc8,
-        border: #0a3c72,
-        selected-text: #00050c,
-        icon: #5aa8ff,
-    } : theme == Theme.green ? {
-        surface: #031007,
-        selected-surface: #062a12,
-        accent: #28d96a,
-        text: #a8f5bf,
-        muted: #4fae6c,
-        border: #0b6430,
-        selected-text: #000a03,
-        icon: #5fe68a,
-    } : {
-        surface: #100a03,
-        selected-surface: #2a1804,
-        accent: #ff6600,
-        text: #ffc65c,
-        muted: #c48a40,
-        border: #704000,
-        selected-text: #080400,
-        icon: transparent,
-    };
-    out property <color> background: #000000;
-    out property <color> surface: colours.surface;
-    out property <color> selected-surface: colours.selected-surface;
-    out property <color> accent: colours.accent;
-    out property <color> text: colours.text;
-    out property <color> muted: colours.muted;
-    out property <color> border: colours.border;
-    out property <color> selected-text: colours.selected-text;
-    out property <color> icon: colours.icon;
-    // Status lights, the same in every theme.
-    out property <color> led-on: #3ddc4a;
-    out property <color> led-waiting: #ff9f0a;
-    out property <color> led-off: #ff3b30;
-    // The PDC's far bands; near ones are orange, close ones red, as the
-    // lights are.
-    out property <color> pdc-far: #ffd60a;
-}
-
-// Green: active; orange: present but not ready (a GNSS receiver without a fix);
-// red: not active.
-export enum LedState { off, waiting, on }
-
-// One row of a Settings page: what it sets, and its current value.
-export struct SettingsRow {
-    // Its place among all of Settings' rows, as keys and taps count them.
-    index: int,
-    label: string,
-    value: string,
-    // A switch in place of the value, on or off.
-    toggle: bool,
-    on: bool,
-    // The value in a monospace font, as a password, where I, l and 1, or O
-    // and 0, must not look alike.
-    mono: bool,
+    out property <color> text: theme == Theme.blue ? #9cd2ff : theme == Theme.green ? #a8f5bf : #ffc65c;
+    out property <color> selected-surface: theme == Theme.blue ? #061a30 : theme == Theme.green ? #062a12 : #2a1804;
 }
 
 // A shape of the PDC's page, as SVG path commands in the page's pixels: a
@@ -97,300 +22,28 @@ export struct PdcCarBox {
     height: length,
 }
 
-// An on/off switch without text: on, its track is filled and its knob is
-// right. `inverse` draws it on the chosen row's accent fill.
-component Switch inherits Rectangle {
-    in property <bool> on;
-    in property <bool> inverse;
-    width: 34px;
-    height: 18px;
-    border-radius: 9px;
-    border-width: 1px;
-    border-color: root.inverse ? Palette.selected-text
-        : root.on ? Palette.accent : Palette.muted;
-    background: !root.on ? transparent
-        : root.inverse ? Palette.selected-text : Palette.accent;
-    Rectangle {
-        x: root.on ? root.width - self.width - 3px : 3px;
-        y: 3px;
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
-        background: root.inverse ? (root.on ? Palette.accent : Palette.selected-text)
-            : root.on ? Palette.selected-text : Palette.muted;
-        animate x { duration: 120ms; }
-    }
-}
-
-// The one choice on the Phone page: its switch is on while phones can find
-// NavBridge and pair. Pairing needs the hotspot; without it, it is dimmed.
-component PairSwitch inherits Rectangle {
-    in property <bool> enabled;
-    in property <bool> on;
-    callback tapped();
-    height: 34px;
-    border-radius: 7px;
-    background: root.enabled ? Palette.accent : Palette.surface;
-    border-width: root.enabled ? 0px : 1px;
-    border-color: Palette.border;
-    Text {
-        x: 14px; width: parent.width - 28px; height: parent.height;
-        text: "Enable pairing";
-        color: root.enabled ? Palette.selected-text : Palette.muted;
-        font-size: 15px;
-        vertical-alignment: center;
-    }
-    Switch {
-        x: parent.width - self.width - 14px;
-        y: (parent.height - self.height) / 2;
-        on: root.enabled && root.on;
-        inverse: root.enabled;
-    }
-    TouchArea {
-        clicked => { root.tapped(); }
-    }
-}
-
-// A page's title, which a tap takes back to the menu.
-component BackTitle inherits Rectangle {
-    in property <string> text;
-    callback tapped();
-    Text {
-        x: 0px; width: parent.width; height: parent.height;
-        text: "‹  " + root.text;
-        color: Palette.text; font-size: 17px; font-weight: 700;
-        vertical-alignment: center;
-    }
-    TouchArea {
-        clicked => { root.tapped(); }
-    }
-}
-
-component Led inherits Rectangle {
-    in property <LedState> level;
-    width: 10px;
-    height: 10px;
-    border-radius: 5px;
-    background: root.level == LedState.on ? Palette.led-on
-        : root.level == LedState.waiting ? Palette.led-waiting : Palette.led-off;
-}
-
-// Which of `count` pages is shown: a row of lights, the current one lit.
-component PageLeds inherits HorizontalLayout {
-    in property <int> count;
-    in property <int> current;
-    spacing: 10px;
-    for page in root.count: VerticalLayout {
-        alignment: center;
-        Rectangle {
-            width: 10px;
-            height: 10px;
-            border-radius: 5px;
-            background: page == root.current ? Palette.accent : Palette.border;
-        }
-    }
-}
-
-// A label and its value, as the System pages list them.
-struct InfoRow {
-    label: string,
-    value: string,
-}
-
-// A titled box of rows, spread evenly over its height.
-component InfoBox inherits Rectangle {
-    in property <string> title;
-    in property <[InfoRow]> rows;
-    in property <length> label-width: 140px;
-    property <length> row-height: (self.height - 28px) / max(1, self.rows.length);
-    border-radius: 4px;
-    background: Palette.surface;
-    border-width: 1px;
-    border-color: Palette.border;
-    Text {
-        x: 8px; y: 4px; width: parent.width - 16px; height: 18px;
-        text: root.title; color: Palette.accent; font-size: 14px; font-weight: 700;
-    }
-    for row[index] in root.rows: Rectangle {
-        x: 8px; y: 24px + index * root.row-height;
-        width: parent.width - 16px; height: root.row-height;
-        Text {
-            x: 0px; width: root.label-width; height: parent.height;
-            text: row.label; color: Palette.muted; font-size: 11px;
-            vertical-alignment: center;
-            wrap: no-wrap; overflow: elide;
-        }
-        Text {
-            x: root.label-width + 8px; width: parent.width - root.label-width - 8px;
-            height: parent.height;
-            text: row.value; color: Palette.text; font-size: 12px;
-            horizontal-alignment: right; vertical-alignment: center;
-            wrap: no-wrap; overflow: elide;
-        }
-    }
-}
-
-// A label and its status light.
-component Indicator inherits HorizontalLayout {
-    in property <string> label;
-    in property <LedState> level;
-    spacing: 5px;
-    Text {
-        text: root.label;
-        color: Palette.muted;
-        font-size: 11px;
-        font-weight: 700;
-        vertical-alignment: center;
-    }
-    VerticalLayout {
-        alignment: center;
-        Led { level: root.level; }
-    }
-}
-
-component MenuTile inherits Rectangle {
-    in property <image> icon;
-    in property <string> label;
-    in property <bool> selected;
-    callback tapped();
-    height: 124px;
-    border-radius: 8px;
-    background: root.selected ? Palette.selected-surface : Palette.surface;
-    border-width: root.selected ? 2px : 1px;
-    border-color: root.selected ? Palette.accent : Palette.border;
-    Image {
-        x: (root.width - 64px) / 2;
-        y: 16px;
-        width: 64px;
-        height: 64px;
-        source: root.icon;
-        colorize: Palette.icon;
-    }
-    Text {
-        x: 0px; y: 88px; width: root.width; height: 26px;
-        text: root.label;
-        color: root.selected ? Palette.accent : Palette.text;
-        font-size: 13px;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    TouchArea {
-        clicked => { root.tapped(); }
-    }
-}
-
 export component AppWindow inherits Window {
-    // The UI's width (Settings' Aspect ratio): 400px, or 320px on a 4:3 panel,
-    // where boxes are narrower and their large text smaller.
     in property <length> page-width: 400px;
-    property <bool> narrow: root.page-width < 400px;
-    property <length> settings-font: root.narrow ? 14px : 15px;
     width: root.page-width;
     height: 240px;
     title: "NavBridge";
-    background: Palette.background;
-
-    // 0 menu, 1 Phone, 2 System, 3 Settings
-    in property <int> screen: 0;
-    // Menu tiles: 0 Phone, 1 Settings, 2 System.
-    in property <int> menu-index: 0;
-    // Drawn twice as large (frontend.toml's scale = 2): icons come from their
-    // 2x files, so they stay sharp.
-    in property <bool> double-size: false;
-    in property <bool> core-connected: false;
-    in property <LedState> bt-led: LedState.off;
-    in property <LedState> wifi-led: LedState.off;
-    in property <LedState> gnss-led: LedState.off;
-    // Local time, "14:05".
-    in property <string> clock: "";
+    background: black;
     in property <image> projection-frame;
     in property <bool> video-active: false;
-    // The Phone page's message until a phone connects.
-    in property <string> phone-message: "";
-    // Settings: its list of pages and the chosen one; once one is open, its
-    // title, its rows, the chosen row and whether Enter opened it.
-    in property <[string]> settings-pages;
-    in property <int> settings-choice: 0;
-    in property <bool> settings-page-open: false;
-    in property <string> settings-title: "Settings";
-    in property <[SettingsRow]> settings-rows;
-    in property <int> settings-index: 0;
-    in property <bool> settings-editing: false;
-    // Wireless mode is on: the Phone page offers pairing, and whether phones
-    // can pair now.
-    in property <bool> pair-option: false;
-    in property <bool> pairing: false;
-    // A phone asks to pair: its name and the code to compare.
-    in property <bool> pairing-request: false;
-    in property <string> pairing-device: "";
-    in property <string> pairing-code: "";
-    // The car is in reverse, and Settings' Reverse shows a page over every
-    // screen: the camera's, else the PDC's.
     in property <bool> reversing: false;
     in property <bool> reverse-camera: false;
     // The camera's picture, while it has one, else what it does.
     in property <image> camera-frame;
     in property <bool> camera-active: false;
     in property <string> camera-status: "";
-    // The PDC's page: its sensors' fields and bands, none while it does not
-    // answer, and the car, a drawing seen from above, front to the left,
-    // whose lines take the theme's colour. Settings' Car chooses it: 0
-    // Default, frontend.toml's pdc_car, else the built-in E46's; then E85, E86,
-    // E46, E38, E39 and E83, each its own cars/<model>.svg.
     in property <[PdcZone]> pdc-zones;
     in property <PdcCarBox> pdc-car-box;
     in property <image> pdc-car: @image-url("cars/default.svg");
     in property <int> car-model: 0;
-    in property <string> cpu-usage: "n/a";
-    in property <string> ram-usage: "n/a";
-    in property <string> cpu-temperature: "n/a";
-    // System's USB Devices: four rows, each the name of a plugged-in device,
-    // or Empty.
-    in property <[string]> usb-devices: ["n/a", "n/a", "n/a", "n/a"];
-    in property <int> system-page: 0;
-    in property <string> gnss-receiver: "n/a";
-    in property <string> gnss-status: "n/a";
-    in property <string> gnss-satellites: "n/a";
-    in property <string> gnss-position: "n/a";
-    in property <string> gnss-altitude: "n/a";
-    in property <string> gnss-speed: "n/a";
-    in property <string> gnss-hdop: "n/a";
-    in property <string> gnss-utc: "n/a";
-
-    in property <string> ui-resolution: "n/a";
-    in property <string> projection-resolution: "n/a";
-    in property <string> projection-decoder: "n/a";
-    // The codec's output and input: stereo or mono, and sampling rate.
-    in property <string> audio-output-type: "n/a";
-    in property <string> audio-output-rate: "n/a";
-    in property <string> audio-input-type: "n/a";
-    in property <string> audio-input-rate: "n/a";
-    // The car, from its I-Bus.
-    in property <string> vehicle-status: "n/a";
-    in property <string> vehicle-speed: "n/a";
-    in property <string> vehicle-gnss-speed: "";
-    in property <string> vehicle-rpm: "n/a";
-    in property <string> vehicle-coolant: "n/a";
-    in property <string> vehicle-outside: "n/a";
-    // The cluster's on-board computer: the range left, average consumption.
-    in property <string> vehicle-range: "n/a";
-    in property <string> vehicle-consumption: "n/a";
+    // What the phone link does, until a phone's picture shows.
+    in property <string> idle-status;
 
     callback key-event(string, bool, bool);
-    // Taps and drags, from a touchscreen or the mouse.
-    callback tile-tapped(int);
-    // A page's title: back to the menu, or from a Settings page to its list.
-    callback back-tapped();
-    // A line of Settings' list: its page opens.
-    callback settings-page-tapped(int);
-    // A Settings row (index), on its value's left (-1) or right (1) half
-    // while it is open, else anywhere (0).
-    callback setting-tapped(int, int);
-    callback pair-tapped();
-    // System's pages: -1 the previous, 1 the next.
-    callback system-swiped(int);
-    callback pairing-answered(bool);
-    // On the projection: 0 down, 1 move, 2 up, at a point of the window.
     callback projection-touch(int, length, length);
     // Invoked from Rust when the core has published a new projection frame.
     callback frame-ready();
@@ -414,82 +67,35 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.screen == 0: Rectangle {
+    // Until a phone's picture shows: the boot splash, which the panel had
+    // until now, and the phone link's status under its title.
+    if !root.video-active && !root.reversing: Rectangle {
         x: 0px; y: 0px; width: root.page-width; height: 240px;
-        background: Palette.background;
-
-        Text {
-            x: 12px; y: 6px; width: 200px; height: 26px;
-            text: "NavBridge";
-            color: Palette.accent;
-            font-size: 20px;
-            font-weight: 700;
-            vertical-alignment: center;
-        }
-        HorizontalLayout {
-            x: root.page-width - 200px; y: 6px; width: 188px; height: 26px;
-            alignment: end;
-            Indicator {
-                label: "CORE";
-                level: root.core-connected ? LedState.on : LedState.off;
-            }
-        }
-        Rectangle {
-            x: 12px; y: 38px; width: root.page-width - 24px; height: 1px;
-            background: Palette.border;
-        }
-
-        for tile[index] in [
-            { label: "Phone", icon: root.double-size ? @image-url("icons/phone@2x.png") : @image-url("icons/phone.png") },
-            { label: "Settings", icon: root.double-size ? @image-url("icons/settings@2x.png") : @image-url("icons/settings.png") },
-            { label: "System", icon: root.double-size ? @image-url("icons/system@2x.png") : @image-url("icons/system.png") },
-        ]: MenuTile {
-            width: root.narrow ? 92px : 112px;
-            x: 12px + index * (root.page-width - 24px - self.width) / 2;
-            y: 58px;
-            icon: tile.icon;
-            label: tile.label;
-            selected: index == root.menu-index;
-            tapped => { root.tile-tapped(index); }
-        }
-
-        Rectangle {
-            x: 12px; y: 202px; width: root.page-width - 24px; height: 1px;
-            background: Palette.border;
-        }
-        HorizontalLayout {
-            x: 12px; y: 208px; width: root.page-width - 140px; height: 26px;
-            alignment: start;
-            spacing: 14px;
-            Indicator { label: "BT"; level: root.bt-led; }
-            Indicator { label: "WIFI"; level: root.wifi-led; }
-            Indicator { label: "GNSS"; level: root.gnss-led; }
+        Image {
+            x: 0px; y: 0px; width: root.page-width; height: 240px;
+            source: @image-url("../../../packaging/splash.png");
+            image-fit: fill;
         }
         Text {
-            x: root.page-width - 112px; y: 208px; width: 100px; height: 26px;
-            text: root.clock;
-            color: Palette.text;
-            font-size: 15px;
-            font-weight: 700;
-            horizontal-alignment: right;
-            vertical-alignment: center;
+            x: 12px; y: 118px; width: root.page-width - 24px; height: 60px;
+            text: root.idle-status;
+            // Calibri's look-alike, from install_runtime_deps.sh.
+            font-family: "Carlito";
+            color: Palette.text; font-size: 17px; font-weight: 700;
+            horizontal-alignment: center; vertical-alignment: top;
+            wrap: word-wrap;
         }
     }
 
-    // The connected phone's screen: Android Auto, the only projection in this
-    // build; CarPlay will show here too.
-    if root.screen == 1: Rectangle {
-        // Wired Android Auto is negotiated at 800x480 with configurable DPI. The backend decodes
-        // H.264 or H.265 and publishes this exact presentation, at the panel's size.
-        x: 0px; y: 0px; width: root.page-width; height: 240px;
-        background: Palette.background;
+    if root.video-active && !root.reversing: Rectangle {
+        width: root.page-width; height: 240px;
 
-        if root.video-active: Image {
+        Image {
             x: 0px; y: 0px; width: root.page-width; height: 240px;
             source: root.projection-frame;
         }
         // A finger or the left mouse button, passed on to the phone.
-        if root.video-active: TouchArea {
+        TouchArea {
             x: 0px; y: 0px; width: root.page-width; height: 240px;
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
@@ -501,368 +107,11 @@ export component AppWindow inherits Window {
             }
             moved => { root.projection-touch(1, self.mouse-x, self.mouse-y); }
         }
-
-        if !root.video-active: Rectangle {
-            x: 0px; y: 0px; width: root.page-width; height: 240px;
-            background: Palette.background;
-            BackTitle {
-                x: 12px; y: 2px; width: 100px; height: 29px;
-                text: "Phone";
-                tapped => { root.back-tapped(); }
-            }
-            Text {
-                x: 100px; y: 5px; width: root.page-width - 112px; height: 23px;
-                text: root.narrow ? "Android Auto" : "Android Auto · CarPlay is not in this build yet";
-                color: Palette.muted; font-size: 11px;
-                horizontal-alignment: right; vertical-alignment: center;
-                wrap: no-wrap; overflow: elide;
-            }
-            PairSwitch {
-                x: 12px; y: 36px; width: root.page-width - 24px;
-                enabled: root.pair-option;
-                on: root.pairing;
-                tapped => { root.pair-tapped(); }
-            }
-            // How far a phone has got, in the middle of the screen.
-            Text {
-                x: 12px; y: 84px; width: root.page-width - 24px; height: 72px;
-                text: root.phone-message;
-                color: Palette.text;
-                font-size: 16px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                wrap: word-wrap;
-            }
-        }
     }
 
-    if root.screen == 2: Rectangle {
-        x: 0px; y: 0px; width: root.page-width; height: 240px;
-        background: Palette.background;
-        BackTitle {
-            x: 12px; y: 2px; width: 120px; height: 29px;
-            text: "System";
-            tapped => { root.back-tapped(); }
-        }
-        // Below the title, a swipe turns the page its way, and a tap towards
-        // its side.
-        TouchArea {
-            x: 0px; y: 32px; width: root.page-width; height: 208px;
-            pointer-event(event) => {
-                if (event.kind == PointerEventKind.up) {
-                    root.system-swiped(
-                        self.mouse-x - self.pressed-x < -30px ? 1
-                        : self.mouse-x - self.pressed-x > 30px ? -1
-                        : self.mouse-x < self.width / 2 ? -1 : 1);
-                }
-            }
-        }
-        PageLeds {
-            x: 0px; y: 5px; width: root.page-width; height: 23px;
-            alignment: center;
-            count: 4;
-            current: root.system-page;
-        }
-        // Each page fills the screen below its title. Pages 1 and 2 share a
-        // layout: a box of three rows above one of four, every row 20px.
-        // Page 1: the module, and the USB devices NavBridge uses.
-        if root.system-page == 0: InfoBox {
-            x: 8px; y: 32px; width: root.page-width - 16px; height: 88px;
-            title: "Compute Module";
-            label-width: root.narrow ? 110px : 140px;
-            rows: [
-                { label: "CPU Usage", value: root.cpu-usage },
-                { label: "RAM Usage", value: root.ram-usage },
-                { label: "CPU temperature", value: root.cpu-temperature },
-            ];
-        }
-        if root.system-page == 0: InfoBox {
-            x: 8px; y: 124px; width: root.page-width - 16px; height: 108px;
-            title: "USB Devices";
-            // Short labels leave room for lsusb's long names.
-            label-width: 50px;
-            rows: [
-                { label: "USB 1", value: root.usb-devices[0] },
-                { label: "USB 2", value: root.usb-devices[1] },
-                { label: "USB 3", value: root.usb-devices[2] },
-                { label: "USB 4", value: root.usb-devices[3] },
-            ];
-        }
-        // Page 2: video and audio.
-        if root.system-page == 1: InfoBox {
-            x: 8px; y: 32px; width: root.page-width - 16px; height: 88px;
-            title: "Video";
-            label-width: root.narrow ? 110px : 140px;
-            rows: [
-                { label: "UI resolution", value: root.ui-resolution },
-                { label: "Projection resolution", value: root.projection-resolution },
-                { label: "Decoder", value: root.projection-decoder },
-            ];
-        }
-        if root.system-page == 1: InfoBox {
-            x: 8px; y: 124px; width: root.page-width - 16px; height: 108px;
-            title: "Audio";
-            label-width: root.narrow ? 125px : 140px;
-            rows: [
-                { label: "Output type", value: root.audio-output-type },
-                { label: "Output sampling rate", value: root.audio-output-rate },
-                { label: "Input type", value: root.audio-input-type },
-                { label: "Input sampling rate", value: root.audio-input-rate },
-            ];
-        }
-        // Page 3: the GNSS receiver.
-        if root.system-page == 2: InfoBox {
-            x: 8px; y: 32px; width: root.page-width - 16px; height: 200px;
-            title: "GNSS Signal";
-            label-width: root.narrow ? 125px : 150px;
-            rows: [
-                { label: "Receiver", value: root.gnss-receiver },
-                { label: "Status / Fix", value: root.gnss-status },
-                { label: "Satellites (used / view)", value: root.gnss-satellites },
-                { label: "Latitude / Longitude", value: root.gnss-position },
-                { label: "Altitude (MSL)", value: root.gnss-altitude },
-                { label: "Speed", value: root.gnss-speed },
-                { label: "HDOP", value: root.gnss-hdop },
-                { label: "UTC (fix time)", value: root.gnss-utc },
-            ];
-        }
-        // Page 4: the car, from its I-Bus.
-        if root.system-page == 3: Rectangle {
-            x: 0px; y: 0px; width: root.page-width; height: 240px;
-            // Below the readings, the link to the car.
-            Text {
-                x: 12px; y: 212px; width: root.page-width - 24px; height: 20px;
-                text: "IBUS · " + root.vehicle-status;
-                color: Palette.muted; font-size: 11px;
-                horizontal-alignment: center; vertical-alignment: center;
-                wrap: no-wrap; overflow: elide;
-            }
-            // Two columns of three readings.
-            for tile[index] in [
-                { label: "SPEED", value: root.vehicle-speed, note: root.vehicle-gnss-speed },
-                { label: "ENGINE", value: root.vehicle-rpm, note: "" },
-                { label: "COOLANT", value: root.vehicle-coolant, note: "" },
-                { label: "OUTSIDE", value: root.vehicle-outside, note: "" },
-                { label: "RANGE", value: root.vehicle-range, note: "" },
-                { label: "CONSUMPTION", value: root.vehicle-consumption, note: "" },
-            ]: Rectangle {
-                x: index == 0 || index == 2 || index == 4 ? 8px : root.page-width / 2 + 4px;
-                y: 32px + (index < 2 ? 0px : index < 4 ? 60px : 120px);
-                width: root.page-width / 2 - 12px; height: 56px;
-                border-radius: 4px;
-                background: Palette.surface;
-                border-width: 1px; border-color: Palette.border;
-                Text {
-                    x: 8px; y: 4px; width: parent.width - 16px; height: 16px;
-                    text: tile.label; color: Palette.accent; font-size: 11px; font-weight: 700;
-                }
-                Text {
-                    x: 8px; y: 20px; width: parent.width - 16px; height: 32px;
-                    text: tile.value; color: Palette.text; font-weight: 700;
-                    font-size: root.narrow ? 17px : 22px;
-                    vertical-alignment: center;
-                    wrap: no-wrap; overflow: elide;
-                }
-                Text {
-                    x: parent.width - 92px; y: 4px; width: 84px; height: 16px;
-                    text: tile.note; color: Palette.muted; font-size: 10px;
-                    horizontal-alignment: right;
-                    wrap: no-wrap; overflow: elide;
-                }
-            }
-        }
-    }
-
-    if root.screen == 3: Rectangle {
-        x: 0px; y: 0px; width: root.page-width; height: 240px;
-        background: Palette.background;
-        // "Settings" over the list, a page's name over its rows; a tap goes
-        // back to the menu, or from a page to the list.
-        BackTitle {
-            x: 12px; y: 2px; width: root.page-width - 24px; height: 29px;
-            text: root.settings-title;
-            tapped => { root.back-tapped(); }
-        }
-        // The list: one line per page, the chosen one filled; Enter or a tap
-        // opens it.
-        if !root.settings-page-open: Rectangle {
-            x: 0px; y: 0px; width: root.page-width; height: 240px;
-            for name[index] in root.settings-pages: Rectangle {
-                property <bool> chosen: index == root.settings-choice;
-                x: 8px; y: 34px + index * 40px;
-                width: root.page-width - 16px; height: 36px;
-                border-radius: 6px;
-                background: self.chosen ? Palette.accent : Palette.surface;
-                border-width: 1px;
-                border-color: self.chosen ? Palette.accent : Palette.border;
-                Text {
-                    x: 14px; width: parent.width - 48px; height: parent.height;
-                    text: name;
-                    color: parent.chosen ? Palette.selected-text : Palette.text;
-                    font-size: root.settings-font; font-weight: 700;
-                    vertical-alignment: center;
-                    wrap: no-wrap; overflow: elide;
-                }
-                Text {
-                    x: parent.width - 28px; width: 14px; height: parent.height;
-                    text: "›";
-                    color: parent.chosen ? Palette.selected-text : Palette.muted;
-                    font-size: 18px; font-weight: 700;
-                    horizontal-alignment: right; vertical-alignment: center;
-                }
-                TouchArea {
-                    clicked => { root.settings-page-tapped(index); }
-                }
-            }
-        }
-        // A page: its rows, the width of the screen. The chosen row is
-        // filled; once Enter or a tap opens it, it is outlined and its value
-        // takes arrows, as Left/Right, or a tap or hold on the value's halves,
-        // then change it.
-        if root.settings-page-open: Rectangle {
-            x: 0px; y: 0px; width: root.page-width; height: 240px;
-            for row[place] in root.settings-rows: line := Rectangle {
-                property <bool> chosen: row.index == root.settings-index;
-                property <bool> open: self.chosen && root.settings-editing;
-                property <color> ink: self.open ? Palette.accent
-                    : self.chosen ? Palette.selected-text : Palette.text;
-                x: 8px; y: 34px + place * 40px;
-                width: root.page-width - 16px; height: 36px;
-                border-radius: 6px;
-                background: self.open ? Palette.selected-surface
-                    : self.chosen ? Palette.accent : Palette.surface;
-                border-width: self.open ? 2px : 1px;
-                border-color: self.chosen ? Palette.accent : Palette.border;
-                // The label, then the value on the right, cut short where a
-                // long one, such as a phone's name, would reach the label.
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    spacing: 8px;
-                    Text {
-                        text: row.label;
-                        color: line.ink;
-                        font-size: root.settings-font;
-                        vertical-alignment: center;
-                    }
-                    HorizontalLayout {
-                        alignment: end;
-                        spacing: 6px;
-                        if line.open: Text {
-                            text: "‹";
-                            color: line.ink; font-size: root.settings-font; font-weight: 700;
-                            vertical-alignment: center;
-                        }
-                        if row.toggle: VerticalLayout {
-                            alignment: center;
-                            Switch {
-                                on: row.on;
-                                inverse: line.chosen && !line.open;
-                            }
-                        }
-                        if !row.toggle && !row.mono: Text {
-                            text: row.value;
-                            color: line.ink; font-size: root.settings-font; font-weight: 700;
-                            horizontal-alignment: right;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        if !row.toggle && row.mono: Text {
-                            text: row.value;
-                            color: line.ink; font-size: root.settings-font; font-weight: 700;
-                            font-family: "DejaVu Sans Mono";
-                            horizontal-alignment: right;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        if line.open: Text {
-                            text: "›";
-                            color: line.ink; font-size: root.settings-font; font-weight: 700;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
-                area := TouchArea {
-                    // An open row's value, its right half: -1 the half's
-                    // left, 1 its right, which step at once and repeat while
-                    // held.
-                    property <int> half: !line.open || self.pressed-x < self.width / 2 ? 0
-                        : self.pressed-x < self.width * 3 / 4 ? -1 : 1;
-                    pointer-event(event) => {
-                        if (event.kind == PointerEventKind.down && self.half != 0) {
-                            root.setting-tapped(row.index, self.half);
-                        }
-                    }
-                    clicked => {
-                        if (self.half == 0) {
-                            root.setting-tapped(row.index, 0);
-                        }
-                    }
-                }
-                Timer {
-                    interval: 120ms;
-                    running: area.pressed && area.half != 0;
-                    triggered => { root.setting-tapped(row.index, area.half); }
-                }
-            }
-        }
-    }
-
-    if root.pairing-request: Rectangle {
-        x: 0px; y: 0px; width: root.page-width; height: 240px;
-        background: Palette.background;
-        // Taps reach its two answers only, never the page beneath.
-        TouchArea { }
-        Rectangle {
-            x: 12px; y: 12px; width: root.page-width - 24px; height: 216px;
-            border-radius: 8px;
-            background: Palette.surface;
-            border-width: 2px; border-color: Palette.accent;
-            Text {
-                x: 16px; y: 12px; width: parent.width - 32px; height: 24px;
-                text: "BLUETOOTH PAIRING";
-                color: Palette.accent; font-size: 18px; font-weight: 700;
-            }
-            Text {
-                x: 16px; y: 42px; width: parent.width - 32px; height: 36px;
-                text: root.pairing-device + " asks to pair. Pair only if the phone shows this code:";
-                color: Palette.text; font-size: 12px;
-                wrap: word-wrap;
-            }
-            Text {
-                x: 16px; y: 82px; width: parent.width - 32px; height: 76px;
-                text: root.pairing-code;
-                color: Palette.accent; font-size: 48px; font-weight: 700;
-                horizontal-alignment: center; vertical-alignment: center;
-            }
-            // Enter or Back, or a tap on either.
-            for answer[index] in [
-                { label: "PAIR", accept: true },
-                { label: "REFUSE", accept: false },
-            ]: Rectangle {
-                width: (parent.width - 48px) / 2; x: 16px + index * (self.width + 16px); y: 168px; height: 32px;
-                border-radius: 6px;
-                background: answer.accept ? Palette.accent : transparent;
-                border-width: 1px;
-                border-color: Palette.accent;
-                Text {
-                    text: answer.label;
-                    color: answer.accept ? Palette.selected-text : Palette.accent;
-                    font-size: 14px; font-weight: 700;
-                    horizontal-alignment: center; vertical-alignment: center;
-                }
-                TouchArea {
-                    clicked => { root.pairing-answered(answer.accept); }
-                }
-            }
-        }
-    }
-
-    // Reverse gear, as Settings' Reverse chose: the camera, or the PDC's car
-    // and sensors. Drawn last, over every screen and the pairing code.
     if root.reversing: Rectangle {
         x: 0px; y: 0px; width: root.page-width; height: 240px;
-        background: Palette.background;
+        background: black;
         // Taps reach nothing beneath.
         TouchArea { }
         // The camera's picture, the whole screen.
@@ -891,9 +140,9 @@ export component AppWindow inherits Window {
                 viewbox-width: root.page-width / 1px;
                 viewbox-height: 240;
                 commands: zone.commands;
-                fill: zone.level == 3 ? Palette.led-off
-                    : zone.level == 2 ? Palette.led-waiting
-                    : zone.level == 1 ? Palette.pdc-far : Palette.selected-surface;
+                fill: zone.level == 3 ? #ff3b30
+                    : zone.level == 2 ? #ff9f0a
+                    : zone.level == 1 ? #ffd60a : Palette.selected-surface;
             }
             Image {
                 x: root.pdc-car-box.x; y: root.pdc-car-box.y;
@@ -904,6 +153,10 @@ export component AppWindow inherits Window {
                     : root.car-model == 4 ? @image-url("cars/e38.svg")
                     : root.car-model == 5 ? @image-url("cars/e39.svg")
                     : root.car-model == 6 ? @image-url("cars/e83.svg")
+                    : root.car-model == 7 ? @image-url("cars/compact.svg")
+                    : root.car-model == 8 ? @image-url("cars/suv.svg")
+                    : root.car-model == 9 ? @image-url("cars/coupe.svg")
+                    : root.car-model == 10 ? @image-url("cars/sedan.svg")
                     : root.pdc-car;
                 image-fit: contain;
                 colorize: Palette.text;

@@ -9,16 +9,17 @@ use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, RwLock};
 use std::thread::{self, JoinHandle};
 
+use super::lent::{LentInput, ProjectionScreen};
 use super::runner::{runner, Setup};
 use super::{Command, EventReceiver, Inbox, State};
-use crate::config::{AndroidAutoConfig, AudioConfig};
+use crate::config::{AndroidAutoConfig, AudioConfig, DecoderChoice};
 use crate::services::events;
 use crate::services::frames::FrameSize;
 use crate::services::gnss::GnssUpdate;
 use crate::settings::Settings;
 use navbridge_common::{
-    NavigationKey, PhoneAction, ProjectionEvent, ProjectionPhase, ProjectionSnapshot, TouchKind,
-    UsbSnapshot, VehicleSnapshot, VideoCodec, UI_HEIGHT,
+    CodecChoice, NavigationKey, PhoneAction, ProjectionEvent, ProjectionPhase, ProjectionSnapshot,
+    TouchKind, VehicleSnapshot, UI_HEIGHT,
 };
 use tracing::{debug, error, info, warn};
 
@@ -45,10 +46,12 @@ pub struct ProjectionService {
     pub(super) events: EventReceiver,
     pub(super) stop: Arc<AtomicBool>,
     pub(super) worker: Option<JoinHandle<()>>,
+    /// The view, as CarPlay borrows it.
+    pub(super) screen: ProjectionScreen,
 }
 
 impl ProjectionService {
-    /// The DPI and codec chosen in Settings, kept in `settings`, replace
+    /// The DPI and codec in settings.toml, kept in `settings`, replace
     /// core.toml's, and its aspect ratio the size frames start at. Decoded
     /// video goes to `frame_path`, for the UI.
     pub fn start(
@@ -65,7 +68,6 @@ impl ProjectionService {
                 codec: saved.video_codec.unwrap_or(config.projection.codec),
                 ..Default::default()
             },
-            usb: Default::default(),
             night: false,
             parked: false,
             gnss: false,
@@ -85,13 +87,21 @@ impl ProjectionService {
             woken,
         };
         let (s, end) = (state.clone(), stop.clone());
-        // In the shape Settings chose, so that a phone that connects before
+        // In settings.toml's shape, so that a phone that connects before
         // the UI gets its margins at once.
         let frame_size = FrameSize::default();
         if let Some(aspect_ratio) = saved.aspect_ratio {
             frame_size.set(aspect_ratio.ui_width(), UI_HEIGHT);
         }
         let video_size = frame_size.clone();
+        let screen = ProjectionScreen {
+            state: state.clone(),
+            events: event_tx.clone(),
+            frame_path: frame_path.clone(),
+            frame_size: frame_size.clone(),
+            hardware: config.projection.decoder == DecoderChoice::Auto,
+            input: Arc::default(),
+        };
         let worker = thread::spawn(move || {
             let setup = Setup {
                 config,
@@ -117,6 +127,7 @@ impl ProjectionService {
             events,
             stop,
             worker: Some(worker),
+            screen,
         })
     }
     fn command(&self, c: Command) {
@@ -125,9 +136,6 @@ impl ProjectionService {
             return;
         }
         let _ = self.wake.try_send(());
-    }
-    pub fn hide_session(&self) {
-        self.command(Command::Hide)
     }
     pub fn resume_session(&self) {
         self.command(Command::Resume)
@@ -138,7 +146,7 @@ impl ProjectionService {
         self.settings.update(|saved| saved.dpi = Some(dpi));
     }
     /// For the next phone that connects, as the DPI is.
-    pub fn set_codec(&self, codec: VideoCodec) {
+    pub fn set_codec(&self, codec: CodecChoice) {
         self.state.write().unwrap().projection.codec = codec;
         self.settings
             .update(|saved| saved.video_codec = Some(codec));
@@ -167,11 +175,12 @@ impl ProjectionService {
     pub fn set_night_mode(&self, night: bool) {
         self.state.write().unwrap().night = night;
         self.command(Command::Night(night));
+        self.screen.give(LentInput::Night(night));
     }
     /// Kept for the next phone too, as night mode is. While the I-Bus is
     /// read, the car's handbrake is the parking brake instead.
     pub fn set_parking_brake(&self, engaged: bool) {
-        {
+        let restricted = {
             let mut s = self.state.write().unwrap();
             if s.speedometer {
                 debug!(
@@ -180,10 +189,15 @@ impl ProjectionService {
                 );
                 return;
             }
+            let was = s.restricted();
             s.parked = engaged;
-        }
+            (s.restricted() != was).then(|| s.restricted())
+        };
         info!(engaged, "parking brake");
         self.command(Command::ParkingBrake(engaged));
+        if let Some(restricted) = restricted {
+            self.screen.give(LentInput::Restricted(restricted));
+        }
     }
     /// For the GNSS service: whether a receiver is connected, and its fixes.
     pub fn gnss_input(&self) -> impl Fn(GnssUpdate) + Send + 'static {
@@ -205,8 +219,9 @@ impl ProjectionService {
     /// night mode: night with the headlights on, day with them off.
     pub fn set_vehicle(&self, vehicle: &VehicleSnapshot) {
         let (read, speed) = (vehicle.interface, vehicle.speed_kmh);
-        let (send_speed, brake, night) = {
+        let (send_speed, brake, night, restricted) = {
             let mut s = self.state.write().unwrap();
+            let was = s.restricted();
             let changed = s.speed != speed;
             s.speedometer = read;
             s.speed = speed;
@@ -227,6 +242,7 @@ impl ProjectionService {
                 s.projection.phone_connected && (changed || speed.is_some()),
                 brake,
                 night,
+                (s.restricted() != was).then(|| s.restricted()),
             )
         };
         if let Some(engaged) = brake {
@@ -236,26 +252,40 @@ impl ProjectionService {
         if let Some(on) = night {
             info!(low_beam = on, "night mode follows the headlights");
             self.command(Command::Night(on));
+            self.screen.give(LentInput::Night(on));
+        }
+        if let Some(restricted) = restricted {
+            self.screen.give(LentInput::Restricted(restricted));
         }
         if send_speed {
             self.command(Command::Speed(speed));
         }
     }
+    // The UI's input goes to the phone that has the view: CarPlay's while it
+    // is lent, else Android Auto's.
     pub fn navigation_input(&self, k: NavigationKey, p: bool) {
-        self.command(Command::Key(k, p))
+        if !self.screen.give(LentInput::Key(k, p)) {
+            self.command(Command::Key(k, p))
+        }
     }
     pub fn touch(&self, kind: TouchKind, x: u32, y: u32) {
-        self.command(Command::Touch(kind, x, y))
+        if !self.screen.give(LentInput::Touch(kind, x, y)) {
+            self.command(Command::Touch(kind, x, y))
+        }
     }
     pub fn phone_action(&self, a: PhoneAction) {
-        self.command(Command::Phone(a))
+        if !self.screen.give(LentInput::Phone(a)) {
+            self.command(Command::Phone(a))
+        }
     }
     /// Asks a phone on the hotspot to end its session; a phone on USB stays.
     pub fn disconnect_wireless(&self) {
         self.command(Command::Disconnect)
     }
-    pub fn usb_snapshot(&self) -> UsbSnapshot {
-        self.state.read().unwrap().usb.clone()
+    /// The projection's view, for a phone with a session of its own:
+    /// CarPlay's iPhone.
+    pub fn screen(&self) -> ProjectionScreen {
+        self.screen.clone()
     }
     pub fn snapshot(&self) -> ProjectionSnapshot {
         self.state.read().unwrap().projection.clone()

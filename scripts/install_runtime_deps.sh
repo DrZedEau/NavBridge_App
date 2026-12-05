@@ -36,8 +36,9 @@ case "$CODENAME" in
     done ;;
 esac
 # The KMS UI renders in software: no X11, Wayland, EGL or GBM libraries.
+# Carlito, Calibri's free look-alike, is the splash's status font.
 PACKAGES=("${MEDIA[@]}" libc6 libstdc++6 libgcc-s1 libusb-1.0-0 libudev1 libinput10
-  libxkbcommon0 libdrm2 libfontconfig1 libfreetype6 fonts-dejavu-core
+  libxkbcommon0 libdrm2 libfontconfig1 libfreetype6 fonts-dejavu-core fonts-crosextra-carlito
   gpsd gpsd-clients udev procps)
 RULES=(70-navbridge-android.rules 71-navbridge-ibus.rules)
 # On the Pi in the car, the clock follows the GNSS receiver: chrony, which

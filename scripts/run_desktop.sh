@@ -47,7 +47,7 @@ sed -e "s|^socket_path = .*|socket_path = \"$RUN_DIR/core.sock\"|" \
   -e "s|^width = .*|width = $WIDTH|" \
   "$ROOT/config/frontend.toml" > "$RUN_DIR/frontend.toml"
 export SLINT_BACKEND=${SLINT_BACKEND:-winit-software}
-"$ROOT/target/release/navbridge-core" --config "$RUN_DIR/core.toml" & CORE_PID=$!
+"$ROOT/target/release/navbridge-core" --config "$RUN_DIR/core.toml" --settings "$ROOT/config/settings.toml" & CORE_PID=$!
 "$ROOT/target/release/navbridge-ui" --config "$RUN_DIR/frontend.toml" --keyboard "$ROOT/config/keyboard.toml" & UI_PID=$!
 set +e
 wait -n "$CORE_PID" "$UI_PID"

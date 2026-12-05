@@ -2,19 +2,22 @@
 //!
 //! - `link`: packets, their checksums and the link's synchronization;
 //! - `control`: the control session's messages and parameters;
+//! - `delivery`: the link's detect marker, SYN exchange, and numbered,
+//!   acknowledged and retransmitted packets, without I/O;
+//! - `control`: the control session's messages and parameters;
 //! - `authentication`: proving the accessory to the iPhone with the MFi
-//!   coprocessor.
+//!   coprocessor;
+//! - `identification`: who the accessory is, and its transports;
+//! - `accessory`: the control session as wireless CarPlay runs it, up to the
+//!   hotspot's network for the iPhone.
 //!
-//! Still to write, in order: the link's reliable delivery (sequence numbers,
-//! acknowledgements, retransmission, from the SYN's limits); identification
-//! (`IdentificationInformation`: the accessory's name, model, maker, serial,
-//! firmware and hardware versions, the messages it sends and receives, its
-//! transport components (USB host, Bluetooth), and the CarPlay, location and
-//! vehicle status components); then the CarPlay start messages and, for
-//! wireless CarPlay, the Wi-Fi credentials of the hotspot.
+//! Still to write: CarPlayStartSession, once the session over Wi-Fi exists.
 
+pub mod accessory;
 pub mod authentication;
 pub mod control;
+pub mod delivery;
+pub mod identification;
 pub mod link;
 
 /// The sessions the accessory offers in its SYN.

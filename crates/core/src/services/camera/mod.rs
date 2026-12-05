@@ -21,7 +21,7 @@
 //! shows an old picture. Of an interlaced picture only the top field is shown:
 //! it holds the 240 lines the UI has.
 //!
-//! The core runs this service while Settings' Reverse is Camera, with the
+//! The core runs this service while the reverse view is the camera, with the
 //! device `[camera]` in core.toml names, or else the first USB capture device
 //! (`/dev/v4l/by-id/usb-*-video-index0`), as a USB 2.0 grabber for an analog
 //! camera gives. It hands it the I-Bus's reverse state; the frames follow the
@@ -61,7 +61,7 @@ const TICK: Duration = Duration::from_millis(100);
 /// Where USB capture devices keep their names, whichever port they are on.
 const USB_DEVICES: &str = "/dev/v4l/by-id";
 
-/// `[camera]` in core.toml. Settings' Reverse decides whether it is used.
+/// `[camera]` in core.toml. settings.toml's reverse_view decides whether it is used.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct CameraConfig {
@@ -260,7 +260,7 @@ fn clone_error(e: &io::Error) -> io::Error {
     io::Error::new(e.kind(), e.to_string())
 }
 
-/// The agreed format, as the log and the System page show it.
+/// The agreed format, as the log shows it.
 fn describe(camera: &Device) -> String {
     let format = &camera.format;
     format!(

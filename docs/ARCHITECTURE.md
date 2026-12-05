@@ -9,15 +9,16 @@
 3. Control and state travel over a Unix domain socket as newline-delimited JSON.
 4. Projection frames travel through tmpfs, never through the JSON socket.
 5. The NavBridge UI is laid out at **400x240**, the panel's size, or at
-   **320x240** for a 4:3 panel (Settings' Aspect ratio, or until it has chosen,
-   frontend.toml's `width`); in a PC window, frontend.toml's `scale = 2` draws
+   **320x240** for a 4:3 panel (frontend.toml's `width`, optionally overridden
+   by settings.toml's `aspect_ratio`); in a PC window, frontend.toml's `scale = 2` draws
    it twice as large. Android Auto runs at
    **800x480**, between margins of 80 columns on a 4:3 panel, so that the phone
    draws at 640x480; its DPI is configurable (default 160).
 6. Video is H.264, or H.265 when chosen, decoded with FFmpeg: H.264 on the
    board's hardware decoder where there is one (Pi 4 / CM4), in software
    otherwise (Pi 5 / CM5); H.265 on the HEVC hardware of the Pi 4 and 5, in
-   software without it.
+   software without it. Auto, the default, asks for the codec the board
+   decodes in hardware, H.264 first, else H.264.
 7. Audio stays in the core.
 8. Touch works alongside the keyboard: a touchscreen panel (libinput on the
    Pi), or the left mouse button in a PC window.
@@ -36,7 +37,7 @@ navbridge-ui                          navbridge-core
 ------------                          --------------
 Slint 400x240 (KMS)                   USB discovery and AOA switch
 keys and touch          JSON IPC      Android Auto session (TLS, channels)
-menu, Settings, System <--------->    H.264/H.265 decode, scale (FFmpeg)
+camera and PDC         <--------->    H.264/H.265 decode, scale (FFmpeg)
 projection view                       ALSA playback and microphone
        ^                              GPSD client, system metrics
        |                              Wi-Fi hotspot, BlueZ (wireless)
@@ -51,26 +52,19 @@ the services' group (`RuntimeDirectoryMode=0770`), and keeps it while the core
 restarts, so the UI's inotify watch on it holds. The run scripts use a private
 temporary directory in tmpfs instead.
 
-- UI to core: `hello`, `set_frame_size` (the size the UI shows projection
-  frames at, in answer to the core's hello and at each change of shape),
-  `request_snapshot`, `set_night_mode`, `set_parking_brake`,
-  `hide_projection`, `resume_projection`, `navigation_input`, `touch`,
-  `phone_action`, `set_wireless`, `set_dpi`, `set_video_codec`, `set_volume`,
-  `set_microphone`, `set_call_volume`, `set_theme`, `set_aspect_ratio`,
-  `start_pairing`, `stop_pairing`, `confirm_pairing`, `set_default_phone`,
-  `disconnect_phone` and `connect_phone`. Settings' choices (wireless mode, DPI,
-  the video codec, the audio codec's levels,
-  the call volume, the UI's theme and aspect ratio, the default phone) are kept in
-  `/var/lib/navbridge/settings.toml`, read once as the core starts and written
-  again at each change; each service changes its own keys, without touching
-  the others'. Hiding and resuming move the phone's video
-  focus, so the phone stops sending video while the NavBridge menu is shown.
-- Core to UI: `hello` (geometry check, the DPI requested from the phone, and the
-  UI's shape as Settings chose it),
-  `snapshot` (every 500 ms, on request, and when an I-Bus reading changes),
-  `projection_event` (phone connected
-  or disconnected, streaming started, phone asked for the NavBridge menu) and
-  `input` (a car button, for the UI to act on as on its key).
+- The display requests a snapshot and frame size and forwards touch, navigation,
+  phone actions, day/night and parking-brake input. It restores projection focus
+  when the phone requests the host UI, for which the core has the board show
+  the navigation's picture (`RGB NAV`); CarPlay's requestUI is the same event.
+- The core sends geometry in its hello, projection lifecycle and I-Bus input
+  events, and snapshots at startup, on request, on vehicle changes and periodically.
+  Reverse gear and the configured reverse view determine display priority. The
+  shared projection frame file supplies the picture once a session is streaming.
+- The core loads operational preferences from settings.toml at startup. The IPC
+  carries no settings: only the CD changer menu (see the I-Bus below) changes
+  them while the core runs, and writes the file again. The snapshot carries
+  only what the UI draws: the projection's state, the car's readings, the
+  reverse view, the camera's state, the PDC's car and colours.
 
 The core's main loop sleeps in `poll()` on the listening socket, its clients and
 two internal sockets that signal projection events and stop requests, so a
@@ -83,7 +77,8 @@ each one.
 - Discovery: devices with an MTP/PTP or ADB interface, or already in accessory
   mode, are switched to Android Open Accessory (AOA) mode. A device that cannot
   be opened or does not speak AOA is skipped until it is replugged, so it cannot
-  hide a phone on another port.
+  hide a phone on another port. Apple's devices (vendor 0x05AC) are left to
+  CarPlay: their PTP interface looks like a phone's, but they are never opened.
 - At startup, a phone still in accessory mode from an earlier run is reset so its
   first session starts fresh.
 - A reader thread queues 16 KB bulk transfers. The session thread sleeps until USB
@@ -105,7 +100,7 @@ each one.
   UI's parking brake is ignored. The GNSS service passes
   each GPSD fix straight to the session thread.
 - The service discovery's video channel names H.265 (codec 7, in its video
-  configuration's field 10) when Settings chose it, and no codec for H.264. The
+  configuration's field 10) when configured, and no codec for H.264. The
   phone's setup request names the codec it chose, H.264 by a phone without
   H.265, and the decoder follows it.
 - While bluez-alsa runs as a hands-free device (`org.bluealsa` on the system
@@ -174,6 +169,13 @@ thread polls: playback sleeps in `poll()` until
 new samples arrive or ALSA has room for queued ones, and capture sleeps until
 the phone opens the microphone, then blocks on each 20 ms read.
 
+The codec's input runs from the core's start to its end, read and dropped by
+its own thread, and the microphone's users (Android Auto, CarPlay, calls) join
+it through `dsnoop`. Behind the board's USB hub, on the CM5's `dwc2`
+controller, the codec does not start its input once its output plays, and the
+output crackles while it tries: a call during Android Auto's music did that
+for the whole call. The core logs `the codec's input runs` at its start.
+
 ## Wireless mode
 
 The Wi-Fi service switches `wlan0` (core.toml's `[wireless] interface`, with
@@ -183,18 +185,28 @@ profile: a 5 GHz access point in NetworkManager's shared mode, whose DHCP server
 gives phones an address. The profile is created on first use and never
 autoconnects. Off, and when the core stops, it deactivates the profile, and
 NetworkManager's autoconnect returns to the saved home network; a crash or a
-reboot also ends there. The choice is kept in `/var/lib/navbridge`; the core's
-`--wireless` flag starts with it on without changing what is kept. A hotspot
-that fails or drops is started again, waiting longer each time. Once the
-hotspot has started, the service keeps its password, which the snapshot
-carries only while Settings' Password shows it (`ClientCommand::ShowWifiPassword`).
+reboot also ends there. Wireless mode is `wireless_android_auto` in
+settings.toml, as the core starts; the core's `--wireless` flag starts with it
+on without changing the file, and the CD changer menu's `WIRELESS` switches it
+and saves it. A hotspot that fails or drops is started again, waiting longer
+each time. The service logs what the Wi-Fi does at debug level. The hotspot's
+password stays in NetworkManager's profile: 14 letters and digits, which the
+menu's `PASSWORD` shows. The service reads it as the core starts, and replaces
+one the car's screen cannot show, longer as an earlier NavBridge made it.
 
 The Bluetooth service, also on its own thread, talks to BlueZ over D-Bus (zbus)
-while wireless mode is on. It registers:
+while wireless mode is on, while pairing is open, and to list the paired phones
+for the menu's `PHONES`, whenever the board asks. It registers:
 
-- a pairing agent (DisplayYesNo): BlueZ hands it the phone's 6-digit code, the
-  UI shows it and the user's answer goes back. Pairing is refused unless the
-  user opened it, and is closed again after 2 minutes or the first pairing;
+- the default pairing agent. While the menu's `PAIRING` is open (2 minutes,
+  wireless mode on or off), the adapter is discoverable and pairable, and the
+  agent accepts any phone, whichever method it pairs with (a code unseen, as
+  the car's screen cannot compare it, none, or PIN 0000), trusts it, and
+  accepts its services. The service watches BlueZ's devices meanwhile, and
+  closes pairing once a device not paired before has paired. Otherwise the
+  agent refuses a phone that asks to pair, and the services of a phone that is
+  not trusted. `bluetoothctl` on the Pi also pairs
+  and trusts phones, its own agent answering for the pairings it asks;
 - the Android Auto wireless service, on an RFCOMM channel the kernel finds free
   (BlueZ's own SIM access service holds 8, the channel wireless dongles use);
   phones look the channel up. Registration checks that BlueZ really listens
@@ -213,70 +225,88 @@ while wireless mode is on. It registers:
   at once. Phones are called one after another until one's Android Auto
   connects; a phone that answered gets 3 seconds for that before the next is
   called, so that two phones do not set up at once. With a default phone
-  chosen in Settings, only that one is called, while it is paired. After
-  Settings' Disconnect, which asks the phone on the hotspot to end its session,
-  no phone is called and the wireless service closes that phone's connection,
-  until Connect or wireless mode is next turned on.
+  configured in settings.toml, only that one is called, while it is paired.
 
-Both services require a paired phone over an encrypted link.
+Both services require a paired phone over an encrypted link. The menu's
+`Disconnect` on a phone calls BlueZ's `Device1.Disconnect`; until wireless mode
+is next turned on, that phone is not called and its Android Auto is turned away
+from the wireless service. If it set up the wireless session, the projection
+ends that session too.
 
 ## I-Bus
 
-The I-Bus service reads the carrier board's microcontroller on its own thread: one
-line per frame the board hears, which the service checks (length, XOR
-checksum) and decodes when the instrument cluster sends it: ignition (`11`),
-road and engine speed (`18`), outside and coolant temperature (`19`), the
-on-board computer's range and consumption (`24`, as text), and the handbrake
-and reverse gear, manual or automatic
-(`13`, sensor status), and when the light module sends it: the low beam
-(`5B`, lamp status). The main loop hands each snapshot to the Android Auto service, which
-takes the speed, the handbrake and the low beam from it; the low beam's changes
-set night mode. While the snapshot says reverse, the UI covers every screen
-with its reverse page, the camera's or the PDC's as Settings' Reverse chooses;
-with None, the screen stays as it is. It
-opens the port raw and exclusive, so GPSD cannot
-probe it, and never at 1200 baud, which would restart the board into its
-bootloader. It waits for bytes in `poll()`, at most 500 ms so that it can stop,
-and reopens the port every 2 seconds while it is missing. Each reading keeps
-when it was heard: speeds expire after 10 seconds, and every reading once the
-bus has been quiet for 10 seconds or the board is gone. The `vehicle` part of
-the snapshot carries the readings, the link's status and its frame counts. A
-changed reading wakes the main loop, which sends a snapshot at once rather than
-at the next 500 ms one.
+The I-Bus service talks with the carrier board's microcontroller on its own
+thread, in the board's USB protocol 1 (NavBridge_CM4's `firmware/PROTOCOL.md`):
+the board decodes the I-Bus and sends named events, and every command the core
+sends gets one reply, `OK` or `ERR`, in order. `services/ibus/protocol.rs`
+reads the lines (`OK <command> k=v...`, `ERR <command> <code> ...`,
+`EVT <topic> k=v...`, the menu's `value=` running to the end of the line) and
+skips what it does not know: topics, fields, capabilities, and choices or `-`,
+which read as unknown. `mod.rs` keeps the commands sent in a queue, each until
+its reply, and the session.
 
-The service also decodes the board monitor's buttons (`48`: presets, arrows,
-MENU, CLOCK, tape direction and the knob's press, and knob turns `49`, from
-`F0`) and the steering wheel's (`3B` from `50`),
-pressed, held or released, and maps them through `[ibus.buttons]` to the UI's
-actions. Each press becomes a tap for the UI (holds and releases are not used
-yet), sent through an event channel that wakes the main loop, which passes it on as
-`ServerEvent::Input`; the UI handles it as a key, alongside the keyboard's.
-The core only reads the I-Bus; what goes on it, the board's firmware builds
-from three commands. With Settings' Automatic switch on
-(`auto_switch` in settings.toml, passed in `IbusConfig`), `RGB RPI` the first
-time the port opens after the core starts; the switch applies at the next
-start, and a port that opens again later gets nothing. And at Settings' Set
-car clock (`ClientCommand::SetCarClock`), `TIME YYYY-MM-DD HH:MM:SS`, the Pi's
-local time when the line goes: the main loop checks that the clock is
-synchronized (`navbridge_common::clock_synced`: `adjtimex`, as `timedatectl`
-does, which the UI also asks before its menu shows the time) and asks the
-service, which
-raises a flag that the reading thread sends on, between reads, while the port
-is open. And `PDC ON` or `PDC OFF`, whether Settings' Reverse is PDC
-(`IbusService::set_pdc`): the reading thread sends it at each change, and
-`PDC ON` again at each opening of the port, as the firmware starts without.
-With it on, the firmware asks the PDC (`3F 03 60 1B`) while the car is in
-reverse, and the PDC (`60`) answers with `A0` and its eight distances, which
-the state keeps for 2 seconds (`VehicleSnapshot.pdc`). The board's `TIME`,
-`PDC` and `ERROR` replies are logged. The board says
-which picture the screen shows, `RGB RPI` (NavBridge's) or `RGB NAV` (the
-factory navigation's), on opening and at each change; the
-state keeps the last one until the interface goes away, and buttons count only
-under `RGB RPI`. Readings count whatever the picture, among them the cluster's
-ignition off: from that, the state keeps when the ignition went off, through
-the bus falling quiet, and the main loop shuts the Pi down through logind's
-`PowerOff` at its next snapshot, or once the ignition has stayed off for
-`shutdown_delay_s`.
+At each opening of the port the service sends `HELLO 1`. The board's `OK HELLO
+proto=1 fw= board= caps=` starts the session; the state topics follow, each
+whole: ignition (`EVT IGN`), road and engine speed (`SPEED`), outside and
+coolant temperature (`TEMP`), the on-board computer's range and consumption
+(`OBC`), the handbrake and reverse gear (`SENSORS`), the low beam (`LIGHTS`),
+the PDC (`PDC`) and the picture (`RGB`). Each holds in the state until the
+board sends its topic again; nothing expires, as the board sends only changes.
+A protocol 0 firmware answers `ERROR unknown command`: the status says `MCU
+firmware too old`, and the service sends it nothing more. The service then
+sends the session settings, which the board forgets when the port closes:
+`PDC ON` if the configured reverse view is PDC and the firmware has `pdc`
+(`IbusService::set_pdc`, which also sends `PDC ON` or `PDC OFF` at each
+change), and `MENU ON` if it has `menu`. With automatic display selection
+enabled (`auto_switch` in settings.toml, passed in `IbusConfig`), it also
+sends `RGB RPI` after the first `HELLO` since the core started; the switch
+applies at the next start, and a later session gets nothing.
+
+The main loop's requests (the PDC, the clock, the menu's values) reach the
+thread through an event channel whose descriptor the thread polls with the
+port's, so they go at once. The thread opens the port raw and exclusive, so
+GPSD cannot probe it, and never at 1200 baud, which would restart the board
+into its bootloader; it waits at most 500 ms so that it can stop, and reopens
+the port every 2 seconds while it is missing. The `vehicle` part of the
+snapshot carries the readings, the picture, the link's status and its event
+counts; speeds are cleared while the ignition is off, and everything while
+there is no session. A changed reading wakes the main loop, which sends a
+snapshot at once rather than at the next 500 ms one. The main loop hands each
+snapshot to the Android Auto service, which takes the speed, the handbrake and
+the low beam from it; the low beam's changes set night mode. While the
+snapshot says reverse, the UI covers every screen with its reverse page, the
+camera's or the PDC's as configured in settings.toml; with None, the screen
+stays as it is. With `PDC ON`, the firmware asks the PDC while the car is in
+reverse, and sends its eight distances (`EVT PDC state=asking`) into
+`VehicleSnapshot.pdc`; out of reverse it sends `-`, which clears them.
+
+The board sends the car's buttons, `EVT BTN name= phase= steps=`, only while
+the display shows the Pi's picture, by the names of `[ibus.buttons]`, which
+maps them to the UI's actions. Each press becomes a tap for the UI, one per
+knob detent (holds and releases are not used yet), sent through an event
+channel that wakes the main loop, which passes it on as `ServerEvent::Input`;
+the UI handles it as a key, alongside the keyboard's.
+
+With `set_car_clock` in core.toml's `[ibus]` (on by default), the main loop
+sets the car's clock once a start: at each snapshot until then, it checks that
+the Pi's clock is synchronized (`navbridge_common::clock_synced`: `adjtimex`,
+as `timedatectl` does) and asks the service, which sends `TIME YYYY-MM-DD
+HH:MM:SS`, the Pi's local time when the line goes, once the board is
+connected and its firmware has `clock`. Its `OK TIME at= wait=` and the later
+`EVT CLOCK result=sent|busy` are logged.
+
+The CD changer menu's events (`EVT MENU_OPEN`, `MENU_GET section=`, `MENU_SET
+key= value=`) go to the main loop as `MenuRequest`s; `menu.rs` answers a
+section with one `MENU VALUE <KEY> <value>` per key, from the settings and the
+services' snapshots, and applies a choice (`Core::apply`), saving a setting to
+settings.toml, then sends the value as it now is. `PHONES` and `WIRELESS` go
+to the Bluetooth and Wi-Fi services: pairing, the paired phones and their
+disconnection, wireless mode and the hotspot's password.
+
+Readings count whatever the picture, among them the ignition off: from that,
+the state keeps when the ignition went off, through the interface going away,
+and the main loop shuts the Pi down through logind's `PowerOff` at its next
+snapshot, or once the ignition has stayed off for `shutdown_delay_s`.
 
 ## Keyboard
 
@@ -296,9 +326,9 @@ Both use the same `app.slint`.
 
 ## Reverse
 
-Settings' Reverse (`reverse_view` in settings.toml, `ClientCommand::SetReverseView`,
-`AppSnapshot.reverse_view`) chooses the reverse page: none, the camera or the
-PDC. The UI covers every screen with it while the snapshot says reverse and
+`reverse_view` in settings.toml (`AppSnapshot.reverse_view`), or the CD
+changer menu's `REVERSE`, chooses the reverse page: none, the camera or the
+PDC. The UI covers the projection with it while the snapshot says reverse and
 the view is not None.
 
 `services/camera` captures a V4L2 device: a USB 2.0 grabber for an analog
@@ -330,7 +360,7 @@ how close it is; none while the PDC does not answer. They go to Slint as SVG
 path commands in the page's pixels (`Path`, which the software renderer draws
 with the `software-renderer-path` feature). Over them, the car: an SVG seen
 from above, front to the left, coloured with the theme's text colour
-(`colorize`). Settings' Car (`car_model` in settings.toml, `CarModel`,
+(`colorize`). `car_model` in settings.toml ( `CarModel`,
 `AppSnapshot.car_model`) picks it: each listed model's `cars/<model>.svg`,
 built in, or for Default `cars/default.svg` (the E46's) or frontend.toml's
 `pdc_car`, loaded at start. The drawings are 512 by 248, front to the left,
@@ -338,7 +368,7 @@ which `pdc.rs` takes as the car's proportions (`CAR_ASPECT`), so that each
 fills the car's place and the fields meet its bumpers; drawn front up, they
 are turned inside the SVG.
 
-## CarPlay (prepared, not started yet)
+## CarPlay (wireless, as far as the iPhone's screen)
 
 Native CarPlay, with Apple's MFi authentication coprocessor on the board's I²C:
 the module's SDA0/SCL0 (pins 82 and 80), which a CM4 (`dtparam=i2c_vc=on`,
@@ -347,14 +377,58 @@ i2c6 on GPIO38/39) both show as `/dev/i2c-10`, at 0x10. core.toml's
 `[carplay]` names the bus and the address (`mfi_bus`, `mfi_address`); without
 an address the core tries 0x10, then 0x11. `services/carplay` has its bottom
 layers: the coprocessor
-(certificate and challenge signatures), iAP2's link packets and control
-session messages, the authentication exchange, and putting a wired iPhone in
-its CarPlay USB configuration through sysfs, which adds an NCM network link;
-the Pi stays the USB host. Next: iAP2's reliable delivery and identification,
-the wired (usbmux, the iPhone's CarPlay service) and wireless (iAP2 over
-Bluetooth RFCOMM, then the hotspot) transports, and the CarPlay session over
-IP, whose H.264 screen goes into the projection's video pipeline. Android
-Auto's USB discovery must then leave Apple's devices alone.
+(certificate and challenge signatures; on a CM5 board the chip answers at 0x10
+with protocol 3.0, a 608-byte certificate and 64-byte signatures, as the ignored
+test `live_coprocessor_on_the_default_bus` shows), and iAP2: its link
+(`iap2::delivery`: the detect marker, the SYN exchange in which the accessory
+takes the iPhone's limits, and numbered, acknowledged, retransmitted packets,
+without I/O), the control session's messages, authentication, identification
+(the car's Bluetooth and wireless CarPlay transports), and the hotspot's network
+for the iPhone (`iap2::accessory`).
+
+The board has no USB port for phones, so CarPlay is wireless. With
+`[carplay] enabled`, the Bluetooth service offers the accessory's iAP2 service
+(`00000000-deca-fade-deca-deafdecacaff`) and a CarPlay one beside Android
+Auto's, and, while wireless mode is on, calls a paired iPhone (one that lists
+its own iAP2 service, `...cafe`) on that service instead of as a headset.
+Either way the RFCOMM link goes to `carplay::bluetooth::serve`, which runs iAP2
+over it with the coprocessor and answers the iPhone's
+RequestAccessoryWiFiConfigurationInformation with the hotspot's name,
+password, WPA2 and channel. Once the iPhone's CarPlayAvailability says wireless
+CarPlay is available, CarPlayStartSession sends it to the car's receiver: the
+hotspot's network, its IPv6 link-local address (the hotspot profile has
+`ipv6.method link-local`), port 7000, the hotspot's MAC as the car's
+identifier, and the car's Ed25519 long-term public key (`carplay::keys`, made
+once and kept as `carplay-key.json` beside settings.toml). The receiver
+(`carplay::receiver`) listens there, is announced as `_airplay._tcp` through
+avahi on the hotspot's interface. The iPhone pairs there over RTSP: pair-setup
+(`carplay::pairing`: SRP-6a with the 3072-bit group, SHA-512 and the setup
+code 3939 in `carplay::srp`, then both long-term Ed25519 keys, signed; the
+iPhone's is kept with the car's key), and pair-verify on each connection
+(X25519, signed with the long-term keys), after which the connection is
+encrypted (`carplay::channel`: frames of at most 0x4000 bytes, ChaCha20-Poly1305
+with HKDF-SHA512 keys, `carplay::crypto`, all on OpenSSL). The session follows
+(`carplay::session`, binary property lists in `carplay::bplist`): auth-setup,
+which the coprocessor signs (SHA-256 of both X25519 keys for a 3.0 chip, the
+signature AES-128-CTR-encrypted), GET /info, SETUP's event channel and timing,
+then SETUP's streams (`carplay::streams`), each with a key from pair-verify's
+secret and its stream connection identifier. The car answers the event
+channel's requests and sends its own there (forceKeyFrame). The main screen's
+H.264 (an avcC record, then frames whose NAL units are length-prefixed) becomes
+Annex B's and goes to a `VideoPipeline` of its own, which publishes into the
+projection's view: `android_auto::ProjectionScreen` lends the view and its
+state, so the UI sees a phone that connects, streams and leaves, while no
+Android phone has it. While it is lent, the UI's keys, touches and home key go
+to the iPhone instead of Android Auto (`carplay::input`): hidSendReport on the
+event channel, from the knob and touch screen GET /info offers (left and right
+turn the knob, up and down nudge it, select, back and home tap its buttons).
+A session ends when the iPhone closes it, falls silent for 10 s (it asks POST
+/feedback every 2 s), or wireless mode ends. Audio is counted, not played.
+While an iPhone's iAP2 link is open no phone is called, and wireless mode's end
+closes it. Every step and every other message from the iPhone is logged with
+the "CarPlay:" prefix. Next: audio. `usb` can put a wired iPhone in its CarPlay
+configuration; nothing uses it. Android Auto's USB discovery leaves Apple's
+devices alone.
 
 ## Next
 

@@ -129,6 +129,68 @@ pub fn open_buffered_pcm(
     pcm.prepare()?;
     Ok(pcm)
 }
+
+/// The codec's input, read and dropped while the core runs. Behind the board's
+/// USB hub, the codec's input does not start once its output plays, and the
+/// output crackles while it tries: so it starts first, before anything plays,
+/// and the microphone's users join it through dsnoop.
+pub struct Input {
+    stop: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Input {
+    pub fn start(device: &str) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let fmt = AudioFormat {
+            rate: 48000,
+            channels: 1,
+        };
+        let opened = open_pcm(device, Direction::Capture, fmt).and_then(|pcm| {
+            pcm.start()?;
+            Ok(pcm)
+        });
+        let worker = match opened {
+            Ok(pcm) => {
+                info!(device, "the codec's input runs, for the microphone");
+                let stop = stop.clone();
+                thread::Builder::new()
+                    .name("audio-input".into())
+                    .spawn(move || drain(&pcm, &stop))
+                    .inspect_err(|e| warn!(%e, "the codec's input is not read"))
+                    .ok()
+            }
+            Err(e) => {
+                warn!(%e, device, "the codec's input does not run: the microphone may not");
+                None
+            }
+        };
+        Self { stop, worker }
+    }
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn drain(pcm: &PCM, stop: &AtomicBool) {
+    let Ok(io) = pcm.io_i16() else { return };
+    let mut block = [0i16; 960];
+    while !stop.load(Ordering::Relaxed) {
+        if let Err(e) = io.readi(&mut block) {
+            if let Err(e) = pcm.try_recover(e, true) {
+                warn!(%e, "the codec's input stopped");
+                return;
+            }
+        }
+    }
+}
+
 struct Player {
     pcm: PCM,
     samples: VecDeque<i16>,

@@ -5,12 +5,13 @@ snapshot_interval_ms = 500
 # core.toml from before has these keys in [android_auto], where they are still
 # read; a key set here too wins.
 [projection]
-# How large the phone draws its screen, as Android Auto's DPI: Settings offers
-# 160 and 140, and its choice replaces this one.
+# Android Auto display density. An explicit dpi in settings.toml overrides it.
 dpi = 160
-# The video codec the phone is asked for: "h264", or "h265", which a phone
-# without it ignores. Settings' choice replaces this one.
-codec = "h264"
+# The video codec the phone is asked for: "auto", the default, for the one
+# the board decodes in hardware, H.264 on a Pi 4 / CM4, H.265 on a Pi 5 /
+# CM5, else H.264 in software; or "h264", or "h265", which a phone without it
+# ignores. An explicit video_codec in settings.toml overrides it.
+codec = "auto"
 # "auto": the board's hardware decoder, for H.264 the Pi 4 / CM4's, for H.265
 # the HEVC one of the Pi 4 and 5, else software, as for H.264 on the Pi 5 /
 # CM5; "software" never tries the hardware one.
@@ -28,17 +29,20 @@ left_hand_drive = true
 
 [ibus]
 enabled = true
-# The carrier board's microcontroller (NavBridge CM4: STM32C071), which passes
-# on each I-Bus frame it hears, and says which picture the screen shows: the
-# car's buttons act only while it is NavBridge's ("RGB RPI"), not the factory
-# navigation's ("RGB NAV"). Its by-id name stays the same whichever ttyACM
-# number it gets.
+# The carrier board's microcontroller (NavBridge CM4: STM32C071), which decodes
+# the I-Bus and tells the core what happens in the car, in its USB protocol 1:
+# a firmware from before it is reported as too old. It sends the car's buttons
+# only while the screen shows NavBridge's picture, not the factory
+# navigation's. Its by-id name stays the same whichever ttyACM number it gets.
 device = "/dev/serial/by-id/usb-NavBridge_NavBridge_CM4_MCU-if00"
 # Shut the Pi down when the cluster reports the ignition off: at once, or after
 # shutdown_delay_s seconds unless it comes back on first (an engine restart,
 # say). The ignition counts whatever the screen shows.
 shutdown = true
 shutdown_delay_s = 0
+# Set the car's clock from the Pi's local time once a start, as soon as the
+# board is connected and the Pi's clock is synchronized (GNSS or network).
+set_car_clock = true
 
 # What each of the car's buttons does, as button = "command", while the core
 # reads the I-Bus and NavBridge's picture shows. A button left out does
@@ -66,22 +70,26 @@ shutdown_delay_s = 0
 # (the radio draws its menus there). Their presses always come while the
 # navigation's picture shows, so they have no name here and cannot be bound.
 #
-# Commands for Android Auto, which act only while its screen shows a phone:
+# Commands for Android Auto and CarPlay, which act only while the screen shows
+# a phone:
 #   next_track, previous_track  the next or previous track
 #   play_pause                  pauses or resumes
 #   voice_assistant             opens the phone's assistant
 #   answer_call                 answers a call
 #   end_call                    hangs up, or rejects an incoming call
-#   phone_home                  Android Auto's own home screen
+#   phone_home                  Android Auto's or CarPlay's home screen
 #   open_maps                   the phone's navigation app, such as Google Maps
 #   open_media                  the phone's media screen
-# More keys for the phone, sent as they are, once per press, also only while
+#   phone_calendar              the calendar: Android Auto's CALENDAR key,
+#                               CarPlay's Calendar app. Not working yet:
+#                               Android Auto ignores the key, and CarPlay's
+#                               is untried
+# More keys for Android Auto, sent as they are, once per press, also only while
 # its screen shows. What the phone does with each is not documented, and may be
 # nothing, so try them:
 #   phone_menu                  the MENU key
 #   phone_music                 the MUSIC key
 #   phone_contacts              the CONTACTS key
-#   phone_calendar              the CALENDAR key
 #   phone_settings              the SETTINGS key
 #   phone_notification          the NOTIFICATION key
 #   phone_app_switch            the APP_SWITCH key
@@ -94,21 +102,9 @@ shutdown_delay_s = 0
 #                               phone_key_65543 (PRIMARY, SECONDARY, TERTIARY
 #                               button), phone_key_65544 (TURN_CARD)
 #
-# Commands that move around, on Android Auto's screen and on NavBridge's pages:
-#   up, down        Android Auto: to another region of its screen. NavBridge:
-#                   up the previous, down the next tile, line, row or page.
-#   left, right     Android Auto: the previous or next item within a region, as
-#                   a rotary controller does. NavBridge: as up and down.
-#   select          Android Auto: clicks the chosen item. NavBridge: opens a
-#                   tile, a Settings page or row, or accepts a phone's pairing.
-#   back            Android Auto: goes back on the phone. NavBridge: back to
-#                   the menu, from a Settings page to its list, or refuses a
-#                   phone's pairing.
-# On a row opened in Settings, right and up raise its value, left and down
-# lower it.
-#
-# Commands for NavBridge itself, on any page:
-#   home                NavBridge's menu, with a phone's session still running
+# up/down change focus region, left/right move between items, select clicks,
+# and back goes back on the phone. home opens the phone's home screen.
+# Other controls:
 #   normal_mode         Android Auto's day mode, until the low beam changes
 #   night_mode          Android Auto's night mode, until the low beam changes
 #   parking_brake_on, parking_brake_off
@@ -124,7 +120,7 @@ preset_6 = "down"
 next = "next_track"
 previous = "previous_track"
 menu = "phone_home"
-clock = "home"
+clock = "phone_calendar"
 tape_direction = "play_pause"
 knob_press = "select"
 knob_left = "left"
@@ -147,11 +143,19 @@ channel = 36
 enabled = true
 # plug converts rates/channels; dmix mixes music and navigation/assistant streams.
 playback_device = 'plug:SLAVE="dmix:CARD=CODEC,DEV=0"'
-capture_device = "plughw:CARD=CODEC,DEV=0"
+# dsnoop shares the microphone: the core keeps it running from its start, as
+# the codec does not start its input once its output plays.
+capture_device = 'plug:SLAVE="dsnoop:CARD=CODEC,DEV=0"'
 
-# Native CarPlay, which the core does not start yet, and Apple's MFi
-# authentication coprocessor on the board, which signs the iPhone's challenges.
+# Wireless CarPlay, and Apple's MFi authentication coprocessor on the board,
+# which signs the iPhone's challenges. With enabled = true, while wireless mode
+# is on, a paired iPhone starts it over Bluetooth (iAP2: authentication,
+# identification), gets the hotspot's network and is sent to the car's CarPlay
+# receiver on it (TCP port 7000), where it pairs; the CarPlay session there
+# is not written yet. The car's long-term key, and the iPhones paired with it,
+# are kept in carplay-key.json beside settings.toml.
 [carplay]
+# enabled = true
 # Its I2C bus. On the NavBridge CM4 board it is on the module's SDA0/SCL0
 # (pins 82 and 80): /dev/i2c-10 with a CM4 (dtparam=i2c_vc=on) and with a
 # CM5 (dtparam=i2c_csi_dsi0=on), once i2c-dev is loaded.
@@ -160,7 +164,7 @@ mfi_bus = "/dev/i2c-10"
 # tries 0x10, then 0x11, the two its address pin can set.
 mfi_address = 0x10
 
-# The reverse camera, which the core runs while Settings' Reverse is Camera:
+# The reverse camera, which the core runs when reverse_view = "camera":
 # a USB 2.0 video grabber for an analog camera, giving YUYV or UYVY.
 [camera]
 # Left out, the first USB capture device, /dev/v4l/by-id/usb-*-video-index0,

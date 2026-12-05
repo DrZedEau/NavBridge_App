@@ -4,8 +4,363 @@ use std::{
     os::fd::{AsRawFd, FromRawFd},
 };
 
-use super::frame::*;
+use super::protocol::*;
 use super::*;
+use navbridge_common::{PdcDistances, Picture};
+
+/// PROTOCOL.md's Example, as it is there: `>` from the app, `<` from the
+/// board.
+const EXAMPLE: &str = "\
+> HELLO 1
+< OK HELLO proto=1 fw=v0.5 board=cm4 caps=pdc,clock,menu,changer,monitor
+< EVT IGN state=on
+< EVT SPEED kmh=0 rpm=800
+< EVT TEMP outside=7 coolant=85
+< EVT OBC range=420 consumption=-
+< EVT SENSORS handbrake=on reverse=off
+< EVT LIGHTS parking=on low=on high=off
+< EVT PDC state=off fl=- flc=- frc=- fr=- rl=- rlc=- rrc=- rr=-
+< EVT RGB source=nav
+< EVT CHANGER state=on play=on
+> RGB RPI
+< OK RGB source=rpi
+< EVT RGB source=rpi
+> PDC ON
+< OK PDC state=on
+< EVT PDC state=on fl=- flc=- frc=- fr=- rl=- rlc=- rrc=- rr=-
+> TIME 2026-11-26 19:45:30
+< OK TIME at=2026-11-26T19:46 wait=30
+< EVT BTN name=knob_right phase=press steps=2
+< EVT SENSORS handbrake=off reverse=on
+< EVT PDC state=asking fl=- flc=- frc=- fr=- rl=- rlc=- rrc=- rr=-
+< EVT PDC state=asking fl=255 flc=255 frc=255 fr=255 rl=62 rlc=48 rrc=51 rr=90
+< EVT CLOCK result=sent at=2026-11-26T19:46
+> MENU ON
+< OK MENU state=on
+< EVT MENU_GET section=AUDIO
+> MENU VALUE CALLS +3 dB
+< OK MENU
+> PDC MAYBE
+< ERR PDC syntax
+";
+
+/// The example's lines from the board.
+fn from_board() -> Vec<&'static str> {
+    EXAMPLE
+        .lines()
+        .filter_map(|line| line.strip_prefix("< "))
+        .collect()
+}
+
+/// The event an "EVT" line says.
+fn event_of(line: &str) -> Option<Event> {
+    match parse(line) {
+        Line::Event { topic, fields } => event(topic, &fields),
+        other => panic!("{line:?} is not an event: {other:?}"),
+    }
+}
+
+/// The PDC's answer in the example: the front sees nothing.
+const EXAMPLE_PDC: PdcDistances = PdcDistances {
+    front: [255, 255, 255, 255],
+    rear: [62, 48, 51, 90],
+};
+
+#[test]
+fn the_examples_replies_are_read() {
+    let lines = from_board();
+    let Line::Ok { command, fields } = parse(lines[0]) else {
+        panic!("{:?}", lines[0]);
+    };
+    assert_eq!(command, "HELLO");
+    assert_eq!(
+        Hello::new(&fields),
+        Hello {
+            protocol: Some(1),
+            firmware: Some("v0.5"),
+            board: Some("cm4"),
+            caps: Caps {
+                pdc: true,
+                clock: true,
+                menu: true,
+                changer: true,
+                monitor: true,
+            },
+        }
+    );
+    let replies: Vec<_> = lines
+        .iter()
+        .filter_map(|line| match parse(line) {
+            Line::Ok { command, fields } => {
+                Some((command, None, fields.get("source").or(fields.get("state"))))
+            }
+            Line::Err { command, code, .. } => Some((command, Some(code), None)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        replies,
+        [
+            ("HELLO", None, None),
+            ("RGB", None, Some("rpi")),
+            ("PDC", None, Some("on")),
+            ("TIME", None, None),
+            ("MENU", None, Some("on")),
+            ("MENU", None, None),
+            ("PDC", Some("syntax"), None),
+        ]
+    );
+    let Line::Ok { fields, .. } = parse("OK TIME at=2026-11-26T19:46 wait=30") else {
+        panic!();
+    };
+    assert_eq!(
+        (fields.get("at"), fields.get("wait")),
+        (Some("2026-11-26T19:46"), Some("30"))
+    );
+}
+
+#[test]
+fn the_examples_events_are_read() {
+    let events: Vec<_> = from_board()
+        .into_iter()
+        .filter(|line| line.starts_with("EVT "))
+        .map(event_of)
+        .collect();
+    let pdc = |state, distances| {
+        Some(Event::Pdc {
+            state: Some(state),
+            distances,
+        })
+    };
+    assert_eq!(
+        events,
+        [
+            Some(Event::Ignition(Some(Ignition::On))),
+            Some(Event::Speed {
+                kmh: Some(0),
+                rpm: Some(800)
+            }),
+            Some(Event::Temperatures {
+                outside: Some(7),
+                coolant: Some(85)
+            }),
+            Some(Event::Obc {
+                range_km: Some(420),
+                consumption_dl: None
+            }),
+            Some(Event::Sensors {
+                handbrake: Some(true),
+                reverse: Some(false)
+            }),
+            Some(Event::Lights {
+                low_beam: Some(true)
+            }),
+            pdc(PdcState::Off, None),
+            Some(Event::Picture(Some(Picture::Navigation))),
+            // The CD changer emulator's: NavBridge does not use it.
+            None,
+            Some(Event::Picture(Some(Picture::Pi))),
+            pdc(PdcState::On, None),
+            Some(Event::Button(Press {
+                button: Button::KnobRight,
+                phase: Phase::Press,
+                steps: 2
+            })),
+            Some(Event::Sensors {
+                handbrake: Some(false),
+                reverse: Some(true)
+            }),
+            pdc(PdcState::Asking, None),
+            pdc(PdcState::Asking, Some(EXAMPLE_PDC)),
+            Some(Event::Clock {
+                result: Some(ClockResult::Sent),
+                at: Some("2026-11-26T19:46".into())
+            }),
+            Some(Event::MenuGet {
+                section: "AUDIO".into()
+            }),
+        ]
+    );
+}
+
+#[test]
+fn the_menus_events_and_text_fields_are_read() {
+    assert_eq!(event_of("EVT MENU_OPEN"), Some(Event::MenuOpen));
+    // The value is text: it runs to the end of the line.
+    assert_eq!(
+        event_of("EVT MENU_SET key=CALLS value=+3 dB"),
+        Some(Event::MenuSet {
+            key: "CALLS".into(),
+            value: "+3 dB".into()
+        })
+    );
+    // The text field is the last: what follows is part of it.
+    let Line::Event { fields, .. } = parse("EVT MENU_SET value=16:9 key=FORMAT") else {
+        panic!();
+    };
+    assert_eq!(
+        (fields.get("value"), fields.get("key")),
+        (Some("16:9 key=FORMAT"), None)
+    );
+    assert_eq!(event_of("EVT MENU_SET value=16:9 key=FORMAT"), None);
+    assert_eq!(event_of("EVT MENU_SET key=CALLS"), None);
+    let Line::Err {
+        command,
+        code,
+        fields,
+    } = parse("ERR MENU range text=no such key: COLOUR")
+    else {
+        panic!();
+    };
+    assert_eq!(
+        (command, code, fields.get("text")),
+        ("MENU", "range", Some("no such key: COLOUR"))
+    );
+    // Only the fields marked text run on.
+    let Line::Event { fields, .. } = parse("EVT SPEED kmh=10 value=3 rpm=900") else {
+        panic!();
+    };
+    assert_eq!(fields.get("rpm"), Some("900"));
+}
+
+#[test]
+fn what_navbridge_does_not_know_is_skipped() {
+    // Unknown topics, and buttons NavBridge has no name for.
+    assert_eq!(event_of("EVT WIPERS state=on"), None);
+    assert_eq!(event_of("EVT CHANGER_CMD cmd=next"), None);
+    assert_eq!(event_of("EVT BTN name=telephone phase=press steps=1"), None);
+    assert_eq!(event_of("EVT BTN name=menu phase=wiggle steps=1"), None);
+    // Unknown fields, in any order, and words that are not fields.
+    assert_eq!(
+        event_of("EVT SPEED gear=3 rpm=900 stray kmh=12"),
+        Some(Event::Speed {
+            kmh: Some(12),
+            rpm: Some(900)
+        })
+    );
+    // Unknown choices, "-" and missing fields read as unknown.
+    assert_eq!(event_of("EVT IGN state=sleep"), Some(Event::Ignition(None)));
+    assert_eq!(event_of("EVT IGN state=-"), Some(Event::Ignition(None)));
+    assert_eq!(event_of("EVT RGB source=hdmi"), Some(Event::Picture(None)));
+    assert_eq!(
+        event_of("EVT SENSORS handbrake=- reverse=maybe"),
+        Some(Event::Sensors {
+            handbrake: None,
+            reverse: None
+        })
+    );
+    assert_eq!(
+        event_of("EVT TEMP outside=-12"),
+        Some(Event::Temperatures {
+            outside: Some(-12),
+            coolant: None
+        })
+    );
+    // A distance missing, or out of range, leaves them all unknown.
+    assert_eq!(
+        event_of("EVT PDC state=asking fl=1 flc=2 frc=3 fr=4 rl=5 rlc=6 rrc=7"),
+        Some(Event::Pdc {
+            state: Some(PdcState::Asking),
+            distances: None
+        })
+    );
+    assert_eq!(
+        event_of("EVT PDC state=asking fl=1 flc=2 frc=3 fr=4 rl=5 rlc=6 rrc=7 rr=256"),
+        Some(Event::Pdc {
+            state: Some(PdcState::Asking),
+            distances: None
+        })
+    );
+    // A button's steps default to one.
+    assert_eq!(
+        event_of("EVT BTN name=wheel_rt phase=hold"),
+        Some(Event::Button(Press {
+            button: Button::WheelRt,
+            phase: Phase::Hold,
+            steps: 1
+        }))
+    );
+    // Capabilities NavBridge does not know.
+    assert_eq!(
+        Caps::parse("pdc,teleport,clock"),
+        Caps {
+            pdc: true,
+            clock: true,
+            ..Caps::default()
+        }
+    );
+    assert_eq!(Caps::parse(""), Caps::default());
+}
+
+#[test]
+fn other_lines_are_told_apart() {
+    assert_eq!(parse("DBG IBUS1 RX 7323494 8004BF110329"), Line::Debug);
+    // Protocol 0's.
+    assert_eq!(
+        parse("ERROR unknown command"),
+        Line::Other("ERROR unknown command")
+    );
+    assert_eq!(
+        parse("IBUS1 RX 7323494 8004BF110329"),
+        Line::Other("IBUS1 RX 7323494 8004BF110329")
+    );
+    assert_eq!(
+        parse("VERSION NavBridge-CM4 v0.5"),
+        Line::Other("VERSION NavBridge-CM4 v0.5")
+    );
+    // Too short to be what they start as.
+    assert_eq!(parse("OK"), Line::Other("OK"));
+    assert_eq!(parse("ERR PDC"), Line::Other("ERR PDC"));
+    assert_eq!(parse("EVT"), Line::Other("EVT"));
+    // The line's end is not part of it.
+    assert_eq!(
+        event_of("EVT IGN state=off\r"),
+        Some(Event::Ignition(Some(Ignition::Off)))
+    );
+}
+
+#[test]
+fn every_button_name_is_core_tomls() {
+    for (name, button) in [
+        ("preset_1", Button::Preset1),
+        ("preset_2", Button::Preset2),
+        ("preset_3", Button::Preset3),
+        ("preset_4", Button::Preset4),
+        ("preset_5", Button::Preset5),
+        ("preset_6", Button::Preset6),
+        ("next", Button::Next),
+        ("previous", Button::Previous),
+        ("menu", Button::Menu),
+        ("clock", Button::Clock),
+        ("tape_direction", Button::TapeDirection),
+        ("knob_press", Button::KnobPress),
+        ("knob_left", Button::KnobLeft),
+        ("knob_right", Button::KnobRight),
+        ("wheel_next", Button::WheelNext),
+        ("wheel_previous", Button::WheelPrevious),
+        ("wheel_send_end", Button::WheelSendEnd),
+        ("wheel_rt", Button::WheelRt),
+    ] {
+        assert_eq!(
+            event_of(&format!("EVT BTN name={name} phase=release steps=1")),
+            Some(Event::Button(Press {
+                button,
+                phase: Phase::Release,
+                steps: 1
+            })),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn menu_values_fit_the_menu() {
+    assert_eq!(menu_text("+3 dB"), "+3 dB");
+    assert_eq!(menu_text(""), "-");
+    assert_eq!(menu_text("  "), "-");
+    assert_eq!(menu_text("52 °C"), "52 C");
+    assert_eq!(menu_text("Raspberry Pi Compute Module 4"), "Raspberry Pi C");
+}
 
 #[test]
 fn buttons_act_on_their_press_alone() {
@@ -38,134 +393,6 @@ fn buttons_act_on_their_press_alone() {
     assert!(inputs(press(Button::Clock, Phase::Press, 1), &bindings).is_empty());
 }
 
-/// What the service sent the board, waiting up to a second for it.
-fn sent_to_board(board: &mut File) -> String {
-    let mut fd = libc::pollfd {
-        fd: board.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: one pollfd, for the board side's open descriptor.
-    if unsafe { libc::poll(&mut fd, 1, 1000) } <= 0 {
-        return String::new();
-    }
-    let mut bytes = [0u8; 64];
-    let n = board.read(&mut bytes).unwrap();
-    String::from_utf8_lossy(&bytes[..n]).into()
-}
-
-fn wait_for_inputs(ibus: &IbusService, count: usize) -> Vec<ButtonInput> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut taken = Vec::new();
-    while taken.len() < count {
-        assert!(Instant::now() < deadline, "only {taken:?}");
-        taken.extend(ibus.take().inputs);
-        thread::sleep(Duration::from_millis(20));
-    }
-    taken
-}
-
-#[test]
-fn buttons_reach_the_ui_only_while_navbridges_picture_shows() {
-    let (mut board, device) = pseudo_terminal();
-    let ibus = IbusService::start(IbusConfig {
-        enabled: true,
-        device: device.display().to_string(),
-        ..IbusConfig::default()
-    });
-    wait_for(&ibus, |v| v.status == "No I-Bus traffic");
-    // Before the board says which picture shows, and while it shows the
-    // factory navigation's, the knob is the navigation's. The cluster's
-    // readings count all the same.
-    board
-        .write_all(b"IBUS1 RX 1 F0043B480582\r\nRGB NAV\r\nIBUS1 RX 2 F0043B480582\r\nIBUS1 RX 3 8004BF110329\r\n")
-        .unwrap();
-    wait_for(&ibus, |v| v.ignition == Some(Ignition::On));
-    // NavBridge's: the knob pressed, and turned two detents to the left.
-    board
-        .write_all(b"RGB RPI\r\nIBUS1 RX 4 F0043B480582\r\nIBUS1 RX 5 F0043B490284\r\n")
-        .unwrap();
-    let taken = wait_for_inputs(&ibus, 6);
-    let presses = taken
-        .iter()
-        .filter(|input| input.pressed)
-        .map(|input| input.action)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        presses,
-        [InputAction::Select, InputAction::Left, InputAction::Left]
-    );
-    // Back to the navigation's, which the board says before the press that
-    // switched it: that press is dropped, the ignition going off is not.
-    board
-        .write_all(b"RGB NAV\r\nIBUS1 RX 6 F0043B480582\r\nIBUS1 RX 7 8004BF11002A\r\n")
-        .unwrap();
-    wait_for(&ibus, |v| v.ignition == Some(Ignition::Off));
-    assert!(ibus.shutdown_due());
-    assert!(ibus.take().inputs.is_empty());
-    assert_eq!(ibus.snapshot().bad_lines, 0);
-}
-
-#[test]
-fn the_picture_is_forgotten_with_the_interface() {
-    let mut state = State {
-        picture: Some(Picture::Pi),
-        ..State::default()
-    };
-    // Reopened, the board says again which picture shows; until then, the
-    // buttons are dropped.
-    state.closed("Interface lost".into());
-    assert_eq!(state.picture, None);
-}
-
-#[test]
-fn with_the_automatic_switch_off_navbridge_sends_the_board_nothing() {
-    let (mut board, device) = pseudo_terminal();
-    let ibus = IbusService::start(IbusConfig {
-        enabled: true,
-        device: device.display().to_string(),
-        ..IbusConfig::default()
-    });
-    wait_for(&ibus, |v| v.status == "No I-Bus traffic");
-    board
-        .write_all(b"RGB RPI\r\nIBUS1 RX 1 8004BF110329\r\n")
-        .unwrap();
-    wait_for(&ibus, |v| v.ignition == Some(Ignition::On));
-    assert_eq!(sent_to_board(&mut board), "");
-}
-
-#[test]
-fn with_the_automatic_switch_on_the_board_is_asked_for_navbridges_picture_once() {
-    let (mut board, device) = pseudo_terminal();
-    let ibus = IbusService::start(IbusConfig {
-        enabled: true,
-        device: device.display().to_string(),
-        auto_switch: true,
-        ..IbusConfig::default()
-    });
-    // As soon as the port opens, one command line.
-    wait_for(&ibus, |v| v.status == "No I-Bus traffic");
-    assert_eq!(sent_to_board(&mut board), "RGB RPI\n");
-    // The board's reply makes the buttons NavBridge's.
-    board
-        .write_all(b"RGB NAV\r\nRGB RPI\r\nIBUS1 RX 1 F0043B480582\r\n")
-        .unwrap();
-    let presses: Vec<_> = wait_for_inputs(&ibus, 2)
-        .into_iter()
-        .map(|input| (input.action, input.pressed))
-        .collect();
-    assert_eq!(
-        presses,
-        [(InputAction::Select, true), (InputAction::Select, false)]
-    );
-    // Nothing more, whatever the board says next.
-    board
-        .write_all(b"RGB NAV\r\nIBUS1 RX 2 8004BF110329\r\n")
-        .unwrap();
-    wait_for(&ibus, |v| v.ignition == Some(Ignition::On));
-    assert_eq!(sent_to_board(&mut board), "");
-}
-
 #[test]
 fn the_clocks_command_is_the_local_date_and_time() {
     // SAFETY: a tm of integers, all zero until set.
@@ -175,119 +402,70 @@ fn the_clocks_command_is_the_local_date_and_time() {
     assert_eq!(clock_command(&time), "TIME 2026-11-26 09:05:03");
 }
 
-#[test]
-fn the_cars_clock_is_set_only_while_the_board_is_connected() {
-    let (mut board, device) = pseudo_terminal();
-    // Off in core.toml, there is no board to ask.
-    let off = IbusService::start(IbusConfig::default());
-    assert!(!off.set_car_clock());
-    let ibus = IbusService::start(IbusConfig {
-        enabled: true,
-        device: device.display().to_string(),
-        ..IbusConfig::default()
-    });
-    wait_for(&ibus, |v| v.interface);
-    assert_eq!(sent_to_board(&mut board), "", "nothing until asked");
-    // Asked, one line with the time as it is when it goes.
-    assert!(ibus.set_car_clock());
-    let sent = sent_to_board(&mut board);
-    let line = sent
-        .strip_suffix('\n')
-        .unwrap_or_else(|| panic!("{sent:?}"));
-    let time = line
-        .strip_prefix("TIME ")
-        .unwrap_or_else(|| panic!("{line:?}"));
-    let shape = time
-        .chars()
-        .map(|c| if c.is_ascii_digit() { '9' } else { c })
-        .collect::<String>();
-    assert_eq!(shape, "9999-99-99 99:99:99");
-    // The board's replies are neither frames nor damaged lines.
-    board
-        .write_all(b"TIME OK\r\nERROR unknown command\r\nIBUS1 RX 2 8004BF110329\r\n")
-        .unwrap();
-    wait_for(&ibus, |v| v.ignition == Some(Ignition::On));
-    assert_eq!(ibus.snapshot().bad_lines, 0);
-    // Once is once.
-    assert_eq!(sent_to_board(&mut board), "");
-    // Unplugged, the board is not asked.
-    drop(board);
-    wait_for(&ibus, |v| !v.interface);
-    assert!(!ibus.set_car_clock());
-}
-
-/// A frame's line on the car's I-Bus, its length and checksum worked out.
-fn car_line(source: u8, destination: u8, message: &[u8]) -> String {
-    let mut bytes = vec![source, (message.len() + 2) as u8, destination];
-    bytes.extend_from_slice(message);
-    bytes.push(bytes.iter().fold(0, |sum, byte| sum ^ byte));
-    let hex: String = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
-    format!("IBUS1 RX 1 {hex}")
-}
-
-/// The PDC's answer: rear left 45, rear centre 60 and 80, rear right and the
-/// front corners seeing nothing, front centre left 120.
-const PDC_ANSWER: [u8; 11] = [0xA0, 0x00, 45, 0xFF, 60, 80, 0xFF, 0xFF, 120, 0xFF, 0x01];
-const PDC_DISTANCES: PdcDistances = PdcDistances {
-    front: [0xFF, 120, 0xFF, 0xFF],
-    rear: [45, 60, 80, 0xFF],
-};
-
-#[test]
-fn the_pdcs_answer_gives_its_sensors_left_to_right() {
-    assert_eq!(
-        read(&car_line(0x60, 0x3F, &PDC_ANSWER)),
-        Some(Reading::Pdc(PDC_DISTANCES))
-    );
-    // Too short, or from another module, it is not one.
-    assert_eq!(read(&car_line(0x60, 0x3F, &PDC_ANSWER[..9])), None);
-    assert_eq!(read(&car_line(0x68, 0x3F, &PDC_ANSWER)), None);
-}
-
-#[test]
-fn the_board_is_told_whether_to_ask_the_pdc_and_the_core_only_reads() {
-    let (mut board, device) = pseudo_terminal();
-    let ibus = IbusService::start(IbusConfig {
-        enabled: true,
-        device: device.display().to_string(),
-        ..IbusConfig::default()
-    });
-    wait_for(&ibus, |v| v.interface);
-    // Another view: the board, which starts without asking the PDC, is told
-    // nothing.
-    assert_eq!(sent_to_board(&mut board), "");
-    // The PDC's view: one command, whatever the gear, as the board asks the
-    // PDC in reverse itself.
-    ibus.set_pdc(true);
-    assert_eq!(sent_to_board(&mut board), "PDC ON\n");
-    board
-        .write_all(b"PDC ON\r\nIBUS1 RX 6 800ABF130111000000004670\r\n")
-        .unwrap();
-    wait_for(&ibus, |v| v.reverse == Some(true));
-    assert_eq!(sent_to_board(&mut board), "", "no frame of the core's own");
-    // The PDC's answers, as the board hears them, show; the board's reply is
-    // no damaged line.
-    board
-        .write_all(format!("{}\r\n", car_line(0x60, 0x3F, &PDC_ANSWER)).as_bytes())
-        .unwrap();
-    wait_for(&ibus, |v| v.pdc == Some(PDC_DISTANCES));
-    assert_eq!(ibus.snapshot().bad_lines, 0);
-    // Another view again: told once.
-    ibus.set_pdc(false);
-    assert_eq!(sent_to_board(&mut board), "PDC OFF\n");
-    assert_eq!(sent_to_board(&mut board), "");
-}
-
-#[test]
-fn the_pdcs_distances_go_stale_without_an_answer() {
-    let start = Instant::now();
+/// A state with a session open.
+fn connected_state() -> State {
     let mut state = State::default();
-    state.frame(None, start);
-    assert!(state.frame(Some(Reading::Pdc(PDC_DISTANCES)), start));
-    assert!(!state.frame(Some(Reading::Pdc(PDC_DISTANCES)), start));
-    assert_eq!(state.snapshot(start).pdc, Some(PDC_DISTANCES));
-    state.frame(None, start + PDC_EXPIRY);
-    assert_eq!(state.snapshot(start + PDC_EXPIRY).pdc, None);
+    state.connected(Caps::default());
+    state
+}
+
+#[test]
+fn readings_follow_the_board_and_hold_until_it_says_otherwise() {
+    let now = Instant::now();
+    let mut state = connected_state();
+    assert_eq!(state.snapshot().status, "Connected");
+    assert!(state.snapshot().interface);
+    for line in from_board() {
+        if let Line::Event { topic, fields } = parse(line) {
+            if let Some(event) = event(topic, &fields) {
+                state.reading(&event, now);
+            }
+        }
+    }
+    let v = state.snapshot();
+    assert_eq!(v.ignition, Some(Ignition::On));
+    assert_eq!((v.speed_kmh, v.rpm), (Some(0), Some(800)));
+    assert_eq!((v.outside_c, v.coolant_c), (Some(7), Some(85)));
+    assert_eq!((v.range_km, v.consumption_dl), (Some(420), None));
+    assert_eq!(
+        (v.handbrake, v.reverse, v.low_beam),
+        (Some(false), Some(true), Some(true))
+    );
+    assert_eq!(v.pdc, Some(EXAMPLE_PDC));
+    assert_eq!(v.picture, Some(Picture::Pi));
+    // The same again changes nothing; a new value does.
+    let speed = |kmh| Event::Speed {
+        kmh: Some(kmh),
+        rpm: Some(800),
+    };
+    assert!(!state.reading(&speed(0), now));
+    assert!(state.reading(&speed(4), now));
+    // Out of reverse: the board stops asking, and the distances go.
+    state.reading(
+        &Event::Pdc {
+            state: Some(PdcState::On),
+            distances: None,
+        },
+        now,
+    );
+    assert_eq!(state.snapshot().pdc, None);
+    // With the ignition off, the engine is not running, whatever the
+    // cluster last said.
+    state.reading(&Event::Ignition(Some(Ignition::Off)), now);
+    assert_eq!(
+        (state.snapshot().speed_kmh, state.snapshot().rpm),
+        (None, None)
+    );
+    assert_eq!(state.snapshot().coolant_c, Some(85));
+    // Losing the interface forgets the car at once, but not the counts.
+    state.events = 20;
+    state.bad_lines = 1;
+    state.closed("Interface lost".into());
+    let v = state.snapshot();
+    assert_eq!(v.status, "Interface lost");
+    assert!(!v.interface);
+    assert_eq!((v.ignition, v.coolant_c, v.picture), (None, None, None));
+    assert_eq!((v.events, v.bad_lines), (20, 1));
 }
 
 #[test]
@@ -296,133 +474,22 @@ fn the_ignition_off_starts_the_shutdown_delay_and_coming_back_ends_it() {
     let at = |seconds: u64| start + Duration::from_secs(seconds);
     let mut state = State {
         shutdown_delay: Some(Duration::from_secs(10)),
-        ..State::default()
+        ..connected_state()
     };
-    state.frame(Some(Reading::Ignition(Ignition::On)), at(0));
+    let ignition = |position| Event::Ignition(Some(position));
+    state.reading(&ignition(Ignition::On), at(0));
     assert_eq!(state.ignition_off_at, None);
-    state.frame(Some(Reading::Ignition(Ignition::Off)), at(1));
-    // Repeated, it still counts from the first.
-    state.frame(Some(Reading::Ignition(Ignition::Off)), at(3));
+    state.reading(&ignition(Ignition::Off), at(1));
+    // Said again, as after a second HELLO, it still counts from the first.
+    state.reading(&ignition(Ignition::Off), at(3));
     assert_eq!(state.ignition_off_at, Some(at(1)));
-    // The bus falling quiet or the interface going away changes nothing.
+    // Unknown, or the interface going away, changes nothing.
+    state.reading(&Event::Ignition(None), at(4));
     state.closed("Interface lost".into());
     assert_eq!(state.ignition_off_at, Some(at(1)));
     // Position 1, as for the radio, is not off.
-    state.frame(Some(Reading::Ignition(Ignition::Accessory)), at(4));
+    state.reading(&ignition(Ignition::Accessory), at(5));
     assert_eq!(state.ignition_off_at, None);
-}
-
-#[test]
-fn the_shutdown_is_due_once_the_ignition_has_stayed_off() {
-    let (mut board, device) = pseudo_terminal();
-    let ibus = IbusService::start(IbusConfig {
-        enabled: true,
-        device: device.display().to_string(),
-        shutdown_delay_s: 0,
-        ..IbusConfig::default()
-    });
-    wait_for(&ibus, |v| v.status == "No I-Bus traffic");
-    assert!(!ibus.shutdown_due());
-    // The cluster: ignition off, then back on for an engine restart.
-    board.write_all(b"IBUS1 RX 1 8004BF11002A\r\n").unwrap();
-    wait_for(&ibus, |v| v.ignition == Some(Ignition::Off));
-    assert!(ibus.shutdown_due());
-    board.write_all(b"IBUS1 RX 2 8004BF110329\r\n").unwrap();
-    wait_for(&ibus, |v| v.ignition == Some(Ignition::On));
-    assert!(!ibus.shutdown_due());
-    // With shutdown off in core.toml, never.
-    let (mut board, device) = pseudo_terminal();
-    let kept_on = IbusService::start(IbusConfig {
-        enabled: true,
-        device: device.display().to_string(),
-        shutdown: false,
-        shutdown_delay_s: 0,
-        ..IbusConfig::default()
-    });
-    wait_for(&kept_on, |v| v.status == "No I-Bus traffic");
-    board.write_all(b"IBUS1 RX 1 8004BF11002A\r\n").unwrap();
-    wait_for(&kept_on, |v| v.ignition == Some(Ignition::Off));
-    assert!(!kept_on.shutdown_due());
-}
-
-#[test]
-fn readings_follow_the_bus_and_expire() {
-    let start = Instant::now();
-    let at = |seconds: u64| start + Duration::from_secs(seconds);
-    let mut state = State::default();
-    assert_eq!(state.snapshot(start).status, "No I-Bus traffic");
-    state.frame(Some(Reading::Speed { kmh: 50, rpm: 1500 }), start);
-    let temperatures = Reading::Temperatures {
-        outside: 12,
-        coolant: 85,
-    };
-    assert!(state.frame(Some(temperatures), start));
-    assert!(!state.frame(Some(temperatures), start), "unchanged");
-    state.frame(Some(Reading::Range(Some(473))), start);
-    assert!(state.frame(Some(Reading::Consumption(Some(132))), start));
-    assert!(
-        !state.frame(Some(Reading::Consumption(Some(132))), start),
-        "unchanged"
-    );
-    assert_eq!(state.snapshot(start).handbrake, None, "not reported yet");
-    let in_reverse = Reading::Sensors {
-        handbrake: true,
-        reverse: true,
-    };
-    assert!(state.frame(Some(in_reverse), start));
-    assert!(!state.frame(Some(in_reverse), start), "unchanged");
-    assert!(state.frame(Some(Reading::LowBeam(true)), start));
-    let v = state.snapshot(at(1));
-    assert_eq!(v.status, "Receiving");
-    assert_eq!((v.speed_kmh, v.rpm), (Some(50), Some(1500)));
-    assert_eq!((v.outside_c, v.coolant_c), (Some(12), Some(85)));
-    assert_eq!(
-        (v.range_km, v.consumption_dl, v.ignition, v.frames),
-        (Some(473), Some(132), None, 9)
-    );
-    assert_eq!(
-        (v.handbrake, v.reverse, v.low_beam),
-        (Some(true), Some(true), Some(true))
-    );
-
-    // Other frames keep the bus alive: a speed not sent again goes stale,
-    // while temperatures and the on-board computer's values stay.
-    state.frame(None, at(9));
-    state.frame(Some(Reading::Ignition(Ignition::On)), at(11));
-    let v = state.snapshot(at(11));
-    assert_eq!((v.speed_kmh, v.rpm), (None, None));
-    assert_eq!((v.coolant_c, v.range_km), (Some(85), Some(473)));
-    assert_eq!(v.ignition, Some(Ignition::On));
-    assert_eq!(
-        (v.handbrake, v.reverse),
-        (Some(true), Some(true)),
-        "until the cluster says otherwise"
-    );
-    assert_eq!(
-        v.low_beam,
-        Some(true),
-        "until the light module says otherwise"
-    );
-    // A fresh speed shows while the ignition is on, not once it is off.
-    state.frame(Some(Reading::Speed { kmh: 0, rpm: 800 }), at(12));
-    assert_eq!(state.snapshot(at(12)).rpm, Some(800));
-    state.frame(Some(Reading::Ignition(Ignition::Off)), at(13));
-    assert_eq!(state.snapshot(at(13)).rpm, None);
-
-    // A quiet bus: the car is asleep, and nothing is current.
-    let v = state.snapshot(at(24));
-    assert_eq!(v.status, "No I-Bus traffic");
-    assert_eq!((v.ignition, v.coolant_c, v.frames), (None, None, 13));
-    assert_eq!((v.range_km, v.consumption_dl), (None, None));
-    assert_eq!((v.handbrake, v.reverse, v.low_beam), (None, None, None));
-    assert!(v.interface, "the interface is still open");
-    // Losing the interface forgets the car at once, but not the counts.
-    state.bad_lines += 1;
-    state.closed("Interface not connected".into());
-    let v = state.snapshot(at(13));
-    assert_eq!(v.status, "Interface not connected");
-    assert_eq!((v.coolant_c, v.frames, v.bad_lines), (None, 13, 1));
-    assert!(!v.interface);
 }
 
 /// A pseudo-terminal, standing in for the board: its controlling side,
@@ -449,6 +516,47 @@ fn pseudo_terminal() -> (File, PathBuf) {
     (board, device)
 }
 
+/// Whether the service has sent the board something, waiting up to `limit`.
+/// Until the service opens the device, the board's side reads as hung up,
+/// with nothing to read.
+fn readable(board: &File, limit: Duration) -> bool {
+    let mut fd = libc::pollfd {
+        fd: board.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one pollfd, for the board side's open descriptor.
+    let ready = unsafe { libc::poll(&mut fd, 1, limit.as_millis() as libc::c_int) };
+    ready > 0 && fd.revents & libc::POLLIN != 0
+}
+
+/// The lines the service sent the board, waiting up to 2 seconds for
+/// `count` of them.
+fn sent_to_board(board: &mut File, count: usize) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut text = String::new();
+    while text.matches('\n').count() < count {
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "only {text:?}");
+        if readable(board, left) {
+            let mut bytes = [0u8; 256];
+            let n = board.read(&mut bytes).unwrap();
+            text.push_str(&String::from_utf8_lossy(&bytes[..n]));
+        } else {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    text.lines().map(str::to_owned).collect()
+}
+
+fn nothing_sent_to_board(board: &mut File) {
+    if readable(board, Duration::from_millis(300)) {
+        let mut bytes = [0u8; 256];
+        let n = board.read(&mut bytes).unwrap();
+        panic!("sent {:?}", String::from_utf8_lossy(&bytes[..n]));
+    }
+}
+
 fn wait_for(ibus: &IbusService, done: impl Fn(&VehicleSnapshot) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !done(&ibus.snapshot()) {
@@ -457,42 +565,327 @@ fn wait_for(ibus: &IbusService, done: impl Fn(&VehicleSnapshot) -> bool) {
     }
 }
 
+fn wait_for_heard(ibus: &IbusService, done: impl Fn(&Heard) -> bool) -> Heard {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut heard = Heard::default();
+    while !done(&heard) {
+        assert!(Instant::now() < deadline, "only {heard:?}");
+        let more = ibus.take();
+        heard.inputs.extend(more.inputs);
+        heard.menu.extend(more.menu);
+        heard.changed |= more.changed;
+        thread::sleep(Duration::from_millis(20));
+    }
+    heard
+}
+
+/// The service, on a board that says "HELLO" opens a session with `caps`.
+fn start_on_board(config: IbusConfig, caps: &str) -> (File, IbusService) {
+    let (mut board, device) = pseudo_terminal();
+    let ibus = IbusService::start(IbusConfig {
+        enabled: true,
+        device: device.display().to_string(),
+        ..config
+    });
+    assert_eq!(sent_to_board(&mut board, 1), ["HELLO 1"]);
+    assert_eq!(ibus.snapshot().status, WAITING);
+    board
+        .write_all(format!("OK HELLO proto=1 fw=v0.5 board=cm4 caps={caps}\n").as_bytes())
+        .unwrap();
+    wait_for(&ibus, |v| v.interface);
+    (board, ibus)
+}
+
 #[test]
-fn the_interface_is_read_line_by_line_and_its_loss_noticed() {
+fn a_session_starts_with_hello_and_then_navbridges_settings() {
+    let (mut board, device) = pseudo_terminal();
+    let ibus = IbusService::start(IbusConfig {
+        enabled: true,
+        device: device.display().to_string(),
+        auto_switch: true,
+        ..IbusConfig::default()
+    });
+    // The reverse view is the PDC, before the port opens.
+    ibus.set_pdc(true);
+    assert_eq!(sent_to_board(&mut board, 1), ["HELLO 1"]);
+    // Nothing more until the board replies, as from a protocol 0 firmware.
+    nothing_sent_to_board(&mut board);
+    assert!(!ibus.snapshot().interface);
+    assert!(!ibus.set_car_clock());
+    board
+        .write_all(
+            b"OK HELLO proto=1 fw=v0.5 board=cm4 caps=pdc,clock,menu,changer,monitor,warp\r\n",
+        )
+        .unwrap();
+    assert_eq!(
+        sent_to_board(&mut board, 3),
+        ["PDC ON", "MENU ON", "RGB RPI"]
+    );
+    // Then the board's state topics, which the snapshot shows at once.
+    for line in [
+        "OK PDC state=on",
+        "OK MENU state=on",
+        "EVT IGN state=on",
+        "EVT RGB source=nav",
+        "OK RGB source=rpi",
+        "EVT RGB source=rpi",
+    ] {
+        board.write_all(format!("{line}\n").as_bytes()).unwrap();
+    }
+    wait_for(&ibus, |v| v.picture == Some(Picture::Pi));
+    let v = ibus.snapshot();
+    assert_eq!(v.status, "Connected");
+    assert_eq!(
+        (v.ignition, v.events, v.bad_lines),
+        (Some(Ignition::On), 3, 0)
+    );
+    assert!(ibus.take().changed);
+    nothing_sent_to_board(&mut board);
+}
+
+#[test]
+fn without_a_capability_its_commands_are_not_sent() {
+    let (mut board, ibus) = start_on_board(IbusConfig::default(), "changer");
+    ibus.set_pdc(true);
+    ibus.menu_value("CALLS", "+3 dB");
+    assert!(!ibus.set_car_clock());
+    nothing_sent_to_board(&mut board);
+}
+
+#[test]
+fn a_firmware_from_before_protocol_1_is_too_old() {
+    let (mut board, device) = pseudo_terminal();
+    let ibus = IbusService::start(IbusConfig {
+        enabled: true,
+        device: device.display().to_string(),
+        auto_switch: true,
+        ..IbusConfig::default()
+    });
+    ibus.set_pdc(true);
+    assert_eq!(sent_to_board(&mut board, 1), ["HELLO 1"]);
+    // Its frames, its reply, and the picture as it said it.
+    board
+        .write_all(b"IBUS1 RX 1 8004BF110329\r\nERROR unknown command\r\nRGB NAV\r\nIBUS1 RX 2 8004BF11002A\r\n")
+        .unwrap();
+    wait_for(&ibus, |v| v.status == TOO_OLD);
+    let v = ibus.snapshot();
+    assert!(!v.interface);
+    assert_eq!((v.ignition, v.events, v.bad_lines), (None, 0, 0));
+    // Nothing more is asked of it, and the ignition it reports is not read.
+    nothing_sent_to_board(&mut board);
+    assert!(!ibus.set_car_clock());
+    assert!(!ibus.shutdown_due());
+}
+
+#[test]
+fn a_firmware_speaking_another_protocol_says_which() {
     let (mut board, device) = pseudo_terminal();
     let ibus = IbusService::start(IbusConfig {
         enabled: true,
         device: device.display().to_string(),
         ..IbusConfig::default()
     });
-    // Open, and set to pass bytes through as they come.
-    wait_for(&ibus, |v| v.status == "No I-Bus traffic");
-    // The board's own message, a damaged frame, and frames, one of them
-    // split across writes.
+    assert_eq!(sent_to_board(&mut board, 1), ["HELLO 1"]);
+    board.write_all(b"ERR HELLO version proto=2\n").unwrap();
+    wait_for(&ibus, |v| v.status == "MCU firmware speaks protocol 2");
+    nothing_sent_to_board(&mut board);
+}
+
+#[test]
+fn buttons_reach_the_ui_through_core_tomls_bindings() {
+    let (mut board, ibus) = start_on_board(IbusConfig::default(), "menu");
+    assert_eq!(sent_to_board(&mut board, 1), ["MENU ON"]);
+    // The knob pressed, held and let go; turned two detents to the left; a
+    // button NavBridge does not know, and one with nothing to do.
     board
-        .write_all(b"IBUS ready\r\nIBUS1 RX 1 8004BF110328\r\nIBUS1 RX 2 8004BF110329\r\nIBUS1 RX 3 8005BF18")
+        .write_all(
+            b"OK MENU state=on\n\
+              EVT BTN name=knob_press phase=press steps=1\n\
+              EVT BTN name=knob_press phase=hold steps=1\n\
+              EVT BTN name=knob_press phase=release steps=1\n\
+              EVT BTN name=telephone phase=press steps=1\n\
+              EVT BTN name=knob_left phase=press steps=2\n",
+        )
+        .unwrap();
+    let heard = wait_for_heard(&ibus, |heard| heard.inputs.len() == 6);
+    let presses = heard
+        .inputs
+        .iter()
+        .filter(|input| input.pressed)
+        .map(|input| input.action)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        presses,
+        [InputAction::Select, InputAction::Left, InputAction::Left]
+    );
+    assert!(!heard.changed, "a button is not a reading");
+    assert_eq!(ibus.snapshot().bad_lines, 0);
+}
+
+#[test]
+fn the_menu_asks_and_navbridge_answers() {
+    let (mut board, ibus) = start_on_board(IbusConfig::default(), "menu");
+    assert_eq!(sent_to_board(&mut board, 1), ["MENU ON"]);
+    board
+        .write_all(
+            b"OK MENU state=on\n\
+              EVT MENU_OPEN\n\
+              EVT MENU_GET section=AUDIO\n\
+              EVT MENU_SET key=CALLS value=+4 dB\n",
+        )
+        .unwrap();
+    let heard = wait_for_heard(&ibus, |heard| heard.menu.len() == 3);
+    assert_eq!(
+        heard.menu,
+        [
+            MenuRequest::Open,
+            MenuRequest::Get {
+                section: "AUDIO".into()
+            },
+            MenuRequest::Set {
+                key: "CALLS".into(),
+                value: "+4 dB".into()
+            },
+        ]
+    );
+    ibus.menu_value("CALLS", "+4 dB");
+    ibus.menu_value("MIC", "");
+    assert_eq!(
+        sent_to_board(&mut board, 2),
+        ["MENU VALUE CALLS +4 dB", "MENU VALUE MIC -"]
+    );
+    // A phone asks for the car's own screen.
+    ibus.show_navigation();
+    assert_eq!(sent_to_board(&mut board, 1), ["RGB NAV"]);
+    // A value the board refuses is logged, and nothing is out of step.
+    board
+        .write_all(b"OK MENU\nERR MENU range\nEVT IGN state=acc\n")
+        .unwrap();
+    wait_for(&ibus, |v| v.ignition == Some(Ignition::Accessory));
+    assert_eq!(ibus.snapshot().bad_lines, 0);
+}
+
+#[test]
+fn the_cars_clock_is_set_only_while_the_board_can() {
+    // Off in core.toml, there is no board to ask.
+    let off = IbusService::start(IbusConfig::default());
+    assert!(!off.set_car_clock());
+    let (mut board, ibus) = start_on_board(IbusConfig::default(), "clock");
+    nothing_sent_to_board(&mut board);
+    // Asked, one line with the time as it is when it goes.
+    assert!(ibus.set_car_clock());
+    let sent = sent_to_board(&mut board, 1);
+    let time = sent[0]
+        .strip_prefix("TIME ")
+        .unwrap_or_else(|| panic!("{sent:?}"));
+    let shape = time
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '9' } else { c })
+        .collect::<String>();
+    assert_eq!(shape, "9999-99-99 99:99:99");
+    // The board's reply, then its event: logged.
+    board
+        .write_all(b"OK TIME at=2026-11-26T19:46 wait=30\nEVT CLOCK result=busy at=2026-11-26T19:46\nEVT IGN state=on\n")
+        .unwrap();
+    wait_for(&ibus, |v| v.ignition == Some(Ignition::On));
+    assert_eq!(ibus.snapshot().bad_lines, 0);
+    // Once is once.
+    nothing_sent_to_board(&mut board);
+    // Unplugged, the board is not asked.
+    drop(board);
+    wait_for(&ibus, |v| !v.interface);
+    assert!(!ibus.set_car_clock());
+}
+
+#[test]
+fn the_board_is_told_whether_to_ask_the_pdc() {
+    let (mut board, ibus) = start_on_board(IbusConfig::default(), "pdc");
+    // Another view: the board, which starts each session without asking the
+    // PDC, is told nothing.
+    nothing_sent_to_board(&mut board);
+    ibus.set_pdc(true);
+    assert_eq!(sent_to_board(&mut board, 1), ["PDC ON"]);
+    // In reverse, the board asks the PDC, and its distances show.
+    board
+        .write_all(
+            b"OK PDC state=on\n\
+              EVT SENSORS handbrake=off reverse=on\n\
+              EVT PDC state=asking fl=255 flc=255 frc=255 fr=255 rl=62 rlc=48 rrc=51 rr=90\n",
+        )
+        .unwrap();
+    wait_for(&ibus, |v| v.pdc == Some(EXAMPLE_PDC));
+    assert_eq!(ibus.snapshot().reverse, Some(true));
+    // The same choice again: nothing more.
+    ibus.set_pdc(true);
+    nothing_sent_to_board(&mut board);
+    // Another view again: told once.
+    ibus.set_pdc(false);
+    assert_eq!(sent_to_board(&mut board, 1), ["PDC OFF"]);
+    nothing_sent_to_board(&mut board);
+}
+
+#[test]
+fn the_shutdown_is_due_once_the_ignition_has_stayed_off() {
+    let (mut board, ibus) = start_on_board(
+        IbusConfig {
+            shutdown_delay_s: 0,
+            ..IbusConfig::default()
+        },
+        "",
+    );
+    assert!(!ibus.shutdown_due());
+    // Ignition off, then back on for an engine restart.
+    board.write_all(b"EVT IGN state=off\n").unwrap();
+    wait_for(&ibus, |v| v.ignition == Some(Ignition::Off));
+    assert!(ibus.shutdown_due());
+    board.write_all(b"EVT IGN state=on\n").unwrap();
+    wait_for(&ibus, |v| v.ignition == Some(Ignition::On));
+    assert!(!ibus.shutdown_due());
+    // With shutdown off in core.toml, never.
+    let (mut board, kept_on) = start_on_board(
+        IbusConfig {
+            shutdown: false,
+            shutdown_delay_s: 0,
+            ..IbusConfig::default()
+        },
+        "",
+    );
+    board.write_all(b"EVT IGN state=off\n").unwrap();
+    wait_for(&kept_on, |v| v.ignition == Some(Ignition::Off));
+    assert!(!kept_on.shutdown_due());
+}
+
+#[test]
+fn the_interface_is_read_line_by_line_and_its_loss_noticed() {
+    let (mut board, ibus) = start_on_board(IbusConfig::default(), "monitor");
+    // Debug lines, a line too long to be the board's, and events, one of
+    // them split across writes.
+    board
+        .write_all(b"DBG IBUS1 RX 1 8004BF110329\r\nEVT IGN state=on\r\nEVT SPEED kmh=1")
         .unwrap();
     board
-        .write_all(b"3C1E00\r\nIBUS1 RX 4 8005BF19F65A8F\r\n")
+        .write_all(b"20 rpm=3000\r\nEVT TEMP outside=-10 coolant=90\r\n")
         .unwrap();
     wait_for(&ibus, |v| v.coolant_c.is_some());
+    board.write_all(&[b'x'; MAX_LINE + 1]).unwrap();
+    board.write_all(b"\nEVT IGN state=on\n").unwrap();
+    wait_for(&ibus, |v| v.events == 4);
     let v = ibus.snapshot();
-    assert_eq!(
-        (v.status.as_str(), v.frames, v.bad_lines),
-        ("Receiving", 3, 1)
-    );
+    assert_eq!((v.status.as_str(), v.bad_lines), ("Connected", 1));
     assert_eq!(v.ignition, Some(Ignition::On));
     assert_eq!((v.speed_kmh, v.rpm), (Some(120), Some(3000)));
     assert_eq!((v.outside_c, v.coolant_c), (Some(-10), Some(90)));
     // New readings call for a snapshot at once; the same ones again do not.
     assert!(ibus.take().changed);
-    board.write_all(b"IBUS1 RX 5 8005BF183C1E00\r\n").unwrap();
-    wait_for(&ibus, |v| v.frames == 4);
+    board.write_all(b"EVT SPEED kmh=120 rpm=3000\n").unwrap();
+    wait_for(&ibus, |v| v.events == 5);
     assert_eq!(ibus.take(), Heard::default());
-    // Unplugged: what the car said no longer holds.
+    // Unplugged: what the board said no longer holds.
     drop(board);
-    wait_for(&ibus, |v| v.status != "Receiving" && v.ignition.is_none());
-    assert_eq!(ibus.snapshot().frames, 4);
+    wait_for(&ibus, |v| {
+        v.status == "Interface lost" && v.ignition.is_none()
+    });
+    assert_eq!(ibus.snapshot().events, 5);
 }
 
 #[test]
@@ -510,274 +903,13 @@ fn a_missing_or_disabled_interface_says_so() {
     assert_eq!(off.snapshot().status, "Off in core.toml");
 }
 
-/// Reads the real interface for a few seconds and prints what it heard.
+/// Talks with the real board for a few seconds and prints what it said.
 #[test]
-#[ignore = "requires the I-Bus interface"]
+#[ignore = "requires the carrier board"]
 fn live_ibus_interface() {
     let ibus = IbusService::start(IbusConfig::default());
     thread::sleep(Duration::from_secs(6));
     let vehicle = ibus.snapshot();
     println!("{vehicle:#?}");
-    assert!(vehicle.frames > 0, "no I-Bus frames: {}", vehicle.status);
-}
-
-fn read(line: &str) -> Option<Reading> {
-    decode(&parse_line(line).unwrap().unwrap())
-}
-
-#[test]
-fn the_board_monitor_and_steering_wheel_buttons_are_decoded() {
-    // A frame's line, its checksum worked out.
-    let pressed = |bytes: &[u8]| {
-        let sum = bytes.iter().fold(0, |sum, byte| sum ^ byte);
-        let hex: String = bytes
-            .iter()
-            .chain([&sum])
-            .map(|b| format!("{b:02X}"))
-            .collect();
-        button(&parse_line(&format!("IBUS1 RX 1 {hex}")).unwrap().unwrap())
-    };
-    let tap = |button| {
-        Some(Press {
-            button,
-            phase: Phase::Press,
-            steps: 1,
-        })
-    };
-    // As the carrier board's firmware knows them.
-    let panel = |to: u8, code: u8| [0xF0, 0x04, to, 0x48, code];
-    for (frame, expected) in [
-        (panel(0x68, 0x11), Button::Preset1),
-        (panel(0x68, 0x01), Button::Preset2),
-        (panel(0x68, 0x12), Button::Preset3),
-        (panel(0x68, 0x02), Button::Preset4),
-        (panel(0x68, 0x13), Button::Preset5),
-        (panel(0x68, 0x03), Button::Preset6),
-        (panel(0x68, 0x00), Button::Next),
-        (panel(0x68, 0x10), Button::Previous),
-        (panel(0xFF, 0x34), Button::Menu),
-        (panel(0xFF, 0x07), Button::Clock),
-        (panel(0x68, 0x14), Button::TapeDirection),
-        (panel(0x3B, 0x05), Button::KnobPress),
-        ([0x50, 0x04, 0x68, 0x3B, 0x01], Button::WheelNext),
-        ([0x50, 0x04, 0x68, 0x3B, 0x08], Button::WheelPrevious),
-        ([0x50, 0x04, 0xC8, 0x3B, 0x80], Button::WheelSendEnd),
-        ([0x50, 0x04, 0xFF, 0x3B, 0x40], Button::WheelRt),
-    ] {
-        assert_eq!(pressed(&frame), tap(expected), "{frame:02X?}");
-    }
-    // As heard in the car, checksum included.
-    let line = |hex: &str| button(&parse_line(&format!("IBUS1 RX 1 {hex}")).unwrap().unwrap());
-    assert_eq!(line("F004684814C0"), tap(Button::TapeDirection));
-    assert_eq!(line("F004FF480744"), tap(Button::Clock));
-    // The buttons that switch the picture are none of NavBridge's: telephone,
-    // AM, FM, TONE, MODE, RADIO, and the SELECT and INFO soft keys.
-    for code in [0x08, 0x21, 0x31, 0x04, 0x23, 0x30] {
-        assert_eq!(pressed(&panel(0x68, code)), None, "{code:02X}");
-    }
-    assert_eq!(pressed(&[0xF0, 0x05, 0xFF, 0x47, 0x00, 0x0F]), None);
-    assert_eq!(pressed(&[0xF0, 0x05, 0xFF, 0x47, 0x00, 0x38]), None);
-    // Held and released, by their bits.
-    let phase = |frame: &[u8]| pressed(frame).map(|p| (p.button, p.phase));
-    assert_eq!(
-        phase(&panel(0x3B, 0x45)),
-        Some((Button::KnobPress, Phase::Hold))
-    );
-    assert_eq!(
-        phase(&panel(0x3B, 0x85)),
-        Some((Button::KnobPress, Phase::Release))
-    );
-    assert_eq!(
-        phase(&[0x50, 0x04, 0x68, 0x3B, 0x11]),
-        Some((Button::WheelNext, Phase::Hold))
-    );
-    assert_eq!(
-        phase(&[0x50, 0x04, 0x68, 0x3B, 0x21]),
-        Some((Button::WheelNext, Phase::Release))
-    );
-    // The knob, in detents either way.
-    let knob = |turn: u8| pressed(&[0xF0, 0x04, 0x3B, 0x49, turn]).map(|p| (p.button, p.steps));
-    assert_eq!(knob(0x81), Some((Button::KnobRight, 1)));
-    assert_eq!(knob(0x83), Some((Button::KnobRight, 3)));
-    assert_eq!(knob(0x02), Some((Button::KnobLeft, 2)));
-    // The cluster, and buttons NavBridge does not know, are not buttons.
-    assert_eq!(pressed(&[0x80, 0x04, 0xBF, 0x11, 0x03]), None);
-    assert_eq!(pressed(&panel(0x68, 0x24)), None);
-}
-
-#[test]
-fn frames_heard_in_the_car_are_read() {
-    // The cluster reports position 2, every 2 seconds.
-    let ignition = parse_line("IBUS1 RX 7323494 8004BF110329")
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        ignition,
-        Frame {
-            source: 0x80,
-            destination: 0xBF,
-            message: vec![0x11, 0x03]
-        }
-    );
-    assert_eq!(decode(&ignition), Some(Reading::Ignition(Ignition::On)));
-    // The navigation unit and the radio: valid, but not the cluster's.
-    for line in [
-        "IBUS1 RX 7322469 3B03F001C9",
-        "IBUS1 RX 7322493 F0043B0230FD",
-        "IBUS1 RX 7322949 680B7FA81340000000001208FD",
-        "IBUS1 RX 7323507 3B0580410902F4",
-    ] {
-        let frame = parse_line(line).unwrap().unwrap();
-        assert_eq!(decode(&frame), None, "{line}");
-    }
-}
-
-#[test]
-fn the_clusters_readings_are_decoded() {
-    // 0x3C x 2 km/h, 0x1E x 100 rpm.
-    assert_eq!(
-        read("IBUS1 RX 1 8005BF183C1E00"),
-        Some(Reading::Speed {
-            kmh: 120,
-            rpm: 3000
-        })
-    );
-    // -10 °C outside on a cold start, the engine already at 90 °C.
-    assert_eq!(
-        read("IBUS1 RX 2 8005bf19f65a8f"),
-        Some(Reading::Temperatures {
-            outside: -10,
-            coolant: 90
-        })
-    );
-    // The on-board computer's range and consumption, as heard in the car.
-    assert_eq!(
-        read("IBUS1 RX 3 8009FF2406002034373344"),
-        Some(Reading::Range(Some(473)))
-    );
-    assert_eq!(
-        read("IBUS1 RX 3 8009FF24040031332E3248"),
-        Some(Reading::Consumption(Some(132)))
-    );
-    // As other clusters show them, and what is not a value in km or L/100.
-    assert_eq!(tenths(b"  70", "KM"), Some(700));
-    assert_eq!(tenths(b"123 KM ", "KM"), Some(1230));
-    assert_eq!(tenths(b"12.3 L/100", "L/100"), Some(123));
-    assert_eq!(tenths(b"----", "KM"), None);
-    assert_eq!(tenths(b"  45 MLS", "KM"), None);
-    assert_eq!(tenths(b"18.6 MPG", "L/100"), None);
-    assert_eq!(tenths(b"", "KM"), None);
-    // Handbrake on, brake pads worn, engine running, no gear: a manual
-    // gearbox out of reverse.
-    assert_eq!(
-        read("IBUS1 RX 4 800ABF1305010000000086A4"),
-        Some(Reading::Sensors {
-            handbrake: true,
-            reverse: false
-        })
-    );
-    assert_eq!(
-        read("IBUS1 RX 5 800ABF1304010000000086A5"),
-        Some(Reading::Sensors {
-            handbrake: false,
-            reverse: false
-        })
-    );
-    // An automatic one: in reverse with the handbrake on, then in park.
-    assert_eq!(
-        read("IBUS1 RX 6 800ABF130111000000004670"),
-        Some(Reading::Sensors {
-            handbrake: true,
-            reverse: true
-        })
-    );
-    assert_eq!(
-        read("IBUS1 RX 7 800ABF1302B00000000047D3"),
-        Some(Reading::Sensors {
-            handbrake: false,
-            reverse: false
-        })
-    );
-    // The early three-byte status, in neutral.
-    assert_eq!(
-        read("IBUS1 RX 8 8006BF130171005A"),
-        Some(Reading::Sensors {
-            handbrake: true,
-            reverse: false
-        })
-    );
-    // The light module: parking lights and low beam, parking lights
-    // alone, everything off.
-    assert_eq!(
-        read("IBUS1 RX 6 D008BF5B03000000013E"),
-        Some(Reading::LowBeam(true))
-    );
-    assert_eq!(
-        read("IBUS1 RX 7 D008BF5B01000000013C"),
-        Some(Reading::LowBeam(false))
-    );
-    assert_eq!(
-        read("IBUS1 RX 8 D008BF5B00000000013D"),
-        Some(Reading::LowBeam(false))
-    );
-    assert_eq!(ignition(0x00), Ignition::Off);
-    assert_eq!(ignition(0x01), Ignition::Accessory);
-    assert_eq!(ignition(0x03), Ignition::On);
-    assert_eq!(ignition(0x07), Ignition::Starting);
-    // The same message id from another module is not the cluster's speed.
-    let other = Frame {
-        source: 0x3B,
-        destination: 0xBF,
-        message: vec![0x18, 0x3C, 0x1E],
-    };
-    assert_eq!(decode(&other), None);
-    // Nor the light module's message id from another module.
-    let other = Frame {
-        source: 0x80,
-        destination: 0xBF,
-        message: vec![0x5B, 0x03],
-    };
-    assert_eq!(decode(&other), None);
-}
-
-#[test]
-fn damaged_frames_are_errors_and_other_lines_are_skipped() {
-    for damaged in [
-        "IBUS1 RX 1 8004BF110328", // checksum
-        "IBUS1 RX 1 8005BF110329", // length
-        "IBUS1 RX 1 8004BF11032",  // half a byte
-        "IBUS1 RX 1 8004BF11032G", // not hex
-        "IBUS1 RX 1 +F04BF110329", // a sign is not hex either
-        "IBUS1 RX 1 8002BF3D",     // too short
-        "IBUS1 RX later 8004BF110329",
-    ] {
-        assert!(parse_line(damaged).is_err(), "{damaged}");
-    }
-    for other in [
-        "",
-        "IBUS ready",
-        "IBUS1 TX 1 8004BF110329",
-        "IBUS1 RX 1 8004BF110329 extra",
-        "CAN1 RX 1 8004BF110329",
-    ] {
-        assert_eq!(parse_line(other), Ok(None), "{other}");
-    }
-}
-
-#[test]
-fn the_board_says_which_picture_shows() {
-    assert_eq!(picture("RGB RPI"), Some(Picture::Pi));
-    assert_eq!(picture("RGB NAV\r"), Some(Picture::Navigation));
-    for other in [
-        "",
-        "RGB",
-        "RGB TV",
-        "RGB RPI NAV",
-        "rgb rpi",
-        "IBUS1 RX 1 8004BF110329",
-    ] {
-        assert_eq!(picture(other), None, "{other}");
-    }
-    // They are no frames, nor damaged ones.
-    assert_eq!(parse_line("RGB RPI"), Ok(None));
+    assert!(vehicle.interface, "no session: {}", vehicle.status);
 }

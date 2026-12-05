@@ -83,7 +83,7 @@ pub fn discovery(
             vc.set_margin_height(0);
             vc.set_dpi(config.projection.dpi);
             // H.264 goes unnamed, as before H.265 was offered.
-            if config.projection.codec == VideoCodec::H265 {
+            if config.video_codec == VideoCodec::H265 {
                 vc.set_video_codec_type(codec::H265);
             }
             av.video_configs.push(vc);

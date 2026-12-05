@@ -1,5 +1,5 @@
 use super::transport::deliver;
-use navbridge_common::UsbDeviceInfo;
+use crate::services::carplay::usb::APPLE_VENDOR;
 use rusb::{
     Context, Device, DeviceHandle, Direction, Recipient, RequestType, TransferType, UsbContext,
 };
@@ -20,6 +20,15 @@ pub struct Transport {
     reader: Option<JoinHandle<()>>,
     output: u8,
     pub info: UsbDeviceInfo,
+}
+/// The phone, as the log names it when it connects.
+#[derive(Debug, Clone)]
+pub struct UsbDeviceInfo {
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub speed: String,
+    pub manufacturer: String,
+    pub product: String,
 }
 /// Phone-like devices that cannot become an Android accessory, by bus and
 /// address. They are skipped until replugged, which assigns a new address.
@@ -44,18 +53,34 @@ fn phone<T: UsbContext>(d: &Device<T>) -> bool {
     let Ok(desc) = d.device_descriptor() else {
         return false;
     };
-    if accessory(desc.vendor_id(), desc.product_id()) {
+    phone_like(desc.vendor_id(), desc.product_id(), || {
+        let mut interfaces = Vec::new();
+        if let Ok(config) = d.config_descriptor(0) {
+            for interface in config.interfaces() {
+                for alt in interface.descriptors() {
+                    interfaces.push((alt.class_code(), alt.sub_class_code(), alt.protocol_code()));
+                }
+            }
+        }
+        interfaces
+    })
+}
+/// A device worth switching to accessory mode: one already in it, or one with a
+/// file-transfer (MTP/PTP) or ADB interface, as `interfaces` lists them (class,
+/// subclass, protocol). Apple's devices show a PTP interface too, but they are
+/// CarPlay's, so they are never opened here.
+fn phone_like(vid: u16, pid: u16, interfaces: impl FnOnce() -> Vec<(u8, u8, u8)>) -> bool {
+    if vid == APPLE_VENDOR {
+        return false;
+    }
+    if accessory(vid, pid) {
         return true;
     }
-    let Ok(config) = d.config_descriptor(0) else {
-        return false;
-    };
-    config.interfaces().any(|i| {
-        i.descriptors().any(|a| {
-            a.class_code() == 6 && a.sub_class_code() == 1
-                || a.class_code() == 255 && a.sub_class_code() == 0x42 && a.protocol_code() == 1
+    interfaces()
+        .into_iter()
+        .any(|(class, sub_class, protocol)| {
+            class == 6 && sub_class == 1 || class == 255 && sub_class == 0x42 && protocol == 1
         })
-    })
 }
 fn info(d: &Device<Context>) -> Result<UsbDeviceInfo, String> {
     let desc = d.device_descriptor().map_err(|e| e.to_string())?;
@@ -63,8 +88,6 @@ fn info(d: &Device<Context>) -> Result<UsbDeviceInfo, String> {
     Ok(UsbDeviceInfo {
         vendor_id: desc.vendor_id(),
         product_id: desc.product_id(),
-        bus: d.bus_number(),
-        address: d.address(),
         speed: format!("{:?}", d.speed()),
         manufacturer: h.read_manufacturer_string_ascii(&desc).unwrap_or_default(),
         product: h.read_product_string_ascii(&desc).unwrap_or_default(),
@@ -351,7 +374,19 @@ mod tests {
         assert!(!accessory(0x18d1, 0x2d02));
         assert!(!accessory(0x08bb, 0x2912));
     }
-    /// One discovery pass over fake devices: "iphone" does not speak AOA,
+    #[test]
+    fn iphones_are_left_to_carplay() {
+        let ptp = || vec![(6, 1, 1)];
+        // Android phones, by their file-transfer or ADB interface, or in accessory mode.
+        assert!(phone_like(0x18d1, 0x4ee1, ptp));
+        assert!(phone_like(0x04e8, 0x6860, || vec![(255, 0x42, 1)]));
+        assert!(phone_like(0x18d1, 0x2d01, Vec::new));
+        // An iPhone shows a PTP interface too.
+        assert!(!phone_like(APPLE_VENDOR, 0x12a8, ptp));
+        // The board's audio codec.
+        assert!(!phone_like(0x08bb, 0x2912, || vec![(1, 1, 0), (1, 2, 0)]));
+    }
+    /// One discovery pass over fake devices: "camera" does not speak AOA,
     /// "stuck" speaks AOA but never re-enumerates, anything else connects.
     fn pass(
         present: &[((u8, u8), &'static str)],
@@ -365,7 +400,7 @@ mod tests {
         first_connected(candidates, rejected, |name| {
             tried.push(name);
             match name {
-                "iphone" => Err(Failure::Unusable("no AOA".into())),
+                "camera" => Err(Failure::Unusable("no AOA".into())),
                 "stuck" => Err(Failure::Retry("no re-enumeration".into())),
                 _ => Ok(name),
             }
@@ -374,31 +409,31 @@ mod tests {
     #[test]
     fn a_failing_device_does_not_hide_a_phone_behind_it() {
         let (mut rejected, mut tried) = (HashSet::new(), Vec::new());
-        let present = [((1, 5), "iphone"), ((1, 6), "stuck"), ((3, 2), "pixel")];
+        let present = [((1, 5), "camera"), ((1, 6), "stuck"), ((3, 2), "pixel")];
         assert_eq!(pass(&present, &mut rejected, &mut tried), Ok(Some("pixel")));
-        assert_eq!(tried, ["iphone", "stuck", "pixel"]);
+        assert_eq!(tried, ["camera", "stuck", "pixel"]);
     }
     #[test]
     fn unusable_devices_wait_for_a_replug_while_setup_failures_retry() {
         let (mut rejected, mut tried) = (HashSet::new(), Vec::new());
-        let both = [((1, 5), "iphone"), ((1, 6), "stuck")];
+        let both = [((1, 5), "camera"), ((1, 6), "stuck")];
         assert_eq!(
             pass(&both, &mut rejected, &mut tried),
-            Err("iphone ignored until replugged: no AOA; stuck: no re-enumeration".into())
+            Err("camera ignored until replugged: no AOA; stuck: no re-enumeration".into())
         );
-        // Still plugged in, the iPhone is neither probed nor reported again.
+        // Still plugged in, the camera is neither probed nor reported again.
         assert_eq!(
-            pass(&[((1, 5), "iphone")], &mut rejected, &mut tried),
+            pass(&[((1, 5), "camera")], &mut rejected, &mut tried),
             Ok(None)
         );
         assert_eq!(
             pass(&both, &mut rejected, &mut tried),
             Err("stuck: no re-enumeration".into())
         );
-        assert_eq!(tried, ["iphone", "stuck", "stuck"]);
+        assert_eq!(tried, ["camera", "stuck", "stuck"]);
         // Unplugged devices are forgotten; replugged, they are probed again.
         assert_eq!(pass(&[], &mut rejected, &mut tried), Ok(None));
-        assert!(pass(&[((1, 9), "iphone")], &mut rejected, &mut tried).is_err());
-        assert_eq!(tried.last(), Some(&"iphone"));
+        assert!(pass(&[((1, 9), "camera")], &mut rejected, &mut tried).is_err());
+        assert_eq!(tried.last(), Some(&"camera"));
     }
 }

@@ -1,6 +1,5 @@
-//! Choices made in Settings that survive a restart, kept together in one
-//! file. Each service changes only its own, and the others stay as they were.
-use navbridge_common::{AspectRatio, CarModel, ReverseView, Theme, VideoCodec};
+//! File-backed projection, audio, wireless and vehicle preferences.
+use navbridge_common::{AspectRatio, CarModel, CodecChoice, ReverseView, Theme};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -18,7 +17,7 @@ pub struct Saved {
     pub wireless_android_auto: bool,
     /// The projection's DPI and codec, instead of core.toml's.
     pub dpi: Option<u32>,
-    pub video_codec: Option<VideoCodec>,
+    pub video_codec: Option<CodecChoice>,
     /// The codec's output volume and microphone gain, in percent of their range.
     pub volume: Option<u8>,
     pub microphone: Option<u8>,
@@ -48,14 +47,42 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Reads the file at `path`, once: from then on, the choices are kept
-    /// here, and each change writes the file again.
-    pub fn new(path: impl Into<PathBuf>) -> Self {
+    /// Older installations may have no state file until the first change.
+    /// An explicitly selected file must exist.
+    pub fn load(configured: Option<&Path>) -> io::Result<Self> {
+        let path = configured.unwrap_or_else(|| Path::new(PATH));
+        let saved = match fs::read_to_string(path) {
+            Ok(raw) => toml::from_str(&raw).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{}: {error}", path.display()),
+                )
+            })?,
+            Err(error) if configured.is_none() && error.kind() == io::ErrorKind::NotFound => {
+                Saved::default()
+            }
+            Err(error) => {
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!("{}: {error}", path.display()),
+                ))
+            }
+        };
+        Ok(Self {
+            path: path.into(),
+            saved: Mutex::new(saved),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
-        let saved = read(&path);
+        if path.exists() {
+            return Self::load(Some(&path)).unwrap();
+        }
         Self {
             path,
-            saved: Mutex::new(saved),
+            saved: Mutex::new(Saved::default()),
         }
     }
 
@@ -112,13 +139,6 @@ impl<T> Unsaved<T> {
     }
 }
 
-fn read(path: &Path) -> Saved {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| toml::from_str(&raw).ok())
-        .unwrap_or_default()
-}
-
 /// Written beside, then renamed, so that a power cut leaves the old file or
 /// the new one.
 fn write(path: &Path, saved: &Saved) -> io::Result<()> {
@@ -133,6 +153,17 @@ fn write(path: &Path, saved: &Saved) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shipped_preferences_load_and_leave_projection_geometry_to_its_config_files() {
+        let saved: Saved = toml::from_str(include_str!("../../../config/settings.toml")).unwrap();
+        assert_eq!(saved.reverse_view, ReverseView::Pdc);
+        assert!(saved.auto_switch);
+        assert_eq!(
+            (saved.aspect_ratio, saved.dpi, saved.video_codec),
+            (None, None, None)
+        );
+    }
 
     #[test]
     fn a_level_is_kept_once_it_has_settled() {
@@ -163,7 +194,7 @@ mod tests {
         assert_eq!(settings.saved(), Saved::default());
         settings.update(|saved| saved.wireless_android_auto = true);
         settings.update(|saved| saved.dpi = Some(140));
-        settings.update(|saved| saved.video_codec = Some(VideoCodec::H265));
+        settings.update(|saved| saved.video_codec = Some(CodecChoice::Auto));
         settings.update(|saved| saved.volume = Some(70));
         settings.update(|saved| saved.theme = Theme::Blue);
         settings.update(|saved| saved.auto_switch = true);
@@ -177,7 +208,7 @@ mod tests {
             Saved {
                 wireless_android_auto: true,
                 dpi: Some(140),
-                video_codec: Some(VideoCodec::H265),
+                video_codec: Some(CodecChoice::Auto),
                 volume: Some(70),
                 microphone: None,
                 call_volume_db: 6,
@@ -195,7 +226,7 @@ mod tests {
         assert!(file.contains("theme = \"blue\""));
         assert!(file.contains("reverse_view = \"pdc\""));
         assert!(file.contains("car_model = \"e39\""));
-        assert!(file.contains("video_codec = \"h265\""));
+        assert!(file.contains("video_codec = \"auto\""));
         assert!(file.contains("aspect_ratio = \"4:3\""));
         // A change to what was already chosen leaves the file as it is.
         fs::remove_file(&path).unwrap();
@@ -223,6 +254,13 @@ mod tests {
         assert_eq!(saved.car_model, CarModel::Default);
         assert_eq!(saved.aspect_ratio, None);
         assert_eq!(saved.default_phone, None);
+        // A codec chosen before Auto was one still reads.
+        fs::write(&path, "video_codec = \"h265\"\n").unwrap();
+        let saved = Settings::new(&path).saved();
+        assert_eq!(saved.video_codec, Some(CodecChoice::H265));
+        // A body type, for a car the list has no model of.
+        fs::write(&path, "car_model = \"suv\"\n").unwrap();
+        assert_eq!(Settings::new(&path).saved().car_model, CarModel::Suv);
         fs::remove_dir_all(dir).unwrap();
     }
 }

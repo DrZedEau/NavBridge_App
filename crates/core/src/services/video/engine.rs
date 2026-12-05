@@ -108,6 +108,7 @@ impl DecoderEngine {
         );
         let codec = self.codec;
         self.hardware.retain(|&(decodes, _)| decodes != codec);
+        self.info.software_only(codec);
         let config = std::mem::take(&mut self.last_config);
         self.reset()?;
         self.codec_config.clone_from(&config);
@@ -152,6 +153,9 @@ impl DecoderEngine {
         let codec = self.codec;
         self.hardware
             .retain(|&entry| entry != (codec, Hardware::Drm));
+        if !self.hardware.iter().any(|&(decodes, _)| decodes == codec) {
+            self.info.software_only(codec);
+        }
         self.on_hardware = None;
         let name = self.decoder.codec().map(|c| c.name().to_owned());
         show_decoder(&self.info, name.as_deref().unwrap_or_default(), false);

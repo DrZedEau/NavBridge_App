@@ -150,7 +150,7 @@ pub fn colors(format: &PixFormat) -> (Range, Space) {
     (range, space)
 }
 
-/// A field order's name, for the log and the System page.
+/// A field order's name, for the log.
 pub fn field_name(field: u32) -> &'static str {
     match field {
         v4l2::FIELD_NONE => "progressive",

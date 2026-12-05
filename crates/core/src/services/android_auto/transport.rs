@@ -1,7 +1,6 @@
 //! The link to the phone: USB accessory mode, or TCP. All carry the same
 //! Android Auto bytes, and all wake the session thread after each read.
 use super::{tcp, usb};
-use navbridge_common::UsbDeviceInfo;
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -25,14 +24,6 @@ impl Transport {
             Self::Usb(_) => "USB",
             Self::Wifi(_) => "Wi-Fi",
             Self::Tcp(_) => "TCP",
-        }
-    }
-
-    /// The USB device, which the System page shows.
-    pub fn usb(&self) -> Option<&UsbDeviceInfo> {
-        match self {
-            Self::Usb(usb) => Some(&usb.info),
-            Self::Wifi(_) | Self::Tcp(_) => None,
         }
     }
 

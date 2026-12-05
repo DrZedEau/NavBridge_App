@@ -7,12 +7,25 @@ use std::{
         fd::{AsFd, BorrowedFd},
         unix::net::UnixStream,
     },
-    sync::mpsc::{self, Receiver, SendError, Sender},
+    sync::{
+        mpsc::{self, Receiver, SendError, Sender},
+        Arc,
+    },
 };
 
+/// Clones send to the same receiver, as two services showing one view do.
 pub struct EventSender<T> {
     events: Sender<T>,
-    wake: UnixStream,
+    wake: Arc<UnixStream>,
+}
+
+impl<T> Clone for EventSender<T> {
+    fn clone(&self) -> Self {
+        Self {
+            events: self.events.clone(),
+            wake: Arc::clone(&self.wake),
+        }
+    }
 }
 
 pub struct EventReceiver<T> {
@@ -26,7 +39,10 @@ pub fn channel<T>() -> io::Result<(EventSender<T>, EventReceiver<T>)> {
     woken.set_nonblocking(true)?;
     let (events, receiver) = mpsc::channel();
     Ok((
-        EventSender { events, wake },
+        EventSender {
+            events,
+            wake: Arc::new(wake),
+        },
         EventReceiver {
             events: receiver,
             woken,
@@ -38,7 +54,7 @@ impl<T> EventSender<T> {
     pub fn send(&self, event: T) -> Result<(), SendError<T>> {
         self.events.send(event)?;
         // A full socket is already readable, so a failed write loses nothing.
-        let _ = (&self.wake).write(&[1]);
+        let _ = (&*self.wake).write(&[1]);
         Ok(())
     }
 }

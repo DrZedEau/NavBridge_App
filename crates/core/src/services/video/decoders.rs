@@ -1,8 +1,9 @@
 //! Choosing and opening a decoder: the board's hardware ones, FFmpeg's DRM
-//! hwaccel, or FFmpeg's software one, and how the System page names it.
+//! hwaccel, or FFmpeg's software one, and how the log names it.
 
 use std::ffi::CStr;
 use std::sync::atomic::Ordering;
+use std::sync::{Mutex, PoisonError};
 use std::{fmt, ptr};
 
 use super::DecoderInfo;
@@ -73,22 +74,13 @@ pub(super) fn open_decoder(
         if decodes != codec {
             continue;
         }
-        let found = match kind {
-            Hardware::Decoder(name) => ffmpeg::decoder::find_by_name(name),
-            Hardware::Drm => ffmpeg::decoder::find(codec_id(codec)).filter(|&c| has_drm_hwaccel(c)),
-        };
-        let Some(found) = found else {
+        let Some(found) = find_hardware(codec, kind) else {
             info!(decoder = %kind, ?codec, "hardware video decoder not in this FFmpeg");
             missing.push((decodes, kind));
             continue;
         };
-        // A missing device is expected on boards without one: say so once,
-        // without FFmpeg's own error lines.
-        let level = ffmpeg::util::log::get_level().unwrap_or(ffmpeg::util::log::Level::Info);
-        ffmpeg::util::log::set_level(ffmpeg::util::log::Level::Quiet);
-        let result = open_codec(found, kind == Hardware::Drm);
-        ffmpeg::util::log::set_level(level);
-        match result {
+        // A missing device is expected on boards without one: say so once.
+        match open_quietly(found, kind) {
             Ok(decoder) => {
                 opened = Some((decoder, found, Some(kind)));
                 break;
@@ -115,7 +107,47 @@ pub(super) fn open_decoder(
     Ok((decoder, on_hardware))
 }
 
-/// Names the decoder in use for the System page.
+/// FFmpeg's decoder for a hardware decoder of `codec`, if this FFmpeg has it.
+fn find_hardware(codec: VideoCodec, kind: Hardware) -> Option<ffmpeg::Codec> {
+    match kind {
+        Hardware::Decoder(name) => ffmpeg::decoder::find_by_name(name),
+        Hardware::Drm => ffmpeg::decoder::find(codec_id(codec)).filter(|&c| has_drm_hwaccel(c)),
+    }
+}
+
+/// Opens a hardware decoder without FFmpeg's own error lines, as a board
+/// without the device fails as expected. FFmpeg's log level is global: one
+/// thread at a time lowers it.
+fn open_quietly(
+    found: ffmpeg::Codec,
+    kind: Hardware,
+) -> Result<ffmpeg::decoder::Video, ffmpeg::Error> {
+    static QUIET: Mutex<()> = Mutex::new(());
+    let _quiet = QUIET.lock().unwrap_or_else(PoisonError::into_inner);
+    let level = ffmpeg::util::log::get_level().unwrap_or(ffmpeg::util::log::Level::Info);
+    ffmpeg::util::log::set_level(ffmpeg::util::log::Level::Quiet);
+    let result = open_codec(found, kind == Hardware::Drm);
+    ffmpeg::util::log::set_level(level);
+    result
+}
+
+/// The codecs of the `hardware` decoders that open on this board, in their
+/// order: those Auto can ask the phone for. A DRM hwaccel that opens but does
+/// not start, on a board with DRM but not the codec's hardware, is found out
+/// only as it decodes.
+pub(super) fn hardware_codecs(hardware: &[(VideoCodec, Hardware)]) -> Vec<VideoCodec> {
+    let mut codecs = Vec::new();
+    for &(codec, kind) in hardware {
+        let opens =
+            find_hardware(codec, kind).is_some_and(|found| open_quietly(found, kind).is_ok());
+        if opens && !codecs.contains(&codec) {
+            codecs.push(codec);
+        }
+    }
+    codecs
+}
+
+/// Names the decoder in use, for the log and the snapshot.
 pub(super) fn show_decoder(info: &DecoderInfo, name: &str, hardware: bool) {
     // SAFETY: av_version_info returns a static string.
     let version = unsafe { CStr::from_ptr(ffmpeg::ffi::av_version_info()) }.to_string_lossy();

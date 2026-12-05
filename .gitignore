@@ -5,3 +5,5 @@
 /work/
 # Editor swap files
 *.swp
+# The car's CarPlay key, which a run from this tree keeps beside settings.toml
+/config/carplay-key.json

@@ -74,7 +74,7 @@ Installed layout:
 
 Systemd units are installed in `/etc/systemd/system/` with the invoking account as `User` and its primary group as `Group`, including when invoked through sudo. Direct root logins are rejected. Hardware groups are assigned through the services.
 
-The installer also adds `/etc/polkit-1/rules.d/50-navbridge-wifi.rules`, which lets that account switch the Wi-Fi between the wireless Android Auto hotspot and the home network through NetworkManager, and `51-navbridge-power.rules`, which lets it shut the Pi down once the car's ignition stays off. On a Pi, chrony replaces systemd-timesyncd and sets the clock from the GNSS receiver, through GPSD, as well as from the network when there is one: `/etc/chrony/conf.d/navbridge-gnss.conf`, and GPSD runs from boot (`GPSD_OPTIONS="-n"` in `/etc/default/gpsd`). `chronyc sources` shows whether `GPS` sets the clock. Settings that survive a restart (wireless mode, the projection's DPI and video codec, the audio codec's volume and microphone gain, the call volume, the theme, the aspect ratio, the default phone, the automatic switch and the reverse view) are kept in `/var/lib/navbridge`.
+The installer also adds `/etc/polkit-1/rules.d/50-navbridge-wifi.rules`, which lets that account switch the Wi-Fi between the wireless Android Auto hotspot and the home network through NetworkManager, and `51-navbridge-power.rules`, which lets it shut the Pi down once the car's ignition stays off. On a Pi, chrony replaces systemd-timesyncd and sets the clock from the GNSS receiver, through GPSD, as well as from the network when there is one: `/etc/chrony/conf.d/navbridge-gnss.conf`, and GPSD runs from boot (`GPSD_OPTIONS="-n"` in `/etc/default/gpsd`). `chronyc sources` shows whether `GPS` sets the clock. The preferences (wireless mode, the projection's DPI and video codec, the audio codec's volume and microphone gain, the call volume, the theme, the aspect ratio, the default phone, the automatic switch and the reverse view) are in `/var/lib/navbridge/settings.toml`: edit it and restart the core. The display has no settings screen; the CD changer menu also writes the file.
 
 Existing config under `/opt/navbridge/config` is preserved. For upgrades from the previous layout, existing `/etc/navbridge/*.toml` files are copied into the new directory if it has no corresponding file. Future edits belong under `/opt/navbridge/config`. Both core and frontend socket paths must be `/run/navbridge/core.sock`. Previous installed binaries and units are saved under `/var/backups/navbridge/`.
 
@@ -103,7 +103,7 @@ systemctl status navbridge-core navbridge-ui
 journalctl -u navbridge-core -u navbridge-ui -f
 ```
 
-On a 4:3 panel of 320x240, choose 4:3 with Aspect ratio in Settings; to start in that shape before Settings has chosen one, set `width = 320` in `/opt/navbridge/config/frontend.toml`. Dry runs do not install or activate anything. `--no-start` enables the app for next boot without restarting existing app processes; GPSD's socket is still enabled immediately. Stop manually launched apps before starting services. Optional Slint display settings belong in `/opt/navbridge/config/display.env`.
+For a 320x240 panel, set `width = 320` in `/opt/navbridge/config/frontend.toml` or `aspect_ratio = "4:3"` in settings.toml. Dry runs do not install or activate anything. `--no-start` enables the app for next boot without restarting existing app processes; GPSD's socket is still enabled immediately. Stop manually launched apps before starting services. Optional Slint display settings belong in `/opt/navbridge/config/display.env`.
 
 To restore the tty1 login console:
 
@@ -117,11 +117,13 @@ Package installation requires internet access. A full clean-OS install and reboo
 ## Android Auto
 
 Connect the Android phone directly to the Pi USB host port using a data cable.
-iPhone CarPlay is not present in this release. Wireless Android Auto is switched
-on from Settings, or at every start by adding `--wireless` to the
-core's `ExecStart` (`sudo systemctl edit navbridge-core`); phones pair over
-Bluetooth, with a code shown on screen, then connect over NavBridge's 5 GHz
-hotspot. Configure `[projection]` and `[android_auto]`
+iPhone CarPlay is not present in this release. Turn on the CD changer menu's
+Wireless, Enable, or set `wireless_android_auto = true` in
+`/var/lib/navbridge/settings.toml`, for paired phones to reconnect through
+the hotspot. Pair new phones with the menu's Pair phone, or from a terminal
+with `bluetoothctl`.
+Set `reverse_view` to `"camera"`, `"pdc"` or `"none"` in the same file.
+Restart the services after editing configuration. Configure `[projection]` and `[android_auto]`
 in core.toml; unknown settings stop
 the core with an error. Music, navigation and assistant audio use the USB codec.
 A paired phone's calls play on the car's speakers and microphone over Bluetooth

@@ -6,7 +6,6 @@ mod ipc;
 mod pdc;
 mod projection;
 mod render;
-mod settings_page;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -17,16 +16,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
-use crate::actions::{
-    answer_pairing, core_hello, handle_key_event, swipe_system, tap_back, tap_pair, tap_setting,
-    tap_settings_page, tap_tile,
-};
+use crate::actions::{apply_snapshot, core_hello, handle_key_event};
 use crate::config::{KeyboardConfig, UiConfig};
 use crate::input::KeyMap;
 use crate::ipc::IpcEvent;
 use crate::projection::{refresh_camera, refresh_projection, touch_projection};
-use crate::render::{menu_clock, render_state};
-use crate::state::{Commands, Screen, UiState, VideoSettings};
+use crate::render::render_state;
+use crate::state::UiState;
 use navbridge_common::{
     camera_frame_path, video_frame_path, ProjectionEvent, ServerEvent, MEDIA_HEIGHT, MEDIA_WIDTH,
     UI_HEIGHT, UI_WIDTH,
@@ -68,7 +64,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let ui = AppWindow::new()?;
     ui.window().set_fullscreen(ui_config.fullscreen);
-    ui.set_double_size(ui_config.scale > 1);
     // Another car model's drawing for the PDC's page; the built-in one if it
     // cannot be read.
     if let Some(path) = &ui_config.pdc_car {
@@ -90,27 +85,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }));
     render_state(&ui, &state.borrow());
 
-    // The menu's clock, checked every second and redrawn when the minute
-    // changes; blank while the Pi's clock is not synchronized, and shown
-    // within a second once it is.
-    ui.set_clock(menu_clock().into());
-    let clock = slint::Timer::default();
-    {
-        let weak = ui.as_weak();
-        clock.start(
-            slint::TimerMode::Repeated,
-            std::time::Duration::from_secs(1),
-            move || {
-                if let Some(ui) = weak.upgrade() {
-                    let now = menu_clock();
-                    if ui.get_clock() != now.as_str() {
-                        ui.set_clock(now.into());
-                    }
-                }
-            },
-        );
-    }
-
     let weak = ui.as_weak();
     let (command_tx, event_rx) = ipc::spawn(
         ui_config.socket_path.clone(),
@@ -124,11 +98,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let state = Rc::clone(&state);
         let keymap = Rc::clone(&keymap);
         let command_tx = command_tx.clone();
-        let weak = ui.as_weak();
         ui.on_key_event(move |text, pressed, repeat| {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
             let text = text.to_string();
             let Some(action) = keymap.action_for(&text) else {
                 return;
@@ -138,48 +108,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             // no keys for them, so none acts twice.
             let mut state = state.borrow_mut();
             handle_key_event(&mut state, action, pressed, repeat, &command_tx);
-            render_state(&ui, &state);
         });
     }
 
-    // Taps, from a touchscreen or the mouse: each changes the state much as
-    // its key would, then the window is redrawn.
-    {
-        let tapped = {
-            let state = Rc::clone(&state);
-            let commands = command_tx.clone();
-            let weak = ui.as_weak();
-            Rc::new(move |act: &dyn Fn(&mut UiState, &Commands)| {
-                let Some(ui) = weak.upgrade() else {
-                    return;
-                };
-                let mut state = state.borrow_mut();
-                act(&mut state, &commands);
-                render_state(&ui, &state);
-            })
-        };
-        let t = Rc::clone(&tapped);
-        ui.on_tile_tapped(move |index| {
-            t(&|state, commands| tap_tile(state, index as usize, commands))
-        });
-        let t = Rc::clone(&tapped);
-        ui.on_back_tapped(move || t(&|state, commands| tap_back(state, commands)));
-        let t = Rc::clone(&tapped);
-        ui.on_settings_page_tapped(move |index| {
-            t(&|state, commands| tap_settings_page(state, index as usize, commands))
-        });
-        let t = Rc::clone(&tapped);
-        ui.on_setting_tapped(move |index, half| {
-            t(&|state, commands| tap_setting(state, index as usize, half, commands))
-        });
-        let t = Rc::clone(&tapped);
-        ui.on_pair_tapped(move || t(&|state, commands| tap_pair(state, commands)));
-        let t = Rc::clone(&tapped);
-        ui.on_system_swiped(move |delta| t(&|state, _| swipe_system(state, delta)));
-        ui.on_pairing_answered(move |accept| {
-            tapped(&|state, commands| answer_pairing(state, accept, commands))
-        });
-    }
     // Touches on the projection go to the phone; the window stays as it is.
     {
         let state = Rc::clone(&state);
@@ -208,8 +139,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     IpcEvent::Disconnected(reason) => {
                         tracing::debug!(%reason, "core offline");
                         state.disconnect_projection();
-                        ui.set_video_active(false);
-                        ui.set_projection_frame(Image::default());
                     }
                     IpcEvent::Server(ServerEvent::Hello {
                         ui_width,
@@ -230,46 +159,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             tracing::warn!("core media geometry mismatch");
                             state.core_connected = false;
                         } else {
-                            state.video = Some(VideoSettings {
-                                width: media_width,
-                                height: media_height,
-                            });
                             core_hello(&mut state, aspect_ratio, &commands);
                         }
                     }
                     IpcEvent::Server(ServerEvent::Snapshot { snapshot }) => {
-                        let was_connected = state.snapshot.projection.phone_connected;
-                        let now_connected = snapshot.projection.phone_connected;
-                        state.snapshot = *snapshot;
-
-                        // Snapshot transition is a safety net for a UI that was
-                        // started/reconnected after the real-time event occurred.
-                        if now_connected && !was_connected && !state.projection_hidden_by_phone {
-                            state.screen = Screen::Phone;
-                        } else if was_connected && !now_connected {
-                            state.projection_hidden_by_phone = false;
-                            if state.screen == Screen::Phone {
-                                state.screen = Screen::Menu;
-                            }
-                        }
+                        apply_snapshot(&mut state, *snapshot, &commands);
                     }
                     IpcEvent::Server(ServerEvent::ProjectionEvent { event }) => match event {
                         ProjectionEvent::PhoneConnected => {
-                            state.projection_hidden_by_phone = false;
-                            state.screen = Screen::Phone;
+                            state.snapshot.projection.phone_connected = true
                         }
                         ProjectionEvent::StreamingReady => {
-                            if !state.projection_hidden_by_phone {
-                                state.screen = Screen::Phone;
-                            }
+                            state.snapshot.projection.streaming = true
                         }
                         ProjectionEvent::PhoneDisconnected => {
-                            state.projection_hidden_by_phone = false;
-                            state.screen = Screen::Menu;
+                            state.snapshot.projection.phone_connected = false;
+                            state.snapshot.projection.streaming = false;
+                            state.clear_projection();
                         }
                         ProjectionEvent::RequestHostUi => {
-                            state.projection_hidden_by_phone = true;
-                            state.screen = Screen::Menu;
+                            // There is no host menu. Give video focus back to the phone.
+                            let _ =
+                                commands.send(navbridge_common::ClientCommand::ResumeProjection);
                         }
                     },
                     // A car button, as its key would act.
@@ -349,7 +260,7 @@ fn parse_args() -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {
             "--keyboard" => keyboard = PathBuf::from(args.next().ok_or("--keyboard needs a path")?),
             "-h" | "--help" => {
                 println!(
-                    "NavBridge UI\n\nUsage: navbridge-ui [--config PATH] [--keyboard PATH]\n\nUI: 400x240, or 320x240 by Settings' Aspect ratio or frontend.toml's width; media session: 800x480; DPI configured in core.toml"
+                    "NavBridge UI\n\nUsage: navbridge-ui [--config PATH] [--keyboard PATH]\n\nUI: 400x240, or 320x240 by configured aspect ratio or frontend.toml's width; media session: 800x480; DPI configured in core.toml"
                 );
                 std::process::exit(0);
             }

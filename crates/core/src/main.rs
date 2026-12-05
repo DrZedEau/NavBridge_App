@@ -1,5 +1,6 @@
 mod config;
 mod ipc;
+mod menu;
 mod services;
 mod settings;
 
@@ -15,13 +16,16 @@ use std::time::{Duration, Instant};
 use config::{CoreConfig, IbusConfig};
 use ipc::IpcServer;
 use navbridge_common::{
-    camera_frame_path, video_frame_path, AppSnapshot, ClientCommand, ReverseView, ServerEvent,
+    camera_frame_path, video_frame_path, AppSnapshot, ClientCommand, ProjectionEvent, ReverseView,
+    ServerEvent,
 };
 use services::android_auto::{CarBluetooth, ProjectionService};
 use services::audio::calls::CallService;
-use services::audio::mixer::Gain;
+use services::audio::Input;
 use services::bluetooth::BluetoothService;
 use services::camera::{CameraConfig, CameraService};
+use services::carplay::audio::Devices;
+use services::carplay::Accessory;
 use services::gnss::GnssService;
 use services::ibus::IbusService;
 use services::system::SystemService;
@@ -50,15 +54,40 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Before any thread starts, so that every thread inherits the blocked signals.
     let stop = stop_requests()?;
     let mut server = IpcServer::bind(&config.socket_path, config.projection.dpi)?;
-    // Choices made in Settings, which survive a restart: read from the file
-    // once, here, then kept by `settings`, which writes each change.
-    let settings = Arc::new(Settings::new(settings::PATH));
+    let settings = Arc::new(Settings::load(args.settings.as_deref())?);
     let saved = settings.saved();
     server.set_aspect_ratio(saved.aspect_ratio);
+    // Before anything plays: the codec's input starts only then.
+    let _input = config
+        .audio
+        .enabled
+        .then(|| Input::start(&config.audio.capture_device));
     let system = SystemService::start(config.audio.clone(), settings.clone());
     let wifi = WifiService::start(args.wireless, settings.clone(), config.wireless.clone());
+    // Wireless CarPlay starts over Bluetooth, which sends the iPhone to the
+    // car's receiver on the hotspot. The car's long-term key is kept beside
+    // settings.toml.
+    let carplay = config.carplay.enabled.then(|| {
+        let settings_path = args.settings.clone();
+        let key = settings_path
+            .unwrap_or_else(|| PathBuf::from(settings::PATH))
+            .with_file_name("carplay-key.json");
+        // The iPhone's sound plays where Android Auto's does, and the car's
+        // microphone is the same.
+        let sound = config.audio.enabled.then(|| Devices {
+            playback: config.audio.playback_device.clone(),
+            capture: config.audio.capture_device.clone(),
+        });
+        Arc::new(Accessory::new(
+            config.carplay.clone(),
+            sound,
+            wifi.watch().unit_name(),
+            &key,
+        ))
+    });
     // Sends phones to the hotspot; up while wireless mode is on.
-    let bluetooth = BluetoothService::start(wifi.watch(), saved.default_phone.clone());
+    let bluetooth =
+        BluetoothService::start(wifi.watch(), saved.default_phone.clone(), carplay.clone());
     let projection = ProjectionService::start(
         config.android_auto.clone(),
         config.audio.clone(),
@@ -71,19 +100,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             connect_hands_free: services::bluetooth::connect_hands_free,
         },
     )?;
+    // The iPhone's screen shows in the projection's view.
+    if let Some(carplay) = &carplay {
+        carplay.show_on(projection.screen());
+    }
     // While a receiver is connected, the phone gets the car's position.
     let gnss = GnssService::start(projection.gnss_input());
-    // Settings' Automatic switch: NavBridge's picture once the board's port
+    // settings.toml's auto_switch: NavBridge's picture once the board's port
     // opens, rather than the navigation's it starts on.
     let ibus = IbusService::start(IbusConfig {
         auto_switch: saved.auto_switch,
         ..config.ibus.clone()
     });
-    // Settings' Reverse: in reverse, the camera streams, or the PDC is asked
-    // for its distances, only for the view chosen.
+    // settings.toml's reverse_view: in reverse, the camera streams, or the
+    // PDC is asked for its distances, only for the view chosen.
     ibus.set_pdc(saved.reverse_view == ReverseView::Pdc);
     // While bluez-alsa takes a phone's calls, they play in the car, at the
-    // call volume Settings last chose.
+    // call volume last chosen.
     let calls = config
         .audio
         .enabled
@@ -101,11 +134,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         camera_config: config.camera.clone(),
         camera_frames: camera_frame_path(&config.socket_path),
         call_volume: Unsaved::default(),
+        car_clock: config.ibus.enabled && config.ibus.set_car_clock,
         powering_off: false,
     };
     core.camera = core.start_camera(saved.reverse_view);
 
-    // The DPI and codec as Settings left them, else core.toml's. The UI's size
+    // The DPI and codec as settings.toml has them, else core.toml's. The UI's size
     // is logged if it asks for frames at another size than the panel's.
     let media = core.projection.snapshot();
     info!(
@@ -127,27 +161,40 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if shows_at_once(&command) {
                 next_snapshot = Instant::now();
             }
-            core.command(command, &mut server);
+            core.command(command);
         }
 
         for event in core.projection.take_events() {
+            // The phone's exit, or CarPlay's car-maker button: the factory
+            // navigation's picture, while the UI gives the phone its screen
+            // back, ready for the next switch to NavBridge.
+            if event == ProjectionEvent::RequestHostUi {
+                info!("the phone asks for the car's own screen");
+                core.ibus.show_navigation();
+            }
             server.broadcast_event(ServerEvent::ProjectionEvent { event });
         }
         let heard = core.ibus.take();
-        for input in heard.inputs {
-            server.broadcast_event(ServerEvent::Input {
-                action: input.action,
-                pressed: input.pressed,
-            });
-        }
-        // A changed reading shows at once, not at the next snapshot.
+        // A changed reading shows at once, not at the next snapshot, as does
+        // a setting changed in the CD changer menu.
         if heard.changed {
             next_snapshot = Instant::now();
+        }
+        for request in heard.menu {
+            if core.menu(request, &mut server) {
+                next_snapshot = Instant::now();
+            }
         }
 
         if Instant::now() >= next_snapshot {
             server.broadcast_snapshot(core.snapshot());
             next_snapshot = Instant::now() + interval;
+        }
+        for input in heard.inputs {
+            server.broadcast_event(ServerEvent::Input {
+                action: input.action,
+                pressed: input.pressed,
+            });
         }
         server.flush_pending();
         let stopping = (&stop).read(&mut [0]).is_ok();
@@ -187,7 +234,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 /// start in: the phone's session ends before the Wi-Fi goes back to the home
 /// network.
 struct Core {
-    /// The reverse camera, while Settings' Reverse is Camera.
+    /// The reverse camera, while the reverse view is the camera.
     camera: Option<CameraService>,
     calls: Option<CallService>,
     ibus: IbusService,
@@ -196,19 +243,22 @@ struct Core {
     bluetooth: BluetoothService,
     wifi: WifiService,
     system: SystemService,
-    /// The choices made in Settings, which each change writes to the file.
+    /// settings.toml, which a choice in the CD changer menu writes again.
     settings: Arc<Settings>,
     camera_config: CameraConfig,
     camera_frames: PathBuf,
     /// The call volume until it is kept: a held key steps it many times a
     /// second, and one write keeps where it ends.
     call_volume: Unsaved<i8>,
+    /// The car's clock is to be set from the Pi's, once the Pi's clock is
+    /// synchronized and the board can: once a start.
+    car_clock: bool,
     /// The ignition is off: the Pi is shutting down.
     powering_off: bool,
 }
 
 impl Core {
-    /// The camera for Settings' Reverse, while it is Camera: it streams in
+    /// The camera for the reverse view, while it is the camera: it streams in
     /// reverse, its frames at the UI's size, as the projection's are.
     fn start_camera(&self, view: ReverseView) -> Option<CameraService> {
         (view == ReverseView::Camera).then(|| {
@@ -220,9 +270,9 @@ impl Core {
         })
     }
 
-    /// Carries out a command from the UI. Which ones send a snapshot at once
-    /// is `shows_at_once`'s to say.
-    fn command(&mut self, command: ClientCommand, server: &mut IpcServer) {
+    /// Carries out a command from the UI: input for the phone, and what the
+    /// UI needs to show it.
+    fn command(&mut self, command: ClientCommand) {
         match command {
             ClientCommand::Hello { client } => info!(%client, "IPC hello"),
             // The size the UI shows projection frames at.
@@ -234,100 +284,29 @@ impl Core {
             ClientCommand::SetParkingBrake { engaged } => {
                 self.projection.set_parking_brake(engaged)
             }
-            ClientCommand::HideProjection => self.projection.hide_session(),
             ClientCommand::ResumeProjection => self.projection.resume_session(),
             ClientCommand::NavigationInput { key, pressed } => {
                 self.projection.navigation_input(key, pressed)
             }
             ClientCommand::Touch { kind, x, y } => self.projection.touch(kind, x, y),
             ClientCommand::PhoneAction { action } => self.projection.phone_action(action),
-            // The choice shows at once; the Wi-Fi follows.
-            ClientCommand::SetWireless { enabled } => self.wifi.set_enabled(enabled),
-            ClientCommand::ShowWifiPassword { show } => self.wifi.show_password(show),
-            ClientCommand::SetDpi { dpi } => {
-                if (1..=1000).contains(&dpi) {
-                    info!(dpi, "projection DPI for the next phone");
-                    self.projection.set_dpi(dpi);
-                }
-            }
-            ClientCommand::SetVideoCodec { codec } => {
-                info!(?codec, "projection codec for the next phone");
-                self.projection.set_codec(codec);
-            }
-            ClientCommand::SetVolume { percent } => self.system.set_gain(Gain::Speaker, percent),
-            ClientCommand::SetMicrophone { percent } => {
-                self.system.set_gain(Gain::Microphone, percent)
-            }
-            ClientCommand::SetCallVolume { db } => {
-                if let Some(calls) = &self.calls {
-                    let db = calls.set_volume(db);
-                    info!(db, "call volume");
-                    self.call_volume.set(db, Instant::now());
-                }
-            }
-            ClientCommand::SetTheme { theme } => {
-                info!(?theme, "UI theme");
-                self.settings.update(|saved| saved.theme = theme);
-            }
-            // Only a synchronized clock goes to the car, so that a Pi that
-            // started with the wrong time does not pass it on.
-            ClientCommand::SetCarClock => {
-                if !navbridge_common::clock_synced() {
-                    warn!("the Pi's clock is not synchronized: the car's clock stays as it is");
-                } else if !self.ibus.set_car_clock() {
-                    warn!("the board is not connected: the car's clock stays as it is");
-                }
-            }
-            ClientCommand::SetCarModel { model } => {
-                info!(?model, "the car the PDC's page draws");
-                self.settings.update(|saved| saved.car_model = model);
-            }
-            // The camera starts or stops with its view, at once.
-            ClientCommand::SetReverseView { view } => {
-                info!(?view, "the screen in reverse");
-                self.settings.update(|saved| saved.reverse_view = view);
-                self.ibus.set_pdc(view == ReverseView::Pdc);
-                if (view == ReverseView::Camera) != self.camera.is_some() {
-                    self.camera = self.start_camera(view);
-                }
-            }
-            // For the next start: the picture shown now stays.
-            ClientCommand::SetAutoSwitch { enabled } => {
-                info!(enabled, "automatic switch to NavBridge's picture at start");
-                self.settings.update(|saved| saved.auto_switch = enabled);
-            }
-            // Kept, and told to a UI that connects later; the UI has already
-            // asked for its frames in this shape.
-            ClientCommand::SetAspectRatio { aspect_ratio } => {
-                info!(?aspect_ratio, "UI aspect ratio");
-                self.settings
-                    .update(|saved| saved.aspect_ratio = Some(aspect_ratio));
-                server.set_aspect_ratio(Some(aspect_ratio));
-            }
-            ClientCommand::StartPairing => self.bluetooth.start_pairing(),
-            ClientCommand::StopPairing => self.bluetooth.stop_pairing(),
-            ClientCommand::ConfirmPairing { accept } => self.bluetooth.confirm(accept),
-            ClientCommand::SetDefaultPhone { address } => {
-                info!(phone = ?address, "default phone for wireless Android Auto");
-                self.bluetooth.set_default_phone(address.clone());
-                self.settings.update(|saved| saved.default_phone = address);
-            }
-            // Only a wireless session ends; a phone on USB stays.
-            ClientCommand::DisconnectPhone => {
-                if self.projection.snapshot().wireless {
-                    self.bluetooth.disconnect();
-                    self.projection.disconnect_wireless();
-                }
-            }
-            ClientCommand::ConnectPhone => self.bluetooth.connect(),
         }
     }
 
-    /// Brings the services up to date with one another, then what they all
-    /// report, for the UI.
+    /// Gives the car's clock the Pi's local time, once, as soon as the Pi's
+    /// clock is synchronized and the board is connected with `clock`: a Pi
+    /// that started with the wrong time does not pass it on.
+    fn set_car_clock(&mut self) {
+        if self.car_clock && navbridge_common::clock_synced() && self.ibus.set_car_clock() {
+            self.car_clock = false;
+        }
+    }
+
+    /// Brings the services up to date with one another, then what the UI
+    /// shows.
     fn snapshot(&mut self) -> AppSnapshot {
         let phone = self.projection.snapshot();
-        let wireless = self.wifi.snapshot();
+        let wireless = self.wifi.state();
         let session = phone.phone_connected || phone.streaming;
         self.bluetooth
             .update(wireless.enabled, wireless.hotspot, session);
@@ -347,20 +326,12 @@ impl Core {
                 warn!(%e, "could not shut the Pi down");
             }
         }
-        let mut system = self.system.snapshot();
-        system.audio.call_volume_db = self.calls.as_ref().map(|calls| calls.volume());
+        self.set_car_clock();
         let saved = self.settings.saved();
         AppSnapshot {
-            gnss: self.gnss.snapshot(),
-            usb: self.projection.usb_snapshot(),
             projection: phone,
-            system,
-            wireless,
-            bluetooth: self.bluetooth.snapshot(),
             vehicle,
             theme: saved.theme,
-            auto_switch: saved.auto_switch,
-            clock_synced: navbridge_common::clock_synced(),
             reverse_view: saved.reverse_view,
             car_model: saved.car_model,
             camera: self.camera.as_ref().map(CameraService::state),
@@ -381,25 +352,10 @@ impl Core {
     }
 }
 
-/// Whether the UI gets a snapshot as soon as a command is carried out, to
-/// show what it changed, rather than at the next one.
+/// Whether the UI gets a snapshot as soon as a command is carried out, rather
+/// than at the next one: only when it asks for one.
 fn shows_at_once(command: &ClientCommand) -> bool {
-    !matches!(
-        command,
-        ClientCommand::Hello { .. }
-            | ClientCommand::SetFrameSize { .. }
-            | ClientCommand::SetNightMode { .. }
-            | ClientCommand::SetParkingBrake { .. }
-            | ClientCommand::HideProjection
-            | ClientCommand::ResumeProjection
-            | ClientCommand::NavigationInput { .. }
-            | ClientCommand::Touch { .. }
-            | ClientCommand::PhoneAction { .. }
-            | ClientCommand::SetVolume { .. }
-            | ClientCommand::SetMicrophone { .. }
-            | ClientCommand::SetCarClock
-            | ClientCommand::SetAspectRatio { .. }
-    )
+    matches!(command, ClientCommand::RequestSnapshot)
 }
 
 /// SIGTERM or SIGINT makes the returned socket readable instead of killing the
@@ -437,26 +393,35 @@ fn stop_requests() -> io::Result<UnixStream> {
 
 struct Args {
     config: PathBuf,
+    settings: Option<PathBuf>,
     /// Start with wireless Android Auto on, whatever the saved choice.
     wireless: bool,
 }
 
 fn parse_args() -> Result<Args, Box<dyn std::error::Error>> {
     let mut config = PathBuf::from("config/core.toml");
+    let mut settings = None;
     let mut wireless = false;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--config" => config = PathBuf::from(args.next().ok_or("--config needs a path")?),
+            "--settings" => {
+                settings = Some(PathBuf::from(args.next().ok_or("--settings needs a path")?))
+            }
             "--wireless" => wireless = true,
             "-h" | "--help" => {
                 println!(
-                    "NavBridge Core\n\nUsage: navbridge-core [--config PATH] [--wireless]\n\n  --wireless  start with wireless Android Auto on (the hotspot replaces the home Wi-Fi)\n\nMedia session: 800x480; DPI from projection.dpi (default 160), codec from projection.codec (default h264)"
+                    "NavBridge Core\n\nUsage: navbridge-core [--config PATH] [--settings PATH] [--wireless]\n\n  --wireless  start with wireless Android Auto on (the hotspot replaces the home Wi-Fi)\n\nMedia session: 800x480; DPI from projection.dpi (default 160), codec from projection.codec (h264, h265 or auto; default auto)"
                 );
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument: {other}").into()),
         }
     }
-    Ok(Args { config, wireless })
+    Ok(Args {
+        config,
+        settings,
+        wireless,
+    })
 }

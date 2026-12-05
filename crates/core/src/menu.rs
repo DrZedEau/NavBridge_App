@@ -1,0 +1,574 @@
+//! The CD changer menu, which the carrier board draws on the factory screen
+//! (MODE, then the CD changer) and NavBridge fills. The board asks for a
+//! section's values as it opens, then every 2 seconds while it shows; a
+//! choice made there comes as the value to apply, which NavBridge applies and
+//! saves to settings.toml, then answers with the value as it now is. It is
+//! the only place, beside the files, where NavBridge's settings change, and
+//! where phones pair and wireless mode switches.
+//!
+//! Sections, keys and values are spelled as the board's firmware/PROTOCOL.md
+//! gives them. For REVERSE, BODY_TYPE, DPI and CODEC the board sends `Next`
+//! and shows what comes back: their choices are only here.
+use crate::services::audio::mixer::Gain;
+use crate::services::ibus::MenuRequest;
+use crate::{ipc::IpcServer, Core};
+use navbridge_common::{AspectRatio, CarModel, CodecChoice, GnssStatus, ReverseView};
+use std::sync::OnceLock;
+use std::time::Instant;
+use tracing::{debug, info, warn};
+
+/// A setting chosen in the menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    /// What the screen shows while the car is in reverse.
+    ReverseView(ReverseView),
+    /// The UI's shape, from its next start.
+    AspectRatio(AspectRatio),
+    /// Whether the core asks the board for NavBridge's picture when it next
+    /// starts.
+    AutoSwitch(bool),
+    /// The car the PDC's page draws.
+    CarModel(CarModel),
+    Volume(u8),
+    Microphone(u8),
+    CallVolume(i8),
+    /// For the next phone.
+    Dpi(u32),
+    VideoCodec(CodecChoice),
+    /// Opens Bluetooth pairing, or closes it before its time.
+    Pairing(bool),
+    /// Disconnects the paired phone at this place in the list.
+    Disconnect(usize),
+    /// Unpairs the phone at this place in the list.
+    Forget(usize),
+    /// Wireless Android Auto: the hotspot, and Bluetooth calling the phones.
+    Wireless(bool),
+}
+
+/// Each section's keys, in the board's order.
+const SECTIONS: [(&str, &[&str]); 7] = [
+    (
+        "SETTINGS",
+        &["REVERSE", "FORMAT", "AUTO_SWITCH", "BODY_TYPE"],
+    ),
+    ("AUDIO", &["SPEAKERS", "MIC", "CALLS"]),
+    ("VIDEO", &["DPI", "CODEC"]),
+    ("GNSS", &["FIX", "SATS", "LAT", "LON"]),
+    ("SYSTEM", &["MODEL", "CPU", "TEMP", "RAM"]),
+    (
+        "PHONES",
+        &["PAIRING", "PHONE1", "PHONE2", "PHONE3", "PHONE4"],
+    ),
+    ("WIRELESS", &["WIRELESS", "PASSWORD"]),
+];
+
+impl Core {
+    /// Answers the CD changer menu. Returns whether a setting changed, which
+    /// the UI should see at once.
+    pub(crate) fn menu(&mut self, request: MenuRequest, server: &mut IpcServer) -> bool {
+        match request {
+            // The board shows NavBridge's picture.
+            MenuRequest::Open => {
+                info!("NavBridge chosen in the CD changer menu");
+                self.projection.resume_session();
+                false
+            }
+            MenuRequest::Get { section } => {
+                // Listed again for the next request, 2 s on: phones paired
+                // from bluetoothctl show up then.
+                if section == "PHONES" {
+                    self.bluetooth.list_phones();
+                }
+                match SECTIONS.iter().find(|(name, _)| *name == section) {
+                    Some((_, keys)) => {
+                        for key in *keys {
+                            self.ibus.menu_value(key, &self.menu_value(key));
+                        }
+                    }
+                    None => debug!(section, "a CD changer menu section NavBridge does not know"),
+                }
+                false
+            }
+            MenuRequest::Set { key, value } => {
+                let value = if value == "Next" {
+                    next(&key, &self.menu_value(&key)).unwrap_or(value)
+                } else {
+                    value
+                };
+                let choice = choice(&key, &value);
+                let readback = match choice {
+                    // The mixer's thread sets them: as asked, which its
+                    // snapshot shows a moment later.
+                    Some(Choice::Volume(percent) | Choice::Microphone(percent))
+                        if self.menu_value(&key) != "-" =>
+                    {
+                        Some(format!("{}%", percent.min(100)))
+                    }
+                    _ => None,
+                };
+                match choice {
+                    Some(choice) => {
+                        info!(key, value, "a choice in the CD changer menu");
+                        self.apply(choice, server);
+                    }
+                    None => warn!(
+                        key,
+                        value, "a CD changer menu choice NavBridge does not know"
+                    ),
+                }
+                // The value as it is now, changed or not.
+                let value = readback.unwrap_or_else(|| self.menu_value(&key));
+                self.ibus.menu_value(&key, &value);
+                choice.is_some()
+            }
+        }
+    }
+
+    /// Applies a choice, and keeps a setting in settings.toml.
+    fn apply(&mut self, choice: Choice, server: &mut IpcServer) {
+        match choice {
+            // The camera starts or stops with its view, at once.
+            Choice::ReverseView(view) => {
+                info!(?view, "the screen in reverse");
+                self.settings.update(|saved| saved.reverse_view = view);
+                self.ibus.set_pdc(view == ReverseView::Pdc);
+                if (view == ReverseView::Camera) != self.camera.is_some() {
+                    self.camera = self.start_camera(view);
+                }
+            }
+            // Told to a UI that connects later: the one running keeps its
+            // shape until it starts again.
+            Choice::AspectRatio(aspect_ratio) => {
+                info!(?aspect_ratio, "UI aspect ratio, from the UI's next start");
+                self.settings
+                    .update(|saved| saved.aspect_ratio = Some(aspect_ratio));
+                server.set_aspect_ratio(Some(aspect_ratio));
+            }
+            // For the next start: the picture shown now stays.
+            Choice::AutoSwitch(enabled) => {
+                info!(enabled, "automatic switch to NavBridge's picture at start");
+                self.settings.update(|saved| saved.auto_switch = enabled);
+            }
+            Choice::CarModel(model) => {
+                info!(?model, "the car the PDC's page draws");
+                self.settings.update(|saved| saved.car_model = model);
+            }
+            Choice::Volume(percent) => self.system.set_gain(Gain::Speaker, percent),
+            Choice::Microphone(percent) => self.system.set_gain(Gain::Microphone, percent),
+            Choice::CallVolume(db) => {
+                if let Some(calls) = &self.calls {
+                    let db = calls.set_volume(db);
+                    info!(db, "call volume");
+                    self.call_volume.set(db, Instant::now());
+                }
+            }
+            Choice::Dpi(dpi) => {
+                if (1..=1000).contains(&dpi) {
+                    info!(dpi, "projection DPI for the next phone");
+                    self.projection.set_dpi(dpi);
+                }
+            }
+            Choice::VideoCodec(codec) => {
+                info!(?codec, "projection codec for the next phone");
+                self.projection.set_codec(codec);
+            }
+            Choice::Pairing(true) => self.bluetooth.start_pairing(),
+            Choice::Pairing(false) => self.bluetooth.stop_pairing(),
+            // The phone stays paired. Its wireless session, if it has one,
+            // ends with its Bluetooth: the phone would only start it again.
+            Choice::Disconnect(index) => match self.bluetooth.disconnect(index) {
+                Some(true) => self.projection.disconnect_wireless(),
+                Some(false) => {}
+                None => debug!(index, "no paired phone there to disconnect"),
+            },
+            // Unpaired, the phone can start nothing again until it pairs
+            // anew; its wireless session, if it has one, ends.
+            Choice::Forget(index) => match self.bluetooth.forget(index) {
+                Some(true) => self.projection.disconnect_wireless(),
+                Some(false) => {}
+                None => debug!(index, "no paired phone there to forget"),
+            },
+            // Bluetooth follows at the next snapshot.
+            Choice::Wireless(enabled) => {
+                info!(enabled, "wireless Android Auto");
+                self.wifi.set_enabled(enabled);
+            }
+        }
+    }
+
+    /// A key's value as the menu shows it; "-" when there is none.
+    fn menu_value(&self, key: &str) -> String {
+        let saved = self.settings.saved();
+        let none = || "-".to_string();
+        match key {
+            "REVERSE" => saved.reverse_view.name().into(),
+            // Without a choice, frontend.toml's width, which the core does
+            // not know: shown as the default.
+            "FORMAT" => saved.aspect_ratio.unwrap_or_default().name().into(),
+            "AUTO_SWITCH" => on_off(saved.auto_switch).into(),
+            "BODY_TYPE" => saved.car_model.name().into(),
+            "SPEAKERS" => percent(self.system.snapshot().audio.volume_percent),
+            "MIC" => percent(self.system.snapshot().audio.microphone_percent),
+            "CALLS" => self
+                .calls
+                .as_ref()
+                .map_or_else(none, |calls| decibels(calls.volume())),
+            "DPI" => self.projection.snapshot().dpi.to_string(),
+            "CODEC" => codec(self.projection.snapshot().codec).into(),
+            "FIX" => fix(self.gnss.snapshot().status).into(),
+            "SATS" => self
+                .gnss
+                .snapshot()
+                .satellites
+                .map_or_else(none, |sats| format!("{}/{}", sats.used, sats.visible)),
+            "LAT" => self
+                .gnss
+                .snapshot()
+                .position
+                .map_or_else(none, |at| format!("{:.5}", at.latitude)),
+            "LON" => self
+                .gnss
+                .snapshot()
+                .position
+                .map_or_else(none, |at| format!("{:.5}", at.longitude)),
+            "MODEL" => model().into(),
+            "CPU" => self
+                .system
+                .snapshot()
+                .cpu_percent
+                .map_or_else(none, |cpu| format!("{cpu:.0}%")),
+            "TEMP" => self
+                .system
+                .snapshot()
+                .cpu_temp_c
+                .map_or_else(none, |temp| format!("{temp:.0} C")),
+            "RAM" => self
+                .system
+                .snapshot()
+                .memory
+                .map_or_else(none, |memory| gigabytes(memory.used_kib, memory.total_kib)),
+            "PAIRING" => seconds(self.bluetooth.pairing_left()),
+            "WIRELESS" => on_off(self.wifi.state().enabled).into(),
+            // Until wireless mode is first on, there is no hotspot yet.
+            "PASSWORD" => self.wifi.state().password.unwrap_or_else(none),
+            key => match phone_index(key) {
+                Some(index) => self
+                    .bluetooth
+                    .phones()
+                    .into_iter()
+                    .nth(index)
+                    .unwrap_or_else(none),
+                None => none(),
+            },
+        }
+    }
+}
+
+/// The setting a choice made in the menu sets, if NavBridge knows it.
+fn choice(key: &str, value: &str) -> Option<Choice> {
+    Some(match key {
+        "REVERSE" => Choice::ReverseView(ReverseView::ALL.into_iter().find(|v| v.name() == value)?),
+        "FORMAT" => Choice::AspectRatio(
+            [AspectRatio::Wide, AspectRatio::FourThree]
+                .into_iter()
+                .find(|a| a.name() == value)?,
+        ),
+        "AUTO_SWITCH" => {
+            Choice::AutoSwitch([false, true].into_iter().find(|&on| on_off(on) == value)?)
+        }
+        "BODY_TYPE" => Choice::CarModel(CarModel::ALL.into_iter().find(|m| m.name() == value)?),
+        "SPEAKERS" => Choice::Volume(value.strip_suffix('%')?.parse().ok()?),
+        "MIC" => Choice::Microphone(value.strip_suffix('%')?.parse().ok()?),
+        "CALLS" => Choice::CallVolume(value.strip_suffix("dB")?.trim().parse().ok()?),
+        "DPI" => Choice::Dpi(value.parse().ok()?),
+        "CODEC" => Choice::VideoCodec(CODECS.into_iter().find(|&c| codec(c) == value)?),
+        "PAIRING" => Choice::Pairing([false, true].into_iter().find(|&on| on_off(on) == value)?),
+        "WIRELESS" => Choice::Wireless([false, true].into_iter().find(|&on| on_off(on) == value)?),
+        key if value == "Disconnect" => Choice::Disconnect(phone_index(key)?),
+        key if value == "Forget" => Choice::Forget(phone_index(key)?),
+        _ => return None,
+    })
+}
+
+/// The menu's DPI steps.
+const DPI_CHOICES: [u32; 2] = [140, 160];
+const CODECS: [CodecChoice; 3] = [CodecChoice::H264, CodecChoice::H265, CodecChoice::Auto];
+
+/// For the board's `Next`: the choice after `current`, or the first after the
+/// last or a value not in the list, such as another DPI from settings.toml.
+/// None for a key whose choices the board has.
+fn next(key: &str, current: &str) -> Option<String> {
+    let choices: Vec<String> = match key {
+        "REVERSE" => ReverseView::ALL.iter().map(|v| v.name().into()).collect(),
+        "BODY_TYPE" => CarModel::ALL.iter().map(|m| m.name().into()).collect(),
+        "DPI" => DPI_CHOICES.iter().map(ToString::to_string).collect(),
+        "CODEC" => CODECS.iter().map(|&c| codec(c).into()).collect(),
+        _ => return None,
+    };
+    let after = choices
+        .iter()
+        .position(|c| c == current)
+        .map_or(0, |at| at + 1);
+    choices.into_iter().cycle().nth(after)
+}
+
+/// PHONE1 to PHONE4: the place in the list of paired phones, from 0.
+fn phone_index(key: &str) -> Option<usize> {
+    let number: usize = key.strip_prefix("PHONE")?.parse().ok()?;
+    (1..=4).contains(&number).then(|| number - 1)
+}
+
+/// The seconds pairing stays open, in the menu's 3 digits.
+fn seconds(left: Option<u64>) -> String {
+    left.map_or_else(|| "-".into(), |seconds| seconds.min(999).to_string())
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on {
+        "On"
+    } else {
+        "Off"
+    }
+}
+
+fn percent(level: Option<u8>) -> String {
+    level.map_or_else(|| "-".into(), |level| format!("{level}%"))
+}
+
+/// "0 dB", "+3 dB", "-2 dB".
+fn decibels(db: i8) -> String {
+    match db {
+        0 => "0 dB".into(),
+        db => format!("{db:+} dB"),
+    }
+}
+
+fn codec(codec: CodecChoice) -> &'static str {
+    match codec {
+        CodecChoice::H264 => "H264",
+        CodecChoice::H265 => "H265",
+        CodecChoice::Auto => "AUTO",
+    }
+}
+
+/// Used and total memory: "2.0/7.9 GB", or whole GB from 10 GB ("5/16 GB"),
+/// so that with "RAM " it fits the board's 14 characters.
+fn gigabytes(used_kib: u64, total_kib: u64) -> String {
+    const KIB_PER_GB: f64 = 1024.0 * 1024.0;
+    let (used, total) = (used_kib as f64 / KIB_PER_GB, total_kib as f64 / KIB_PER_GB);
+    if total < 9.95 {
+        format!("{used:.1}/{total:.1} GB")
+    } else {
+        format!("{used:.0}/{total:.0} GB")
+    }
+}
+
+fn fix(status: GnssStatus) -> &'static str {
+    match status {
+        GnssStatus::Fix3d => "3D",
+        GnssStatus::Fix2d => "2D",
+        GnssStatus::NoFix => "No fix",
+        GnssStatus::Stale => "Stale",
+        GnssStatus::Waiting => "Waiting",
+        GnssStatus::NotDetected => "No receiver",
+        GnssStatus::Unavailable => "No GPSD",
+        GnssStatus::Connecting => "-",
+    }
+}
+
+/// The Pi, short: "CM4" for "Raspberry Pi Compute Module 4 Rev 1.1",
+/// "Pi 5" for "Raspberry Pi 5 Model B Rev 1.0".
+fn model() -> &'static str {
+    static MODEL: OnceLock<String> = OnceLock::new();
+    MODEL.get_or_init(|| {
+        let name = std::fs::read_to_string("/proc/device-tree/model").unwrap_or_default();
+        short_model(name.trim_end_matches('\0').trim())
+    })
+}
+
+fn short_model(name: &str) -> String {
+    let name = name.split(" Rev ").next().unwrap_or(name);
+    if let Some(module) = name.strip_prefix("Raspberry Pi Compute Module ") {
+        return format!("CM{module}");
+    }
+    if let Some(pi) = name.strip_prefix("Raspberry Pi ") {
+        return format!("Pi {}", pi.trim_end_matches(" Model B"));
+    }
+    match name {
+        "" => "-".into(),
+        name => name.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_menu_choice_is_a_setting() {
+        assert_eq!(
+            choice("REVERSE", "PDC"),
+            Some(Choice::ReverseView(ReverseView::Pdc))
+        );
+        assert_eq!(
+            choice("FORMAT", "4:3"),
+            Some(Choice::AspectRatio(AspectRatio::FourThree))
+        );
+        assert_eq!(choice("AUTO_SWITCH", "On"), Some(Choice::AutoSwitch(true)));
+        assert_eq!(
+            choice("BODY_TYPE", "E46"),
+            Some(Choice::CarModel(CarModel::E46))
+        );
+        assert_eq!(choice("SPEAKERS", "80%"), Some(Choice::Volume(80)));
+        assert_eq!(choice("MIC", "0%"), Some(Choice::Microphone(0)));
+        assert_eq!(choice("CALLS", "+3 dB"), Some(Choice::CallVolume(3)));
+        assert_eq!(choice("CALLS", "0 dB"), Some(Choice::CallVolume(0)));
+        assert_eq!(choice("DPI", "140"), Some(Choice::Dpi(140)));
+        assert_eq!(
+            choice("CODEC", "H265"),
+            Some(Choice::VideoCodec(CodecChoice::H265))
+        );
+        assert_eq!(choice("PAIRING", "On"), Some(Choice::Pairing(true)));
+        assert_eq!(choice("PAIRING", "Off"), Some(Choice::Pairing(false)));
+        assert_eq!(choice("PHONE1", "Disconnect"), Some(Choice::Disconnect(0)));
+        assert_eq!(choice("PHONE4", "Disconnect"), Some(Choice::Disconnect(3)));
+        assert_eq!(choice("PHONE1", "Forget"), Some(Choice::Forget(0)));
+        assert_eq!(choice("PHONE4", "Forget"), Some(Choice::Forget(3)));
+        assert_eq!(choice("WIRELESS", "On"), Some(Choice::Wireless(true)));
+        assert_eq!(choice("WIRELESS", "Off"), Some(Choice::Wireless(false)));
+        // Unknown keys and values change nothing.
+        for (key, value) in [
+            ("REVERSE", "Mirror"),
+            ("SPEAKERS", "loud"),
+            ("CALLS", "+3"),
+            ("FIX", "3D"),
+            ("COLOUR", "Red"),
+            ("PAIRING", "120"),
+            ("PHONE0", "Disconnect"),
+            ("PHONE5", "Disconnect"),
+            ("PHONE0", "Forget"),
+            ("PHONE5", "Forget"),
+            ("WIRELESS", "Forget"),
+            ("PHONE1", "Pixel 8"),
+            ("PASSWORD", "x7 Kq9!mP2"),
+            ("WIRELESS", "Disconnect"),
+        ] {
+            assert_eq!(choice(key, value), None, "{key} {value}");
+        }
+    }
+
+    #[test]
+    fn values_are_shown_as_the_menu_spells_them() {
+        assert_eq!(decibels(0), "0 dB");
+        assert_eq!(decibels(3), "+3 dB");
+        assert_eq!(decibels(-2), "-2 dB");
+        assert_eq!(percent(Some(80)), "80%");
+        assert_eq!(percent(None), "-");
+        // What the menu sends back for a choice reads as that choice.
+        for db in [0, 3, 10, -12, 18] {
+            assert_eq!(choice("CALLS", &decibels(db)), Some(Choice::CallVolume(db)));
+        }
+        for c in CODECS {
+            assert_eq!(choice("CODEC", codec(c)), Some(Choice::VideoCodec(c)));
+        }
+        for view in ReverseView::ALL {
+            assert_eq!(
+                choice("REVERSE", view.name()),
+                Some(Choice::ReverseView(view))
+            );
+        }
+        for model in CarModel::ALL {
+            assert_eq!(
+                choice("BODY_TYPE", model.name()),
+                Some(Choice::CarModel(model))
+            );
+        }
+        // Each fits the menu's 14 characters.
+        for status in [
+            GnssStatus::Connecting,
+            GnssStatus::Unavailable,
+            GnssStatus::NotDetected,
+            GnssStatus::Waiting,
+            GnssStatus::Stale,
+            GnssStatus::NoFix,
+            GnssStatus::Fix2d,
+            GnssStatus::Fix3d,
+        ] {
+            assert!(fix(status).len() <= 14);
+        }
+        assert!(format!("{:.5}", -179.123456).len() <= 14);
+        assert_eq!(gigabytes(2_097_152, 8_245_824), "2.0/7.9 GB");
+        assert_eq!(gigabytes(5_000_000, 16_454_000), "5/16 GB");
+        assert_eq!(gigabytes(10_433_000, 10_433_000), "9.9/9.9 GB");
+        assert_eq!(gigabytes(10_434_000, 10_434_000), "10/10 GB");
+        for total in [0, 1_048_576, 10_433_000, 67_108_864] {
+            assert!("RAM ".len() + gigabytes(total, total).len() <= 14);
+        }
+        // Pairing's seconds, in 3 digits at most.
+        assert_eq!(seconds(Some(120)), "120");
+        assert_eq!(seconds(Some(1)), "1");
+        assert_eq!(seconds(Some(5000)), "999");
+        assert_eq!(seconds(None), "-");
+    }
+
+    #[test]
+    fn next_steps_through_navbridges_choices() {
+        let next = |key: &str, current: &str| next(key, current).unwrap();
+        assert_eq!(next("REVERSE", "None"), "Camera");
+        assert_eq!(next("REVERSE", "PDC"), "None");
+        assert_eq!(next("BODY_TYPE", "Default"), "E85");
+        assert_eq!(next("BODY_TYPE", "E83"), "Compact");
+        assert_eq!(next("BODY_TYPE", "Coupe"), "Sedan");
+        assert_eq!(next("BODY_TYPE", "Sedan"), "Default");
+        assert_eq!(next("DPI", "140"), "160");
+        assert_eq!(next("DPI", "160"), "140");
+        assert_eq!(next("DPI", "120"), "140");
+        assert_eq!(next("CODEC", "H264"), "H265");
+        assert_eq!(next("CODEC", "H265"), "AUTO");
+        assert_eq!(next("CODEC", "AUTO"), "H264");
+        assert_eq!(super::next("FORMAT", "16:9"), None);
+        // Each is a choice, and fits the board's 14 characters after its label.
+        for (key, label) in [
+            ("REVERSE", "Reverse"),
+            ("BODY_TYPE", "Body"),
+            ("DPI", "DPI"),
+            ("CODEC", "Codec"),
+        ] {
+            let mut value = String::new();
+            for _ in 0..12 {
+                value = next(key, &value);
+                assert!(choice(key, &value).is_some(), "{key} {value}");
+                assert!(label.len() + 1 + value.len() <= 14, "{key} {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_sections_are_the_boards() {
+        let keys = |section: &str| {
+            SECTIONS
+                .iter()
+                .find(|(name, _)| *name == section)
+                .map(|(_, keys)| keys.to_vec())
+        };
+        assert_eq!(
+            keys("PHONES").unwrap(),
+            ["PAIRING", "PHONE1", "PHONE2", "PHONE3", "PHONE4"]
+        );
+        assert_eq!(keys("WIRELESS").unwrap(), ["WIRELESS", "PASSWORD"]);
+        // Each phone key is a place in the list.
+        for (index, key) in keys("PHONES").unwrap()[1..].iter().enumerate() {
+            assert_eq!(phone_index(key), Some(index));
+        }
+        assert_eq!(phone_index("PAIRING"), None);
+    }
+
+    #[test]
+    fn the_pi_is_named_short() {
+        assert_eq!(short_model("Raspberry Pi Compute Module 4 Rev 1.1"), "CM4");
+        assert_eq!(short_model("Raspberry Pi Compute Module 5 Rev 1.0"), "CM5");
+        assert_eq!(short_model("Raspberry Pi 5 Model B Rev 1.0"), "Pi 5");
+        assert_eq!(short_model("Raspberry Pi 4 Model B Rev 1.4"), "Pi 4");
+        assert_eq!(short_model(""), "-");
+    }
+}

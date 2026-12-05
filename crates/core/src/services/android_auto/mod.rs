@@ -11,12 +11,14 @@ mod transport;
 mod usb;
 pub mod wireless;
 
+mod lent;
 mod listen;
 mod runner;
 mod service;
 #[cfg(test)]
 mod tests;
 
+pub use lent::{LentInput, LentScreen, ProjectionScreen};
 pub use service::{CarBluetooth, ProjectionService};
 
 use std::sync::mpsc::{Receiver, SyncSender};
@@ -24,13 +26,12 @@ use std::sync::mpsc::{Receiver, SyncSender};
 use crate::services::events;
 use crate::services::gnss::Fix;
 use navbridge_common::{
-    NavigationKey, PhoneAction, ProjectionEvent, ProjectionSnapshot, TouchKind, UsbSnapshot,
+    NavigationKey, PhoneAction, ProjectionEvent, ProjectionSnapshot, TouchKind,
 };
 
 #[derive(Clone)]
 struct State {
     projection: ProjectionSnapshot,
-    usb: UsbSnapshot,
     night: bool,
     /// The parking brake is on: the phone lifts its driving restrictions,
     /// unless the I-Bus reports the car moving.
@@ -52,7 +53,6 @@ struct State {
 }
 
 enum Command {
-    Hide,
     Resume,
     Key(NavigationKey, bool),
     Touch(TouchKind, u32, u32),
@@ -61,7 +61,7 @@ enum Command {
     ParkingBrake(bool),
     Location(Fix),
     Speed(Option<u16>),
-    /// End a wireless session, as Settings' Disconnect phone asks.
+    /// End a wireless session, as the menu's Disconnect asks for its phone.
     Disconnect,
 }
 
@@ -72,6 +72,14 @@ struct Inbox {
     commands: Receiver<Command>,
     wake: SyncSender<()>,
     woken: Receiver<()>,
+}
+
+impl State {
+    /// Driving restrictions, as Android Auto's session has them: on unless
+    /// parked and, while the I-Bus gives the speed, standing still.
+    fn restricted(&self) -> bool {
+        !self.parked || self.speed.is_some_and(|kmh| kmh > 0)
+    }
 }
 
 /// Projection events for the main loop.

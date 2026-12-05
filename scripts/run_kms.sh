@@ -63,7 +63,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 sed "s|^socket_path = .*|socket_path = \"$RUN_DIR/core.sock\"|" "$ROOT/config/core.toml" > "$RUN_DIR/core.toml"
 sed "s|^socket_path = .*|socket_path = \"$RUN_DIR/core.sock\"|" "$ROOT/config/frontend.toml" > "$RUN_DIR/frontend.toml"
-"$ROOT/target/release/navbridge-core" --config "$RUN_DIR/core.toml" "${CORE_ARGS[@]}" & CORE_PID=$!
+"$ROOT/target/release/navbridge-core" --config "$RUN_DIR/core.toml" --settings "$ROOT/config/settings.toml" "${CORE_ARGS[@]}" & CORE_PID=$!
 "$ROOT/target/release/navbridge-ui" --config "$RUN_DIR/frontend.toml" --keyboard "$ROOT/config/keyboard.toml" & UI_PID=$!
 set +e
 wait -n "$CORE_PID" "$UI_PID"

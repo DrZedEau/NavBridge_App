@@ -4,7 +4,7 @@
 use std::io::{self, Read};
 use std::time::Instant;
 
-use crate::actions::{release_navigation, reversing};
+use crate::actions::release_navigation;
 use crate::state::{Commands, UiState};
 use crate::AppWindow;
 use navbridge_common::{
@@ -78,7 +78,11 @@ pub(crate) fn touch_projection(
 /// whether a new frame went on screen.
 pub(crate) fn refresh_projection(ui: &AppWindow, state: &UiState) -> bool {
     if !state.show_projection() {
-        ui.set_video_active(false);
+        if ui.get_video_active() {
+            ui.set_video_active(false);
+            ui.set_projection_frame(Image::default());
+        }
+        state.video_sequence.set(None);
         return false;
     }
     let previous = state.video_sequence.get();
@@ -95,6 +99,7 @@ pub(crate) fn refresh_projection(ui: &AppWindow, state: &UiState) -> bool {
         }
         Ok(None) => false,
         Err(_) => {
+            state.video_sequence.set(None);
             ui.set_video_active(false);
             ui.set_projection_frame(Image::default());
             false
@@ -106,7 +111,7 @@ pub(crate) fn refresh_projection(ui: &AppWindow, state: &UiState) -> bool {
 /// publishes one; without one, the page says what the camera does. Returns
 /// whether a new frame went on screen.
 pub(crate) fn refresh_camera(ui: &AppWindow, state: &UiState) -> bool {
-    if !(reversing(state) && state.snapshot.reverse_view == ReverseView::Camera) {
+    if !(state.reversing() && state.snapshot.reverse_view == ReverseView::Camera) {
         if ui.get_camera_active() {
             ui.set_camera_active(false);
             ui.set_camera_frame(Image::default());

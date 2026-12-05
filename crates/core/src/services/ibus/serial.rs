@@ -1,9 +1,14 @@
 //! The microcontroller's USB serial port, which NavBridge reads, and which
 //! takes the board's commands.
+//!
+//! Opening it starts a session with the board, and closing it ends one.
 use std::{
     fs::{File, OpenOptions},
     io::{self, Read, Write},
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    os::{
+        fd::{AsRawFd, BorrowedFd},
+        unix::fs::OpenOptionsExt,
+    },
     path::Path,
     time::Duration,
 };
@@ -45,16 +50,22 @@ impl Port {
         self.0.write_all(format!("{command}\n").as_bytes())
     }
 
-    /// Waits up to `limit` for bytes and returns how many arrived, perhaps
-    /// none. Unplugging the board is an error.
-    pub fn read(&mut self, buffer: &mut [u8], limit: Duration) -> io::Result<usize> {
-        let mut fd = libc::pollfd {
-            fd: self.0.as_raw_fd(),
+    /// Waits up to `limit` for bytes, or until `wake` is readable, and
+    /// returns how many arrived, perhaps none. Unplugging the board is an
+    /// error.
+    pub fn read(
+        &mut self,
+        buffer: &mut [u8],
+        limit: Duration,
+        wake: BorrowedFd,
+    ) -> io::Result<usize> {
+        let mut fds = [self.0.as_raw_fd(), wake.as_raw_fd()].map(|fd| libc::pollfd {
+            fd,
             events: libc::POLLIN,
             revents: 0,
-        };
-        // SAFETY: one pollfd, for the port's open descriptor.
-        let ready = unsafe { libc::poll(&mut fd, 1, limit.as_millis() as libc::c_int) };
+        });
+        // SAFETY: two pollfds, for open descriptors.
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, limit.as_millis() as libc::c_int) };
         if ready < 0 {
             let e = io::Error::last_os_error();
             return if e.kind() == io::ErrorKind::Interrupted {
@@ -63,7 +74,8 @@ impl Port {
                 Err(e)
             };
         }
-        if ready == 0 {
+        let fd = fds[0];
+        if fd.revents == 0 {
             return Ok(0);
         }
         if fd.revents & libc::POLLIN == 0 {

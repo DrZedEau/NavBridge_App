@@ -1,5 +1,6 @@
 //! The services phones connect to: the Android Auto wireless service, whose
-//! handshake sends a phone to the hotspot, and the headset service.
+//! handshake sends a phone to the hotspot, the headset service, and wireless
+//! CarPlay's iAP2 services.
 
 use std::collections::HashMap;
 use std::os::unix::net::UnixStream;
@@ -8,8 +9,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::bluez::device_alias;
+use super::rfcomm::local_address;
 use super::Shared;
 use crate::services::android_auto::wireless;
+use crate::services::carplay::{self, Accessory, OnHotspot};
 use crate::services::wifi;
 use tracing::{debug, info, warn};
 use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue};
@@ -43,8 +46,8 @@ impl WirelessProfile {
         {
             let mut shared = self.0.lock().unwrap();
             // Closing the link turns it away.
-            if shared.paused && shared.turned_away.as_ref() == Some(&device) {
-                info!(phone = %name, "the phone's Android Auto turned away: Settings disconnected it");
+            if shared.turned_away.contains(&device) {
+                info!(phone = %name, "the phone's Android Auto turned away: disconnected from the menu");
                 return;
             }
             info!(phone = %name, "the phone's Android Auto connected over Bluetooth");
@@ -122,6 +125,88 @@ impl HeadsetProfile {
     ) {
         debug!(%device, "headset connection with a phone");
         drop(fd);
+    }
+
+    fn request_disconnection(&self, _device: OwnedObjectPath) {}
+}
+
+/// Wireless CarPlay's start: an iPhone's iAP2, over a link it opened with one
+/// of NavBridge's services or NavBridge with its own, as `service` says.
+pub(super) struct CarPlayProfile {
+    pub(super) shared: Arc<Mutex<Shared>>,
+    pub(super) accessory: Arc<Accessory>,
+    pub(super) hotspot: wifi::HotspotWatch,
+    pub(super) service: &'static str,
+}
+
+#[zbus::interface(name = "org.bluez.Profile1")]
+impl CarPlayProfile {
+    fn release(&self) {}
+
+    async fn new_connection(
+        &self,
+        device: OwnedObjectPath,
+        fd: OwnedFd,
+        _properties: HashMap<String, OwnedValue>,
+        #[zbus(connection)] connection: &zbus::Connection,
+    ) {
+        let name = device_alias(connection, &device)
+            .await
+            .unwrap_or_else(|_| device.to_string());
+        {
+            let mut shared = self.shared.lock().unwrap();
+            if shared.turned_away.contains(&device) {
+                info!(phone = %name, "the iPhone's iAP2 turned away: disconnected from the menu");
+                return;
+            }
+            info!(phone = %name, service = self.service, "the iPhone's iAP2 connected over Bluetooth");
+            shared.joining = Some((name.clone(), Instant::now() + JOINING_TIME));
+        }
+        let socket = std::os::fd::OwnedFd::from(fd);
+        let bluetooth = local_address(&socket);
+        let link = UnixStream::from(socket);
+        // Kept, so that wireless mode's end can close it.
+        let number = match link.try_clone() {
+            Ok(kept) => Some(self.shared.lock().unwrap().open_iap2(kept)),
+            Err(e) => {
+                warn!(%e, phone = %name, "CarPlay: the iAP2 link cannot be closed with wireless mode");
+                None
+            }
+        };
+        let (accessory, shared, watch) = (
+            self.accessory.clone(),
+            self.shared.clone(),
+            self.hotspot.clone(),
+        );
+        let spawned = thread::Builder::new()
+            .name("carplay-iap2".into())
+            .spawn(move || {
+                let hotspot = OnHotspot {
+                    accessory: &accessory,
+                    watch: &watch,
+                    wait: HOTSPOT_WAIT,
+                    bluetooth,
+                };
+                let result = match bluetooth {
+                    Some(bluetooth) => {
+                        carplay::bluetooth::serve(&accessory, link, &name, bluetooth, &hotspot)
+                    }
+                    None => Err("the link has no Bluetooth address".into()),
+                };
+                match result {
+                    Ok(()) => info!(phone = %name, "CarPlay: the iAP2 link closed"),
+                    Err(e) => warn!(%e, phone = %name, "CarPlay over Bluetooth ended"),
+                }
+                // Calls resume, unless another phone is setting up.
+                let mut shared = shared.lock().unwrap();
+                if let Some(number) = number {
+                    shared.iap2_links.remove(&number);
+                }
+                shared.joining.take_if(|(phone, _)| *phone == name);
+            });
+        if let Err(e) = spawned {
+            warn!(%e, "could not start CarPlay over Bluetooth");
+        }
     }
 
     fn request_disconnection(&self, _device: OwnedObjectPath) {}

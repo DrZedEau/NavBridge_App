@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 /// Physical/logical dimensions of the NavBridge shell UI.
 pub const UI_WIDTH: u32 = 400;
 pub const UI_HEIGHT: u32 = 240;
-/// The UI's width on a 4:3 panel, which Settings or frontend.toml can choose:
-/// the same height.
+/// The UI's width on a 4:3 panel, which settings.toml or frontend.toml can
+/// choose: the same height.
 pub const UI_WIDTH_4_3: u32 = 320;
 
 /// Dimensions advertised to Android Auto and used by the media pipeline.
@@ -30,7 +30,7 @@ pub fn camera_frame_path(socket_path: impl AsRef<Path>) -> PathBuf {
 
 /// The Pi's clock is synchronized, by chrony or systemd-timesyncd, from GNSS
 /// or the network, as `timedatectl` reports it. Until it is, its time may be
-/// wrong: the menu shows none, and Settings' Set car clock gives the car none.
+/// wrong: the menu shows none, and the core gives the car's clock none.
 pub fn clock_synced() -> bool {
     // SAFETY: with no mode bits, adjtimex only reads the kernel's clock state
     // into the timex it is given.
@@ -60,23 +60,6 @@ pub const DEFAULT_SOCKET_PATH: &str = "/run/navbridge/core.sock";
 /// call's audio well below music's loudness.
 pub const CALL_VOLUME_DB: std::ops::RangeInclusive<i8> = -12..=18;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct UsbDeviceInfo {
-    pub vendor_id: u16,
-    pub product_id: u16,
-    pub bus: u8,
-    pub address: u8,
-    pub speed: String,
-    pub manufacturer: String,
-    pub product: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct UsbSnapshot {
-    pub selected: Option<UsbDeviceInfo>,
-    pub error: Option<String>,
-}
-
 /// The Pi's own readings; each is absent while it cannot be read.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SystemSnapshot {
@@ -90,10 +73,6 @@ pub struct SystemSnapshot {
     pub cpu_temp_c: Option<f32>,
     #[serde(default)]
     pub audio: AudioSnapshot,
-    /// The USB devices plugged in, by name, in the order of their ports;
-    /// hubs are left out.
-    #[serde(default)]
-    pub usb_devices: Vec<String>,
 }
 
 /// The memory in use, which the kernel cannot make available, and all of it,
@@ -118,7 +97,8 @@ pub struct AudioSnapshot {
     pub input: Option<StreamFormat>,
     /// Output volume and microphone gain from the ALSA mixer.
     pub volume: String,
-    /// The same levels in percent, for Settings; absent without the codec.
+    /// The same levels in percent, for the CD changer menu; absent without
+    /// the codec.
     #[serde(default)]
     pub volume_percent: Option<u8>,
     #[serde(default)]
@@ -157,12 +137,14 @@ pub struct ProjectionSnapshot {
     /// The session runs over the hotspot: wireless Android Auto.
     #[serde(default)]
     pub wireless: bool,
-    /// The DPI the phone is asked for when it connects, as chosen in Settings.
+    /// The DPI the phone is asked for when it connects, as settings.toml or
+    /// the CD changer menu chose it.
     #[serde(default)]
     pub dpi: u32,
-    /// The codec the phone is asked for when it connects, as chosen in Settings.
+    /// The codec the phone is asked for when it connects, as settings.toml or
+    /// the CD changer menu chose it: one of them, or Auto.
     #[serde(default)]
-    pub codec: VideoCodec,
+    pub codec: CodecChoice,
     /// The video decoder in use, such as "FFmpeg 7.1.5 h264 (software)".
     #[serde(default)]
     pub decoder: String,
@@ -178,7 +160,7 @@ impl Default for ProjectionSnapshot {
             phone_name: String::new(),
             wireless: false,
             dpi: 0,
-            codec: VideoCodec::default(),
+            codec: CodecChoice::default(),
             decoder: String::new(),
         }
     }
@@ -195,11 +177,36 @@ pub enum VideoCodec {
 }
 
 impl VideoCodec {
-    /// As Settings shows it: "H.264" or "H.265".
+    /// "H.264" or "H.265".
     pub fn name(self) -> &'static str {
         match self {
             Self::H264 => "H.264",
             Self::H265 => "H.265",
+        }
+    }
+}
+
+/// The codec chosen in core.toml, settings.toml or the CD changer menu: one
+/// of them, or Auto, which asks for the one the board decodes in hardware.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodecChoice {
+    H264,
+    H265,
+    #[default]
+    Auto,
+}
+
+impl CodecChoice {
+    /// The codec the phone is asked for. For Auto, `hardware` gives the
+    /// codec this board decodes in hardware, if any, H.264 first; without
+    /// one, H.264, which every phone encodes and FFmpeg decodes faster in
+    /// software. A phone without H.265 stays on H.264 either way.
+    pub fn codec(self, hardware: impl FnOnce() -> Option<VideoCodec>) -> VideoCodec {
+        match self {
+            Self::H264 => VideoCodec::H264,
+            Self::H265 => VideoCodec::H265,
+            Self::Auto => hardware().unwrap_or(VideoCodec::H264),
         }
     }
 }
@@ -267,82 +274,21 @@ pub struct Position {
     pub longitude: f64,
 }
 
-/// Wireless Android Auto: whether it is on, and what the built-in Wi-Fi does.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-pub struct WirelessSnapshot {
-    /// On: the built-in Wi-Fi is the hotspot; off: it is on the home network.
-    pub enabled: bool,
-    /// The hotspot is up, so phones can join it.
-    #[serde(default)]
-    pub hotspot: bool,
-    pub status: String,
-    /// Settings shows the hotspot's password, until it hides it again or the
-    /// core restarts.
-    #[serde(default)]
-    pub show_password: bool,
-    /// The hotspot's password, only while it is shown, and once the hotspot
-    /// has been made; none the rest of the time.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub password: Option<String>,
-}
-
-/// Bluetooth for wireless Android Auto: pairing, and reaching paired phones.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-pub struct BluetoothSnapshot {
-    pub status: String,
-    /// NavBridge's services are registered: paired phones can reach it.
-    #[serde(default)]
-    pub ready: bool,
-    /// Phones can find NavBridge and pair with it.
-    pub pairing: bool,
-    /// While pairing is open, the seconds left.
-    #[serde(default)]
-    pub pairing_seconds: u32,
-    /// NavBridge's Bluetooth name, as phones show it.
-    #[serde(default)]
-    pub name: String,
-    /// A phone asks to pair: the user compares the code and confirms.
-    pub confirm: Option<PairingRequest>,
-    /// The paired phones, by name.
-    #[serde(default)]
-    pub phones: Vec<BluetoothPhone>,
-    /// The one phone called for wireless Android Auto, by its address, as
-    /// chosen in Settings; without one, every paired phone is called.
-    #[serde(default)]
-    pub default_phone: Option<String>,
-    /// Settings' Disconnect phone ended the wireless session: no phone is
-    /// called, and that one is turned away, until Connect phone.
-    #[serde(default)]
-    pub paused: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct BluetoothPhone {
-    /// As "64:9D:38:E1:B6:24".
-    pub address: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct PairingRequest {
-    pub device: String,
-    /// Six digits, as the phone shows them.
-    pub code: String,
-}
-
 /// The car, as its I-Bus reports it through the carrier board's
-/// microcontroller. A reading is absent until it is heard, and again once it
-/// is too old to trust.
+/// microcontroller, which decodes the bus and says what changed. A reading is
+/// absent until the microcontroller knows it, and while it does not.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct VehicleSnapshot {
     /// What the I-Bus link does, or why it does not.
     pub status: String,
-    /// The interface is open, whether or not the car is talking.
+    /// The microcontroller is connected and speaks NavBridge's protocol,
+    /// whether or not the car is talking.
     #[serde(default)]
     pub interface: bool,
-    /// Frames heard since the core started, and lines that were not valid
-    /// frames, which point to a wiring or interference problem.
-    pub frames: u64,
+    /// The microcontroller's events since the core started, and lines from it
+    /// that could not be read.
+    #[serde(default)]
+    pub events: u64,
     pub bad_lines: u64,
     pub ignition: Option<Ignition>,
     /// The instrument cluster's road speed, in steps of 2 km/h.
@@ -368,9 +314,23 @@ pub struct VehicleSnapshot {
     /// reported it.
     #[serde(default)]
     pub reverse: Option<bool>,
-    /// The park distance control's distances, while its module answers.
+    /// The park distance control's distances, while the board asks for them,
+    /// in reverse with the PDC's view.
     #[serde(default)]
     pub pdc: Option<PdcDistances>,
+    /// The picture the display shows, as the board switched it.
+    #[serde(default)]
+    pub picture: Option<Picture>,
+}
+
+/// The picture the car's display shows, which the carrier board switches.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Picture {
+    /// NavBridge's: the car's buttons are for it.
+    Pi,
+    /// The factory navigation's: the buttons are for it and the radio.
+    Navigation,
 }
 
 /// The ignition key's position, as the instrument cluster reports it.
@@ -385,37 +345,23 @@ pub enum Ignition {
     Starting,
 }
 
+/// What the UI shows: the phone's projection, or in reverse the camera or the
+/// PDC, as settings.toml chooses.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppSnapshot {
-    #[serde(default)]
-    pub gnss: GnssSnapshot,
-    pub usb: UsbSnapshot,
-    pub system: SystemSnapshot,
     pub projection: ProjectionSnapshot,
     #[serde(default)]
-    pub wireless: WirelessSnapshot,
-    #[serde(default)]
-    pub bluetooth: BluetoothSnapshot,
-    #[serde(default)]
     pub vehicle: VehicleSnapshot,
-    /// The UI's colours, as chosen in Settings.
+    /// The PDC's colours.
     #[serde(default)]
     pub theme: Theme,
-    /// Settings' Automatic switch: whether the core asks the carrier board
-    /// for NavBridge's picture when it starts.
-    #[serde(default)]
-    pub auto_switch: bool,
-    /// The Pi's clock is synchronized, by GNSS or the network: only then does
-    /// Settings' Set car clock give the car its time.
-    #[serde(default)]
-    pub clock_synced: bool,
-    /// Settings' Reverse: what the screen shows while the car is in reverse.
+    /// What the screen shows while the car is in reverse.
     #[serde(default)]
     pub reverse_view: ReverseView,
-    /// The reverse camera, while Reverse is Camera.
+    /// The reverse camera, while the reverse view is the camera.
     #[serde(default)]
     pub camera: Option<CameraState>,
-    /// Settings' Car: the model the PDC's page draws.
+    /// The model the PDC's page draws.
     #[serde(default)]
     pub car_model: CarModel,
 }
@@ -435,7 +381,8 @@ pub enum CameraState {
     Failed(String),
 }
 
-/// The car, as Settings' Car names it, whose drawing the PDC's page shows;
+/// The car, as settings.toml's car_model names it, whose drawing the PDC's
+/// page shows: a BMW by its chassis code, or a body type for any car;
 /// Default for any other.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -454,11 +401,19 @@ pub enum CarModel {
     E39,
     /// X3.
     E83,
+    /// A five-door hatchback.
+    Compact,
+    /// A five-door SUV with roof rails.
+    Suv,
+    /// A two-door fastback.
+    Coupe,
+    /// A four-door saloon with a boot.
+    Sedan,
 }
 
 impl CarModel {
-    /// Settings' order.
-    pub const ALL: [CarModel; 7] = [
+    /// The CD changer menu's order.
+    pub const ALL: [CarModel; 11] = [
         CarModel::Default,
         CarModel::E85,
         CarModel::E86,
@@ -466,6 +421,10 @@ impl CarModel {
         CarModel::E38,
         CarModel::E39,
         CarModel::E83,
+        CarModel::Compact,
+        CarModel::Suv,
+        CarModel::Coupe,
+        CarModel::Sedan,
     ];
 
     pub fn name(self) -> &'static str {
@@ -477,11 +436,16 @@ impl CarModel {
             CarModel::E38 => "E38",
             CarModel::E39 => "E39",
             CarModel::E83 => "E83",
+            CarModel::Compact => "Compact",
+            CarModel::Suv => "SUV",
+            CarModel::Coupe => "Coupe",
+            CarModel::Sedan => "Sedan",
         }
     }
 }
 
-/// What the screen shows while the car is in reverse, as Settings chose it.
+/// What the screen shows while the car is in reverse, as settings.toml's
+/// reverse_view chooses.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReverseView {
@@ -495,7 +459,7 @@ pub enum ReverseView {
 }
 
 impl ReverseView {
-    /// Settings' order.
+    /// The CD changer menu's order.
     pub const ALL: [ReverseView; 3] = [ReverseView::None, ReverseView::Camera, ReverseView::Pdc];
 
     pub fn name(self) -> &'static str {
@@ -527,7 +491,7 @@ pub enum Theme {
 }
 
 impl Theme {
-    /// Settings' order.
+    /// As settings.toml lists them.
     pub const ALL: [Theme; 3] = [Theme::Amber, Theme::Blue, Theme::Green];
 
     pub fn name(self) -> &'static str {
@@ -539,10 +503,10 @@ impl Theme {
     }
 }
 
-/// The UI's shape, as Settings offers it.
+/// The UI's shape, as settings.toml's aspect_ratio chooses it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AspectRatio {
-    /// The 400x240 layout, which Settings calls 16:9, though it is 5:3 like
+    /// The 400x240 layout, which NavBridge calls 16:9, though it is 5:3 like
     /// Android Auto's 800x480.
     #[default]
     #[serde(rename = "16:9")]
@@ -553,7 +517,7 @@ pub enum AspectRatio {
 }
 
 impl AspectRatio {
-    /// As Settings shows it: "16:9" or "4:3".
+    /// As the CD changer menu shows it: "16:9" or "4:3".
     pub fn name(self) -> &'static str {
         match self {
             Self::Wide => "16:9",
@@ -625,94 +589,15 @@ pub enum PhoneAction {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientCommand {
-    Hello {
-        client: String,
-    },
-    SetFrameSize {
-        width: u32,
-        height: u32,
-    },
+    Hello { client: String },
+    SetFrameSize { width: u32, height: u32 },
     RequestSnapshot,
-    SetNightMode {
-        enabled: bool,
-    },
-    SetParkingBrake {
-        engaged: bool,
-    },
-    HideProjection,
+    SetNightMode { enabled: bool },
+    SetParkingBrake { engaged: bool },
     ResumeProjection,
-    NavigationInput {
-        key: NavigationKey,
-        pressed: bool,
-    },
-    Touch {
-        kind: TouchKind,
-        x: u32,
-        y: u32,
-    },
-    PhoneAction {
-        action: PhoneAction,
-    },
-    SetWireless {
-        enabled: bool,
-    },
-    /// Shows the hotspot's password in Settings, so that a computer can join
-    /// the hotspot, or hides it again.
-    ShowWifiPassword {
-        show: bool,
-    },
-    SetDpi {
-        dpi: u32,
-    },
-    SetVideoCodec {
-        codec: VideoCodec,
-    },
-    SetVolume {
-        percent: u8,
-    },
-    SetMicrophone {
-        percent: u8,
-    },
-    SetCallVolume {
-        db: i8,
-    },
-    SetTheme {
-        theme: Theme,
-    },
-    /// Whether the core asks the carrier board for NavBridge's picture when it
-    /// next starts.
-    SetAutoSwitch {
-        enabled: bool,
-    },
-    /// Keeps the UI's shape, for the hello of a UI that connects later. The
-    /// frames' size follows from SetFrameSize.
-    SetAspectRatio {
-        aspect_ratio: AspectRatio,
-    },
-    StartPairing,
-    StopPairing,
-    ConfirmPairing {
-        accept: bool,
-    },
-    /// The phone called for wireless Android Auto, by its address; none for
-    /// every paired phone.
-    SetDefaultPhone {
-        address: Option<String>,
-    },
-    /// Ends the wireless session, and calls no phone until ConnectPhone.
-    DisconnectPhone,
-    ConnectPhone,
-    /// Gives the car's clock the Pi's local time, through the carrier board,
-    /// which puts it on the I-Bus.
-    SetCarClock,
-    /// What the screen shows while the car is in reverse.
-    SetReverseView {
-        view: ReverseView,
-    },
-    /// The car the PDC's page draws.
-    SetCarModel {
-        model: CarModel,
-    },
+    NavigationInput { key: NavigationKey, pressed: bool },
+    Touch { kind: TouchKind, x: u32, y: u32 },
+    PhoneAction { action: PhoneAction },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -725,7 +610,8 @@ pub enum ServerEvent {
         media_width: u32,
         media_height: u32,
         media_dpi: u32,
-        /// The UI's shape as Settings chose it; until then, frontend.toml's.
+        /// The UI's shape as settings.toml or the CD changer menu chose it;
+        /// without one, frontend.toml's.
         aspect_ratio: Option<AspectRatio>,
     },
     /// Boxed: a snapshot is far larger than the other events.
@@ -931,5 +817,25 @@ mod tests {
         assert_eq!(codec("h264").unwrap(), VideoCodec::H264);
         assert_eq!(codec("h265").unwrap(), VideoCodec::H265);
         assert!(codec("hevc").is_err());
+        let choice = |name: &str| serde_json::from_str::<CodecChoice>(&format!("\"{name}\""));
+        assert_eq!(choice("h264").unwrap(), CodecChoice::H264);
+        assert_eq!(choice("h265").unwrap(), CodecChoice::H265);
+        assert_eq!(choice("auto").unwrap(), CodecChoice::Auto);
+        assert!(choice("AUTO").is_err());
+        // Without a choice, Auto.
+        assert_eq!(CodecChoice::default(), CodecChoice::Auto);
+        assert_eq!(ProjectionSnapshot::default().codec, CodecChoice::Auto);
+    }
+
+    #[test]
+    fn auto_asks_for_the_codec_the_board_decodes_in_hardware() {
+        let unasked = || -> Option<VideoCodec> { panic!("only Auto looks at the hardware") };
+        assert_eq!(CodecChoice::H264.codec(unasked), VideoCodec::H264);
+        assert_eq!(CodecChoice::H265.codec(unasked), VideoCodec::H265);
+        // A Pi 5: H.265 in hardware. A Pi 4: H.264. Neither: H.264 in software.
+        for hardware in [Some(VideoCodec::H265), Some(VideoCodec::H264)] {
+            assert_eq!(CodecChoice::Auto.codec(|| hardware), hardware.unwrap());
+        }
+        assert_eq!(CodecChoice::Auto.codec(|| None), VideoCodec::H264);
     }
 }

@@ -124,6 +124,7 @@ mod tests {
             ssid: "NavBridge-984B".into(),
             key: "secret".into(),
             bssid: "2c:cf:67:e1:98:4b".into(),
+            channel: 36,
         }
     }
 
