@@ -7,7 +7,8 @@
 //! where phones pair and wireless mode switches.
 //!
 //! Sections, keys and values are spelled as the board's firmware/PROTOCOL.md
-//! gives them.
+//! gives them. For REVERSE, BODY_TYPE, DPI and CODEC the board sends `Next`
+//! and shows what comes back: their choices are only here.
 use crate::services::audio::mixer::Gain;
 use crate::services::ibus::MenuRequest;
 use crate::{ipc::IpcServer, Core};
@@ -38,6 +39,8 @@ enum Choice {
     Pairing(bool),
     /// Disconnects the paired phone at this place in the list.
     Disconnect(usize),
+    /// Unpairs the phone at this place in the list.
+    Forget(usize),
     /// Wireless Android Auto: the hotspot, and Bluetooth calling the phones.
     Wireless(bool),
 }
@@ -87,6 +90,11 @@ impl Core {
                 false
             }
             MenuRequest::Set { key, value } => {
+                let value = if value == "Next" {
+                    next(&key, &self.menu_value(&key)).unwrap_or(value)
+                } else {
+                    value
+                };
                 let choice = choice(&key, &value);
                 let readback = match choice {
                     // The mixer's thread sets them: as asked, which its
@@ -172,6 +180,13 @@ impl Core {
                 Some(true) => self.projection.disconnect_wireless(),
                 Some(false) => {}
                 None => debug!(index, "no paired phone there to disconnect"),
+            },
+            // Unpaired, the phone can start nothing again until it pairs
+            // anew; its wireless session, if it has one, ends.
+            Choice::Forget(index) => match self.bluetooth.forget(index) {
+                Some(true) => self.projection.disconnect_wireless(),
+                Some(false) => {}
+                None => debug!(index, "no paired phone there to forget"),
             },
             // Bluetooth follows at the next snapshot.
             Choice::Wireless(enabled) => {
@@ -264,16 +279,35 @@ fn choice(key: &str, value: &str) -> Option<Choice> {
         "MIC" => Choice::Microphone(value.strip_suffix('%')?.parse().ok()?),
         "CALLS" => Choice::CallVolume(value.strip_suffix("dB")?.trim().parse().ok()?),
         "DPI" => Choice::Dpi(value.parse().ok()?),
-        "CODEC" => Choice::VideoCodec(
-            [VideoCodec::H264, VideoCodec::H265]
-                .into_iter()
-                .find(|&c| codec(c) == value)?,
-        ),
+        "CODEC" => Choice::VideoCodec(CODECS.into_iter().find(|&c| codec(c) == value)?),
         "PAIRING" => Choice::Pairing([false, true].into_iter().find(|&on| on_off(on) == value)?),
         "WIRELESS" => Choice::Wireless([false, true].into_iter().find(|&on| on_off(on) == value)?),
         key if value == "Disconnect" => Choice::Disconnect(phone_index(key)?),
+        key if value == "Forget" => Choice::Forget(phone_index(key)?),
         _ => return None,
     })
+}
+
+/// The menu's DPI steps.
+const DPI_CHOICES: [u32; 2] = [140, 160];
+const CODECS: [VideoCodec; 2] = [VideoCodec::H264, VideoCodec::H265];
+
+/// For the board's `Next`: the choice after `current`, or the first after the
+/// last or a value not in the list, such as another DPI from settings.toml.
+/// None for a key whose choices the board has.
+fn next(key: &str, current: &str) -> Option<String> {
+    let choices: Vec<String> = match key {
+        "REVERSE" => ReverseView::ALL.iter().map(|v| v.name().into()).collect(),
+        "BODY_TYPE" => CarModel::ALL.iter().map(|m| m.name().into()).collect(),
+        "DPI" => DPI_CHOICES.iter().map(ToString::to_string).collect(),
+        "CODEC" => CODECS.iter().map(|&c| codec(c).into()).collect(),
+        _ => return None,
+    };
+    let after = choices
+        .iter()
+        .position(|c| c == current)
+        .map_or(0, |at| at + 1);
+    choices.into_iter().cycle().nth(after)
 }
 
 /// PHONE1 to PHONE4: the place in the list of paired phones, from 0.
@@ -383,6 +417,8 @@ mod tests {
         assert_eq!(choice("PAIRING", "Off"), Some(Choice::Pairing(false)));
         assert_eq!(choice("PHONE1", "Disconnect"), Some(Choice::Disconnect(0)));
         assert_eq!(choice("PHONE4", "Disconnect"), Some(Choice::Disconnect(3)));
+        assert_eq!(choice("PHONE1", "Forget"), Some(Choice::Forget(0)));
+        assert_eq!(choice("PHONE4", "Forget"), Some(Choice::Forget(3)));
         assert_eq!(choice("WIRELESS", "On"), Some(Choice::Wireless(true)));
         assert_eq!(choice("WIRELESS", "Off"), Some(Choice::Wireless(false)));
         // Unknown keys and values change nothing.
@@ -395,6 +431,9 @@ mod tests {
             ("PAIRING", "120"),
             ("PHONE0", "Disconnect"),
             ("PHONE5", "Disconnect"),
+            ("PHONE0", "Forget"),
+            ("PHONE5", "Forget"),
+            ("WIRELESS", "Forget"),
             ("PHONE1", "Pixel 8"),
             ("PASSWORD", "x7 Kq9!mP2"),
             ("WIRELESS", "Disconnect"),
@@ -449,6 +488,34 @@ mod tests {
         assert_eq!(seconds(Some(1)), "1");
         assert_eq!(seconds(Some(5000)), "999");
         assert_eq!(seconds(None), "-");
+    }
+
+    #[test]
+    fn next_steps_through_navbridges_choices() {
+        let next = |key: &str, current: &str| next(key, current).unwrap();
+        assert_eq!(next("REVERSE", "None"), "Camera");
+        assert_eq!(next("REVERSE", "PDC"), "None");
+        assert_eq!(next("BODY_TYPE", "Default"), "E85");
+        assert_eq!(next("BODY_TYPE", "E83"), "Default");
+        assert_eq!(next("DPI", "140"), "160");
+        assert_eq!(next("DPI", "160"), "140");
+        assert_eq!(next("DPI", "120"), "140");
+        assert_eq!(next("CODEC", "H264"), "H265");
+        assert_eq!(super::next("FORMAT", "16:9"), None);
+        // Each is a choice, and fits the board's 14 characters after its label.
+        for (key, label) in [
+            ("REVERSE", "Reverse"),
+            ("BODY_TYPE", "Body"),
+            ("DPI", "DPI"),
+            ("CODEC", "Codec"),
+        ] {
+            let mut value = String::new();
+            for _ in 0..8 {
+                value = next(key, &value);
+                assert!(choice(key, &value).is_some(), "{key} {value}");
+                assert!(label.len() + 1 + value.len() <= 14, "{key} {value}");
+            }
+        }
     }
 
     #[test]

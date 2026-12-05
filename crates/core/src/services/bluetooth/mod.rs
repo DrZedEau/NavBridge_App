@@ -6,6 +6,11 @@
 //! Pair phone is open, wireless mode on or off: NavBridge accepts any phone,
 //! as the car's screen has no code to compare, and closes pairing once a new
 //! one has paired. `bluetoothctl` on the Pi pairs them too.
+//!
+//! With core.toml's `[carplay] enabled`, NavBridge also offers wireless
+//! CarPlay's iAP2 services and calls a paired iPhone's own iAP2 service rather
+//! than its headset gateway: iAP2 then runs over that link (see
+//! `services::carplay::bluetooth`), up to the hotspot's network.
 
 mod agent;
 mod bluez;
@@ -18,12 +23,16 @@ mod worker;
 pub use bluez::{connect_hands_free, hands_free_address, paired};
 
 use std::cell::Cell;
+use std::collections::HashMap;
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::services::carplay::Accessory;
 use crate::services::wifi;
 use tracing::info;
 use worker::Worker;
@@ -46,6 +55,10 @@ struct Shared {
     /// Phones disconnected from the menu: they are not called, and their
     /// Android Auto is turned away, until wireless mode is next turned on.
     turned_away: Vec<OwnedObjectPath>,
+    /// iPhones' open iAP2 links, by a number of their own: while one is open,
+    /// no phone is called, and wireless mode's end closes them.
+    iap2_links: HashMap<u64, UnixStream>,
+    next_iap2_link: u64,
 }
 
 impl Shared {
@@ -55,11 +68,29 @@ impl Shared {
     }
 
     /// A phone's Android Auto connected over Bluetooth and is on its way to
-    /// the hotspot.
+    /// the hotspot, or an iPhone's iAP2 link is open: no phone is called.
     fn is_joining(&self) -> bool {
-        self.joining
-            .as_ref()
-            .is_some_and(|(_, until)| Instant::now() < *until)
+        !self.iap2_links.is_empty()
+            || self
+                .joining
+                .as_ref()
+                .is_some_and(|(_, until)| Instant::now() < *until)
+    }
+
+    /// Keeps an iPhone's iAP2 link; returns its number.
+    fn open_iap2(&mut self, link: UnixStream) -> u64 {
+        self.next_iap2_link += 1;
+        self.iap2_links.insert(self.next_iap2_link, link);
+        self.next_iap2_link
+    }
+
+    /// Closes the iPhones' iAP2 links; returns how many were open.
+    fn close_iap2(&mut self) -> usize {
+        let count = self.iap2_links.len();
+        for (_, link) in self.iap2_links.drain() {
+            let _ = link.shutdown(Shutdown::Both);
+        }
+        count
     }
 }
 
@@ -80,6 +111,8 @@ enum Request {
     ListPhones,
     /// Ends a phone's Bluetooth connection.
     Disconnect(OwnedObjectPath),
+    /// Unpairs a phone: BlueZ removes it.
+    Forget(OwnedObjectPath),
 }
 
 pub struct BluetoothService {
@@ -93,8 +126,12 @@ pub struct BluetoothService {
 impl BluetoothService {
     /// Nothing reaches BlueZ until wireless mode is first turned on, pairing
     /// opens, or the menu lists the phones. Only `default_phone` is called,
-    /// while it is paired.
-    pub fn start(hotspot: wifi::HotspotWatch, default_phone: Option<String>) -> Self {
+    /// while it is paired. With `carplay`, iPhones start wireless CarPlay.
+    pub fn start(
+        hotspot: wifi::HotspotWatch,
+        default_phone: Option<String>,
+        carplay: Option<Arc<Accessory>>,
+    ) -> Self {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (requests, received) = mpsc::channel();
         let worker = Worker {
@@ -105,6 +142,7 @@ impl BluetoothService {
             wireless: false,
             hotspot: false,
             watch: hotspot,
+            carplay,
             early_until: None,
             session: false,
             registered: false,
@@ -198,6 +236,24 @@ impl BluetoothService {
         Some(in_session)
     }
 
+    /// Unpairs the phone at `index` among `phones`: BlueZ removes it, which
+    /// ends its connections, and it pairs again before it connects. A phone
+    /// settings.toml names as the default stays so: while it is not paired,
+    /// every paired phone is called, and it is the default again once it
+    /// pairs again. Returns whether it is the phone that set up the wireless
+    /// session; none without such a phone.
+    pub fn forget(&self, index: usize) -> Option<bool> {
+        let (phone, in_session) = {
+            let shared = self.shared.lock().unwrap();
+            let phone = shared.phones.get(index)?.clone();
+            let in_session = shared.last_setup.as_ref() == Some(&phone.path);
+            (phone, in_session)
+        };
+        info!(phone = %phone.name, "forgetting the phone: it pairs again before it connects");
+        self.send(Request::Forget(phone.path));
+        Some(in_session)
+    }
+
     fn send(&self, request: Request) {
         if let Some(requests) = &self.requests {
             let _ = requests.send(request);
@@ -222,4 +278,6 @@ struct Phone {
     /// As "64:9D:38:E1:B6:24".
     address: String,
     name: String,
+    /// It offers its own iAP2 service: an iPhone.
+    iphone: bool,
 }

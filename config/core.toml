@@ -139,9 +139,15 @@ enabled = true
 playback_device = 'plug:SLAVE="dmix:CARD=CODEC,DEV=0"'
 capture_device = "plughw:CARD=CODEC,DEV=0"
 
-# Native CarPlay, which the core does not start yet, and Apple's MFi
-# authentication coprocessor on the board, which signs the iPhone's challenges.
+# Wireless CarPlay, and Apple's MFi authentication coprocessor on the board,
+# which signs the iPhone's challenges. With enabled = true, while wireless mode
+# is on, a paired iPhone starts it over Bluetooth (iAP2: authentication,
+# identification), gets the hotspot's network and is sent to the car's CarPlay
+# receiver on it (TCP port 7000), where it pairs; the CarPlay session there
+# is not written yet. The car's long-term key, and the iPhones paired with it,
+# are kept in carplay-key.json beside settings.toml.
 [carplay]
+# enabled = true
 # Its I2C bus. On the NavBridge CM4 board it is on the module's SDA0/SCL0
 # (pins 82 and 80): /dev/i2c-10 with a CM4 (dtparam=i2c_vc=on) and with a
 # CM5 (dtparam=i2c_csi_dsi0=on), once i2c-dev is loaded.

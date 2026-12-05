@@ -8,6 +8,7 @@ use std::time::Instant;
 use super::rfcomm::{free_channel, listened};
 use super::Phone;
 use crate::services::android_auto::wireless;
+use crate::services::carplay::{CARPLAY_UUID, IAP2_ACCESSORY_UUID, IAP2_DEVICE_UUID};
 use tracing::{debug, info, warn};
 use zbus::blocking::Connection;
 use zbus::proxy::CacheProperties;
@@ -18,6 +19,14 @@ pub(super) const AGENT: &str = "/org/navbridge/agent";
 pub(super) const WIRELESS_PROFILE: &str = "/org/navbridge/wireless";
 
 pub(super) const HEADSET_PROFILE: &str = "/org/navbridge/headset";
+
+/// Wireless CarPlay's: the accessory's iAP2 service, the CarPlay one beside
+/// it, and the iPhone's own iAP2 service, which NavBridge calls.
+pub(super) const IAP2_PROFILE: &str = "/org/navbridge/iap2";
+
+pub(super) const CARPLAY_PROFILE: &str = "/org/navbridge/carplay";
+
+pub(super) const IAP2_CLIENT_PROFILE: &str = "/org/navbridge/iap2_client";
 
 /// A headset: the role NavBridge takes to call a phone.
 pub(super) const HEADSET_UUID: &str = "00001108-0000-1000-8000-00805f9b34fb";
@@ -64,6 +73,8 @@ pub(super) trait Adapter1 {
     fn pairable_timeout(&self) -> zbus::Result<u32>;
     #[zbus(property)]
     fn set_pairable_timeout(&self, value: u32) -> zbus::Result<()>;
+    /// Unpairs a device and drops it, its connections first.
+    fn remove_device(&self, device: &zbus::zvariant::ObjectPath<'_>) -> zbus::Result<()>;
 }
 
 #[zbus::proxy(interface = "org.bluez.Device1", default_service = "org.bluez")]
@@ -208,11 +219,13 @@ pub(super) fn adapter(connection: &Connection) -> zbus::Result<Adapter1ProxyBloc
         .build()
 }
 
-/// Registers the agent and both profiles with BlueZ, replacing an earlier
-/// registration. Returns the RFCOMM channel of the Android Auto wireless
-/// service: one the kernel finds free, as BlueZ's own services hold some. Its
-/// SIM access service holds 8, the channel wireless dongles use.
-pub(super) fn register_services(connection: &Connection) -> zbus::Result<u8> {
+/// Registers the agent and the profiles with BlueZ, replacing an earlier
+/// registration: Android Auto's and the headset's, and with `carplay`
+/// wireless CarPlay's, whose failure only stops CarPlay. Returns the RFCOMM
+/// channel of the Android Auto wireless service: one the kernel finds free, as
+/// BlueZ's own services hold some. Its SIM access service holds 8, the channel
+/// wireless dongles use.
+pub(super) fn register_services(connection: &Connection, carplay: bool) -> zbus::Result<u8> {
     let _ = unregister_services(connection);
     let address = adapter(connection)?.address()?;
     let device = bluetooth_address(&address)
@@ -249,6 +262,32 @@ pub(super) fn register_services(connection: &Connection) -> zbus::Result<u8> {
         HEADSET_UUID,
         options("Headset"),
     ))?;
+    if carplay {
+        let registered = (|| -> zbus::Result<()> {
+            for (path, uuid, name) in [
+                (IAP2_PROFILE, IAP2_ACCESSORY_UUID, "Wireless iAP"),
+                (CARPLAY_PROFILE, CARPLAY_UUID, "CarPlay"),
+            ] {
+                let channel = free_channel(device)
+                    .map_err(|e| zbus::Error::Failure(format!("no free RFCOMM channel: {e}")))?;
+                let mut service = options(name);
+                service.insert("Role", Value::from("server"));
+                service.insert("Channel", Value::from(u16::from(channel)));
+                profiles.register_profile(&ObjectPath::try_from(path)?, uuid, service)?;
+            }
+            let mut client = options("Wireless iAP");
+            client.insert("Role", Value::from("client"));
+            profiles.register_profile(
+                &ObjectPath::try_from(IAP2_CLIENT_PROFILE)?,
+                IAP2_DEVICE_UUID,
+                client,
+            )
+        })();
+        match registered {
+            Ok(()) => info!("Bluetooth offers wireless CarPlay"),
+            Err(e) => warn!(%e, "Bluetooth setup for wireless CarPlay failed"),
+        }
+    }
     register_agent(connection)?;
     Ok(channel)
 }
@@ -283,6 +322,10 @@ pub(super) fn unregister_services(connection: &Connection) -> zbus::Result<()> {
     let profiles = ProfileManager1ProxyBlocking::new(connection)?;
     let wireless = profiles.unregister_profile(&ObjectPath::try_from(WIRELESS_PROFILE)?);
     let headset = profiles.unregister_profile(&ObjectPath::try_from(HEADSET_PROFILE)?);
+    // Registered only with CarPlay on.
+    for path in [IAP2_PROFILE, CARPLAY_PROFILE, IAP2_CLIENT_PROFILE] {
+        let _ = profiles.unregister_profile(&ObjectPath::try_from(path)?);
+    }
     agent.and(wireless).and(headset)
 }
 
@@ -353,6 +396,9 @@ pub(super) fn paired_phones(connection: &Connection) -> zbus::Result<Vec<Phone>>
             let name = property(&device, "Alias").unwrap_or_else(|| "phone".to_string());
             let address = property(&device, "Address").unwrap_or_default();
             is_phone(paired, &uuids).then_some(Phone {
+                iphone: uuids
+                    .iter()
+                    .any(|uuid| uuid.eq_ignore_ascii_case(IAP2_DEVICE_UUID)),
                 path,
                 address,
                 name,

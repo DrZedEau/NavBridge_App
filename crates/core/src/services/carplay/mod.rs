@@ -5,20 +5,30 @@
 //!
 //! 1. `mfi`: the coprocessor on I²C: its certificate and challenge
 //!    signatures. Written.
-//! 2. `iap2`: Apple's accessory protocol. Its link layer and control session
-//!    framing, and authentication, are written; reliable delivery and
-//!    identification are next.
-//! 3. Transports: wired, `usb` puts the iPhone in its CarPlay configuration
-//!    (written); iAP2 then reaches the iPhone through usbmux and the
-//!    iPhone's CarPlay service, and the session's IP traffic goes over the
-//!    configuration's NCM network link. Wireless, iAP2 runs over Bluetooth
-//!    RFCOMM (service UUID `00000000-deca-fade-deca-deafdecacafe`, registered
-//!    beside Android Auto's wireless service), hands the iPhone the hotspot's
-//!    credentials, and the session runs over Wi-Fi.
-//! 4. The CarPlay session over IP, found by mDNS: pairing, an encrypted
-//!    control channel, and the screen's H.264 (into the projection's
-//!    `VideoPipeline`), audio (into the audio service) and touch and knob
-//!    input (HID) streams.
+//! 2. `iap2`: Apple's accessory protocol: its link (packets, the SYN
+//!    exchange, numbered and acknowledged delivery), the control session's
+//!    messages, authentication, identification, and the hotspot's network for
+//!    the iPhone. Written.
+//! 3. Transports: wireless, as the board has no USB port for phones. iAP2
+//!    runs over Bluetooth RFCOMM (`bluetooth`): NavBridge offers the
+//!    accessory's iAP2 service ([`IAP2_ACCESSORY_UUID`]) and the CarPlay one
+//!    beside Android Auto's wireless service, and calls a paired iPhone's own
+//!    iAP2 service ([`IAP2_DEVICE_UUID`]). Once identified, the iPhone gets
+//!    the hotspot's network, and CarPlayStartSession sends it to the car's
+//!    receiver there (`receiver`): the session runs over Wi-Fi. Wired, `usb`
+//!    puts an iPhone in its CarPlay configuration; nothing uses it.
+//! 4. The CarPlay session over IP, at the receiver, which mDNS announces:
+//!    pairing with the car's long-term key (`keys`, `pairing`, on `srp` and
+//!    `crypto`), the encrypted channel (`channel`), then the session itself
+//!    (`session`, its property lists in `bplist`): auth-setup with the
+//!    coprocessor, GET /info, and SETUP's event channel, timing, and screen
+//!    and audio streams (`streams`). The screen's H.264 shows in the
+//!    projection's view, through a decoder of its own, and the car's keys and
+//!    touches go back as HID reports (`input`). The iPhone's sound, PCM,
+//!    AAC-LC or Opus, plays on core.toml's [audio] playback device
+//!    (`audio`), and Siri and calls hear the car's microphone, from its
+//!    capture device (`microphone`). A session ends when the iPhone closes
+//!    it, falls silent, or wireless mode ends.
 //!
 //! The iPhone's video and the projection share the UI's projection view, and
 //! the session keeps the same rules as Android Auto's: one phone at a time,
@@ -34,9 +44,10 @@
 //! it lets the core recover a coprocessor that stops answering. The iPhone's
 //! USB port stays on the Pi's USB host, as for Android Auto.
 //!
-//! The core does not start CarPlay yet. Once it does, Android Auto's USB
-//! discovery must leave Apple's devices alone: an iPhone's PTP interface
-//! looks like a phone to it.
+//! With `[carplay] enabled`, wireless CarPlay runs as far as showing the
+//! iPhone's screen and playing its sound. Android Auto's USB discovery leaves
+//! Apple's devices alone,
+//! though an iPhone's PTP interface looks like a phone to it.
 //!
 //! The protocol facts follow LIVI by Lasse Heitgres
 //! (<https://github.com/f-io/LIVI>, GPL-3.0-or-later); NavBridge's code is its
@@ -45,18 +56,209 @@
 //! its legal notices and documentation: should code from it be ported, that
 //! line goes in the README.
 
-// Until the core starts CarPlay.
+// The wired parts, which nothing uses yet.
 #![allow(dead_code)]
 
+pub mod audio;
+pub mod bluetooth;
+pub mod bplist;
+pub mod channel;
+pub mod crypto;
 pub mod iap2;
+pub mod input;
+pub mod keys;
 pub mod mfi;
+pub mod microphone;
+pub mod pairing;
+pub mod receiver;
+pub mod session;
+pub mod srp;
+pub mod streams;
 #[cfg(test)]
 mod tests;
 pub mod usb;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
+use crate::services::android_auto::ProjectionScreen;
+use crate::services::wifi::HotspotWatch;
+use audio::Devices;
+use iap2::accessory::{Hotspot, StartSession, WifiConfiguration};
+use iap2::identification::Identity;
+use keys::LongTermKey;
+use receiver::{Announcement, Receiver};
 use serde::Deserialize;
+use tracing::warn;
+
+/// The accessory's wireless iAP service, which an iPhone connects to.
+pub const IAP2_ACCESSORY_UUID: &str = "00000000-deca-fade-deca-deafdecacaff";
+
+/// An iPhone's own wireless iAP service, which the accessory connects to: a
+/// paired device that lists it is an iPhone.
+pub const IAP2_DEVICE_UUID: &str = "00000000-deca-fade-deca-deafdecacafe";
+
+/// Offered beside the iAP2 service, for the iPhone to see a CarPlay car.
+pub const CARPLAY_UUID: &str = "ec884348-cd41-40a2-9727-575d50bf1fd3";
+
+/// What wireless CarPlay needs: core.toml's `[carplay]`, who the car is, its
+/// long-term key, and its receiver on the hotspot.
+pub struct Accessory {
+    pub config: CarPlayConfig,
+    pub identity: Identity,
+    key: Result<Arc<LongTermKey>, String>,
+    /// Started for the first iPhone sent to it; it then stays.
+    receiver: Mutex<Option<Receiver>>,
+    /// Where the iPhone's screen shows, once the projection has started.
+    screen: OnceLock<ProjectionScreen>,
+    /// ALSA's devices for the iPhone's sound and the car's microphone; None,
+    /// neither is used.
+    sound: Option<Devices>,
+}
+
+impl Accessory {
+    /// The car goes by `name`, as on Bluetooth and Wi-Fi: NavBridge-984B. Its
+    /// long-term key is kept at `key`, and made there the first time. The
+    /// iPhone's sound plays, and the car's microphone is captured, on ALSA's
+    /// `sound` devices.
+    pub fn new(config: CarPlayConfig, sound: Option<Devices>, name: String, key: &Path) -> Self {
+        let key = LongTermKey::load_or_create(key).map(Arc::new);
+        if let Err(e) = &key {
+            warn!(%e, "CarPlay: no long-term key, so no iPhone is sent to the receiver");
+        }
+        Self {
+            config,
+            key,
+            receiver: Mutex::new(None),
+            screen: OnceLock::new(),
+            sound,
+            identity: Identity {
+                serial_number: name.clone(),
+                name,
+                model: "NavBridge".into(),
+                manufacturer: "NavBridge".into(),
+                firmware_version: env!("CARGO_PKG_VERSION").into(),
+                hardware_version: "1.0".into(),
+                language: "en".into(),
+            },
+        }
+    }
+
+    /// The iPhone's screen shows in `screen`, the projection's view, from
+    /// the next receiver on.
+    pub fn show_on(&self, screen: ProjectionScreen) {
+        let _ = self.screen.set(screen);
+    }
+
+    /// Ends the iPhones' sessions at the receiver, as wireless mode's end
+    /// does: the hotspot is gone, and they would wait for it.
+    pub fn end_sessions(&self) {
+        if let Some(receiver) = self.receiver.lock().unwrap().as_ref() {
+            receiver.end_sessions();
+        }
+    }
+
+    /// The receiver's port, once it listens and is announced; iPhones pair
+    /// with `car`.
+    fn listen(&self, announcement: Announcement, car: Arc<LongTermKey>) -> Result<u16, String> {
+        let mut receiver = self.receiver.lock().unwrap();
+        if let Some(receiver) = receiver.as_ref() {
+            return Ok(receiver.port);
+        }
+        let screen = self.screen.get().cloned();
+        let started = Receiver::start(
+            &announcement,
+            car,
+            self.config.clone(),
+            screen,
+            self.sound.clone(),
+        )?;
+        let port = started.port;
+        *receiver = Some(started);
+        Ok(port)
+    }
+}
+
+/// The hotspot as an iPhone's iAP2 link sees it: it waits up to `wait` for
+/// the hotspot to be up.
+pub struct OnHotspot<'a> {
+    pub accessory: &'a Accessory,
+    pub watch: &'a HotspotWatch,
+    pub wait: Duration,
+    /// The Bluetooth adapter's address, as written, which GET /info gives.
+    pub bluetooth: Option<[u8; 6]>,
+}
+
+impl OnHotspot<'_> {
+    fn up(&self) -> Result<crate::services::wifi::Hotspot, String> {
+        if !self.watch.wait(self.wait) {
+            return Err(format!(
+                "the hotspot was not up within {} s",
+                self.wait.as_secs()
+            ));
+        }
+        self.watch.details()
+    }
+}
+
+impl Hotspot for OnHotspot<'_> {
+    fn network(&self) -> Result<WifiConfiguration, String> {
+        let hotspot = self.up()?;
+        Ok(WifiConfiguration {
+            ssid: hotspot.ssid,
+            passphrase: hotspot.key,
+            channel: hotspot.channel,
+        })
+    }
+
+    fn session(&self) -> Result<StartSession, String> {
+        let hotspot = self.up()?;
+        let key = self.accessory.key.as_ref().map_err(Clone::clone)?;
+        // The link-local address, as iPhones are given; without one, the
+        // IPv4 address, to see what the iPhone makes of it.
+        let address = match self.watch.link_local() {
+            Some(address) => address.to_string(),
+            None => {
+                warn!(
+                    interface = self.watch.interface(),
+                    "CarPlay: the hotspot has no IPv6 link-local address"
+                );
+                hotspot.address.to_string()
+            }
+        };
+        let device_id = hotspot.bssid.to_uppercase();
+        let port = self.accessory.listen(
+            Announcement {
+                name: self.accessory.identity.name.clone(),
+                interface: self.watch.interface().into(),
+                device_id: device_id.clone(),
+                public_key: key.public_hex(),
+                pairing_id: key.pairing_id.clone(),
+                bluetooth: self.bluetooth.map(|address| {
+                    address
+                        .iter()
+                        .map(|byte| format!("{byte:02X}"))
+                        .collect::<Vec<_>>()
+                        .join(":")
+                }),
+            },
+            key.clone(),
+        )?;
+        Ok(StartSession {
+            network: WifiConfiguration {
+                ssid: hotspot.ssid,
+                passphrase: hotspot.key,
+                channel: hotspot.channel,
+            },
+            address,
+            port,
+            device_id,
+            public_key: key.public_hex(),
+            source_version: receiver::SOURCE_VERSION.into(),
+        })
+    }
+}
 
 /// `[carplay]` in core.toml.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]

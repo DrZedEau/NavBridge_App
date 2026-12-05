@@ -177,16 +177,16 @@ pub struct Synchronization {
 impl Synchronization {
     const VERSION: u8 = 1;
 
-    /// The accessory's offer: the control session (id 10), the external
-    /// accessory one (11) and file transfer (12).
+    /// The accessory's offer, as LIVI's that iPhones take: the control
+    /// session (id 10), the external accessory one (11) and file transfer (12).
     pub fn accessory() -> Self {
         Self {
-            max_outstanding: 30,
+            max_outstanding: 4,
             max_packet_length: u16::MAX,
-            retransmission_timeout: 4000,
-            cumulative_ack_timeout: 500,
-            max_retransmissions: 4,
-            max_cumulative_acks: 3,
+            retransmission_timeout: 1500,
+            cumulative_ack_timeout: 100,
+            max_retransmissions: 5,
+            max_cumulative_acks: 2,
             sessions: vec![
                 Session {
                     id: super::CONTROL_SESSION,
@@ -201,7 +201,7 @@ impl Synchronization {
                 Session {
                     id: super::FILE_TRANSFER_SESSION,
                     kind: SessionKind::FileTransfer as u8,
-                    version: 1,
+                    version: 2,
                 },
             ],
         }

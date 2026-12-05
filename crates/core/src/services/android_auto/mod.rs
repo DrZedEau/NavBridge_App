@@ -11,12 +11,14 @@ mod transport;
 mod usb;
 pub mod wireless;
 
+mod lent;
 mod listen;
 mod runner;
 mod service;
 #[cfg(test)]
 mod tests;
 
+pub use lent::{LentInput, LentScreen, ProjectionScreen};
 pub use service::{CarBluetooth, ProjectionService};
 
 use std::sync::mpsc::{Receiver, SyncSender};
@@ -70,6 +72,14 @@ struct Inbox {
     commands: Receiver<Command>,
     wake: SyncSender<()>,
     woken: Receiver<()>,
+}
+
+impl State {
+    /// Driving restrictions, as Android Auto's session has them: on unless
+    /// parked and, while the I-Bus gives the speed, standing still.
+    fn restricted(&self) -> bool {
+        !self.parked || self.speed.is_some_and(|kmh| kmh > 0)
+    }
 }
 
 /// Projection events for the main loop.

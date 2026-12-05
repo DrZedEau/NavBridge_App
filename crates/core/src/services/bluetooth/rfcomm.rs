@@ -58,3 +58,23 @@ pub(super) fn listened(device: [u8; 6], channel: u8) -> bool {
         Err(e) if e.raw_os_error() == Some(libc::EADDRINUSE)
     )
 }
+
+/// The adapter's address on a connected RFCOMM socket, as written:
+/// 2C:CF:67:E1:98:4D is `[0x2C, 0xCF, 0x67, 0xE1, 0x98, 0x4D]`.
+pub(super) fn local_address(socket: &impl AsRawFd) -> Option<[u8; 6]> {
+    let mut address = RfcommAddress {
+        family: 0,
+        device: [0; 6],
+        channel: 0,
+    };
+    let mut length = std::mem::size_of::<RfcommAddress>() as libc::socklen_t;
+    let pointer = (&raw mut address).cast::<libc::sockaddr>();
+    // SAFETY: an address of the length given.
+    let named = unsafe { libc::getsockname(socket.as_raw_fd(), pointer, &mut length) } == 0;
+    if !named || address.family != AF_BLUETOOTH as libc::sa_family_t {
+        return None;
+    }
+    let mut device = address.device;
+    device.reverse();
+    Some(device)
+}

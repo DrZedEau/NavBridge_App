@@ -108,6 +108,19 @@ fn calls_stop_once_a_phone_sets_up() {
     call_in_turn(&phones, &shared, &answered, setup_time, |_: &String| {
         panic!("a phone was called during another's setup")
     });
+
+    // Nor while an iPhone's iAP2 link is open; closing the links, as
+    // wireless mode's end does, ends it for the iPhone too.
+    let shared = Mutex::new(Shared::default());
+    let (link, iphone) = std::os::unix::net::UnixStream::pair().unwrap();
+    shared.lock().unwrap().open_iap2(link);
+    call_in_turn(&phones, &shared, &answered, setup_time, |_: &String| {
+        panic!("a phone was called while an iPhone's iAP2 link was open")
+    });
+    assert_eq!(shared.lock().unwrap().close_iap2(), 1);
+    assert!(!shared.lock().unwrap().is_joining());
+    let mut byte = [0u8; 1];
+    assert_eq!(std::io::Read::read(&mut &iphone, &mut byte).unwrap(), 0);
 }
 
 #[test]
@@ -138,6 +151,7 @@ fn phone(name: &str, address: &str) -> Phone {
         .unwrap(),
         address: address.into(),
         name: name.into(),
+        iphone: false,
     }
 }
 
@@ -210,6 +224,24 @@ fn a_disconnected_phone_is_turned_away_and_ends_its_session() {
     assert!(shared.turned_away.contains(&pixel.path));
 }
 
+#[test]
+fn a_forgotten_phone_ends_its_session() {
+    let pixel = phone("Pixel 10", "64:9D:38:E1:B6:24");
+    let bluetooth = service(vec![pixel.clone(), phone("Pixel 8", "A0:B1:C2:D3:E4:F5")]);
+    bluetooth.shared.lock().unwrap().last_setup = Some(pixel.path.clone());
+
+    // Not the session's phone.
+    assert_eq!(bluetooth.forget(1), Some(false));
+    // The session's.
+    assert_eq!(bluetooth.forget(0), Some(true));
+    // No such phone.
+    assert_eq!(bluetooth.forget(2), None);
+    // Unpairing is BlueZ's: the phones are listed again once it has, and
+    // none is turned away for it.
+    assert_eq!(bluetooth.phones(), ["Pixel 10", "Pixel 8"]);
+    assert!(bluetooth.shared.lock().unwrap().turned_away.is_empty());
+}
+
 /// Registers NavBridge's services with the real BlueZ, then removes them.
 /// The adapter's name and visibility are left alone.
 #[test]
@@ -235,9 +267,9 @@ fn live_bluez_registration() {
         adapter.pairable().unwrap(),
         adapter.discoverable().unwrap()
     );
-    register_services(&connection).unwrap();
+    register_services(&connection, true).unwrap();
     // Twice is fine, as after a restart of NavBridge.
-    let channel = register_services(&connection).unwrap();
+    let channel = register_services(&connection, true).unwrap();
     let device = bluetooth_address(&adapter.address().unwrap()).unwrap();
     assert!(
         listened(device, channel),
@@ -250,4 +282,10 @@ fn live_bluez_registration() {
     );
     unregister_services(&connection).unwrap();
     assert!(!listened(device, channel), "channel {channel} still taken");
+}
+
+#[test]
+fn only_a_bluetooth_socket_has_an_adapter_address() {
+    let (socket, _) = std::os::unix::net::UnixStream::pair().unwrap();
+    assert_eq!(super::rfcomm::local_address(&socket), None);
 }

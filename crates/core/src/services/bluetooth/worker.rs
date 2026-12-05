@@ -11,11 +11,12 @@ use std::time::{Duration, Instant};
 use super::agent::Agent;
 use super::bluez::{
     adapter, devices, paired_phones, register_agent, register_services, unregister_agent,
-    unregister_services, Device, Device1ProxyBlocking, AGENT, HEADSET_GATEWAY_UUID,
-    HEADSET_PROFILE, WIRELESS_PROFILE,
+    unregister_services, Device, Device1ProxyBlocking, AGENT, CARPLAY_PROFILE,
+    HEADSET_GATEWAY_UUID, HEADSET_PROFILE, IAP2_CLIENT_PROFILE, IAP2_PROFILE, WIRELESS_PROFILE,
 };
-use super::profiles::{HeadsetProfile, WirelessProfile, HOTSPOT_WAIT};
+use super::profiles::{CarPlayProfile, HeadsetProfile, WirelessProfile, HOTSPOT_WAIT};
 use super::{Phone, Request, Shared, Update, PAIRING_TIME};
+use crate::services::carplay::{Accessory, IAP2_DEVICE_UUID};
 use crate::services::wifi;
 use tracing::{debug, info, warn};
 use zbus::blocking::Connection;
@@ -50,6 +51,8 @@ pub(super) struct Worker {
     pub(super) hotspot: bool,
     /// For the phones' setup, which waits for the hotspot.
     pub(super) watch: wifi::HotspotWatch,
+    /// Wireless CarPlay, with core.toml's `[carplay] enabled`.
+    pub(super) carplay: Option<Arc<Accessory>>,
     pub(super) early_until: Option<Instant>,
     pub(super) session: bool,
     /// The agent and profiles are registered with BlueZ.
@@ -112,7 +115,7 @@ pub(super) fn call_in_turn<P>(
             }
         }
         if joining() {
-            debug!(phone = %name, "a phone is setting up wireless Android Auto: not called");
+            debug!(phone = %name, "a phone is setting up wireless Android Auto or CarPlay: not called");
             break;
         }
         let started = Instant::now();
@@ -145,6 +148,7 @@ impl Worker {
                     }
                 }
                 Ok(Request::Disconnect(device)) => self.disconnect(&device),
+                Ok(Request::Forget(device)) => self.forget(&device),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     if self.pairing {
@@ -221,7 +225,12 @@ impl Worker {
         self.next_setup = Instant::now() + RETRY;
         match self.register() {
             Ok(channel) => {
-                info!(name = %self.name, channel, "Bluetooth ready for wireless Android Auto");
+                info!(
+                    name = %self.name,
+                    channel,
+                    carplay = self.carplay.is_some(),
+                    "Bluetooth ready for wireless Android Auto"
+                );
                 self.registered = true;
                 // The agent is registered with the profiles now.
                 self.agent = false;
@@ -237,7 +246,7 @@ impl Worker {
         let adapter = adapter(&connection)?;
         adapter.set_powered(true)?;
         adapter.set_alias(&self.name)?;
-        register_services(&connection)
+        register_services(&connection, self.carplay.is_some())
     }
 
     pub(super) fn down(&mut self) {
@@ -257,6 +266,16 @@ impl Worker {
         let mut shared = self.shared.lock().unwrap();
         shared.joining = None;
         shared.last_setup = None;
+        let closed = shared.close_iap2();
+        if closed > 0 {
+            info!(
+                links = closed,
+                "CarPlay: iPhones' iAP2 links closed with wireless mode"
+            );
+        }
+        if let Some(accessory) = &self.carplay {
+            accessory.end_sessions();
+        }
         info!("Bluetooth off for wireless Android Auto");
     }
 
@@ -272,6 +291,21 @@ impl Worker {
             let wireless = WirelessProfile(self.shared.clone(), self.watch.clone());
             server.at(WIRELESS_PROFILE, wireless)?;
             server.at(HEADSET_PROFILE, HeadsetProfile)?;
+            if let Some(accessory) = &self.carplay {
+                for (path, service) in [
+                    (IAP2_PROFILE, "the iAP2 service"),
+                    (CARPLAY_PROFILE, "the CarPlay service"),
+                    (IAP2_CLIENT_PROFILE, "its own iAP2 service"),
+                ] {
+                    let profile = CarPlayProfile {
+                        shared: self.shared.clone(),
+                        accessory: accessory.clone(),
+                        hotspot: self.watch.clone(),
+                        service,
+                    };
+                    server.at(path, profile)?;
+                }
+            }
         }
         self.connection = Some(connection.clone());
         Ok(connection)
@@ -430,20 +464,48 @@ impl Worker {
         self.refresh_phones();
     }
 
+    /// Unpairs a phone through BlueZ, which ends its connections; it is then
+    /// no longer listed, called or turned away.
+    pub(super) fn forget(&mut self, device: &OwnedObjectPath) {
+        let removed = self
+            .connection()
+            .and_then(|connection| adapter(&connection)?.remove_device(device));
+        match removed {
+            Ok(()) => info!(%device, "phone forgotten: BlueZ unpaired it"),
+            Err(e) => warn!(%e, %device, "could not forget the phone"),
+        }
+        self.shared
+            .lock()
+            .unwrap()
+            .turned_away
+            .retain(|path| path != device);
+        self.refresh_phones();
+    }
+
     /// Calls the paired phones as a headset, or only the default one, on a
-    /// thread of its own: a phone out of range takes seconds to fail. Phones
-    /// disconnected from the menu are left alone.
+    /// thread of its own: a phone out of range takes seconds to fail. With
+    /// CarPlay on, an iPhone is called on its own iAP2 service instead, which
+    /// starts wireless CarPlay. Phones disconnected from the menu are left
+    /// alone.
     pub(super) fn call_phones(&mut self) {
         self.refresh_phones();
         let Some(connection) = self.connection.clone() else {
             return;
         };
         let turned_away = self.shared.lock().unwrap().turned_away.clone();
-        let phones: Vec<(OwnedObjectPath, String)> =
+        let carplay = self.carplay.is_some();
+        let phones: Vec<((OwnedObjectPath, &'static str), String)> =
             to_call(&self.phones, self.default_phone.as_deref())
                 .into_iter()
                 .filter(|phone| !turned_away.contains(&phone.path))
-                .map(|phone| (phone.path, phone.name))
+                .map(|phone| {
+                    let service = if carplay && phone.iphone {
+                        IAP2_DEVICE_UUID
+                    } else {
+                        HEADSET_GATEWAY_UUID
+                    };
+                    ((phone.path, service), phone.name)
+                })
                 .collect();
         if phones.is_empty() || self.calling.swap(true, Ordering::Relaxed) {
             return;
@@ -454,12 +516,18 @@ impl Worker {
         let spawned = thread::Builder::new()
             .name("bluetooth-call".into())
             .spawn(move || {
-                call_in_turn(&phones, &shared, &answered, ANSWER_TO_SETUP, |path| {
-                    Device1ProxyBlocking::builder(&connection)
-                        .path(path.as_str())?
-                        .build()?
-                        .connect_profile(HEADSET_GATEWAY_UUID)
-                });
+                call_in_turn(
+                    &phones,
+                    &shared,
+                    &answered,
+                    ANSWER_TO_SETUP,
+                    |(path, service)| {
+                        Device1ProxyBlocking::builder(&connection)
+                            .path(path.as_str())?
+                            .build()?
+                            .connect_profile(service)
+                    },
+                );
                 calling.store(false, Ordering::Relaxed);
             });
         if spawned.is_err() {

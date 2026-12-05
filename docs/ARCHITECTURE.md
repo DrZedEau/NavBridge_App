@@ -75,7 +75,8 @@ each one.
 - Discovery: devices with an MTP/PTP or ADB interface, or already in accessory
   mode, are switched to Android Open Accessory (AOA) mode. A device that cannot
   be opened or does not speak AOA is skipped until it is replugged, so it cannot
-  hide a phone on another port.
+  hide a phone on another port. Apple's devices (vendor 0x05AC) are left to
+  CarPlay: their PTP interface looks like a phone's, but they are never opened.
 - At startup, a phone still in accessory mode from an earlier run is reset so its
   first session starts fresh.
 - A reader thread queues 16 KB bulk transfers. The session thread sleeps until USB
@@ -358,7 +359,7 @@ which `pdc.rs` takes as the car's proportions (`CAR_ASPECT`), so that each
 fills the car's place and the fields meet its bumpers; drawn front up, they
 are turned inside the SVG.
 
-## CarPlay (prepared, not started yet)
+## CarPlay (wireless, as far as the iPhone's screen)
 
 Native CarPlay, with Apple's MFi authentication coprocessor on the board's I²C:
 the module's SDA0/SCL0 (pins 82 and 80), which a CM4 (`dtparam=i2c_vc=on`,
@@ -367,14 +368,58 @@ i2c6 on GPIO38/39) both show as `/dev/i2c-10`, at 0x10. core.toml's
 `[carplay]` names the bus and the address (`mfi_bus`, `mfi_address`); without
 an address the core tries 0x10, then 0x11. `services/carplay` has its bottom
 layers: the coprocessor
-(certificate and challenge signatures), iAP2's link packets and control
-session messages, the authentication exchange, and putting a wired iPhone in
-its CarPlay USB configuration through sysfs, which adds an NCM network link;
-the Pi stays the USB host. Next: iAP2's reliable delivery and identification,
-the wired (usbmux, the iPhone's CarPlay service) and wireless (iAP2 over
-Bluetooth RFCOMM, then the hotspot) transports, and the CarPlay session over
-IP, whose H.264 screen goes into the projection's video pipeline. Android
-Auto's USB discovery must then leave Apple's devices alone.
+(certificate and challenge signatures; on a CM5 board the chip answers at 0x10
+with protocol 3.0, a 608-byte certificate and 64-byte signatures, as the ignored
+test `live_coprocessor_on_the_default_bus` shows), and iAP2: its link
+(`iap2::delivery`: the detect marker, the SYN exchange in which the accessory
+takes the iPhone's limits, and numbered, acknowledged, retransmitted packets,
+without I/O), the control session's messages, authentication, identification
+(the car's Bluetooth and wireless CarPlay transports), and the hotspot's network
+for the iPhone (`iap2::accessory`).
+
+The board has no USB port for phones, so CarPlay is wireless. With
+`[carplay] enabled`, the Bluetooth service offers the accessory's iAP2 service
+(`00000000-deca-fade-deca-deafdecacaff`) and a CarPlay one beside Android
+Auto's, and, while wireless mode is on, calls a paired iPhone (one that lists
+its own iAP2 service, `...cafe`) on that service instead of as a headset.
+Either way the RFCOMM link goes to `carplay::bluetooth::serve`, which runs iAP2
+over it with the coprocessor and answers the iPhone's
+RequestAccessoryWiFiConfigurationInformation with the hotspot's name,
+password, WPA2 and channel. Once the iPhone's CarPlayAvailability says wireless
+CarPlay is available, CarPlayStartSession sends it to the car's receiver: the
+hotspot's network, its IPv6 link-local address (the hotspot profile has
+`ipv6.method link-local`), port 7000, the hotspot's MAC as the car's
+identifier, and the car's Ed25519 long-term public key (`carplay::keys`, made
+once and kept as `carplay-key.json` beside settings.toml). The receiver
+(`carplay::receiver`) listens there, is announced as `_airplay._tcp` through
+avahi on the hotspot's interface. The iPhone pairs there over RTSP: pair-setup
+(`carplay::pairing`: SRP-6a with the 3072-bit group, SHA-512 and the setup
+code 3939 in `carplay::srp`, then both long-term Ed25519 keys, signed; the
+iPhone's is kept with the car's key), and pair-verify on each connection
+(X25519, signed with the long-term keys), after which the connection is
+encrypted (`carplay::channel`: frames of at most 0x4000 bytes, ChaCha20-Poly1305
+with HKDF-SHA512 keys, `carplay::crypto`, all on OpenSSL). The session follows
+(`carplay::session`, binary property lists in `carplay::bplist`): auth-setup,
+which the coprocessor signs (SHA-256 of both X25519 keys for a 3.0 chip, the
+signature AES-128-CTR-encrypted), GET /info, SETUP's event channel and timing,
+then SETUP's streams (`carplay::streams`), each with a key from pair-verify's
+secret and its stream connection identifier. The car answers the event
+channel's requests and sends its own there (forceKeyFrame). The main screen's
+H.264 (an avcC record, then frames whose NAL units are length-prefixed) becomes
+Annex B's and goes to a `VideoPipeline` of its own, which publishes into the
+projection's view: `android_auto::ProjectionScreen` lends the view and its
+state, so the UI sees a phone that connects, streams and leaves, while no
+Android phone has it. While it is lent, the UI's keys, touches and home key go
+to the iPhone instead of Android Auto (`carplay::input`): hidSendReport on the
+event channel, from the knob and touch screen GET /info offers (left and right
+turn the knob, up and down nudge it, select, back and home tap its buttons).
+A session ends when the iPhone closes it, falls silent for 10 s (it asks POST
+/feedback every 2 s), or wireless mode ends. Audio is counted, not played.
+While an iPhone's iAP2 link is open no phone is called, and wireless mode's end
+closes it. Every step and every other message from the iPhone is logged with
+the "CarPlay:" prefix. Next: audio. `usb` can put a wired iPhone in its CarPlay
+configuration; nothing uses it. Android Auto's USB discovery leaves Apple's
+devices alone.
 
 ## Next
 

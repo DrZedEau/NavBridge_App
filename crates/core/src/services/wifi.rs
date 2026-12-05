@@ -10,7 +10,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     io::{self, Read},
-    net::Ipv4Addr,
+    net::{Ipv4Addr, Ipv6Addr},
     process::Command,
     sync::{
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
@@ -23,12 +23,15 @@ use tracing::{debug, info, warn};
 
 /// The hotspot's NetworkManager profile. It never connects on its own, so
 /// after a crash or a reboot the Wi-Fi is back on the home network.
-/// Its interface and channel are core.toml's `[wireless]`.
+/// Its interface and channel are core.toml's `[wireless]`. Besides its IPv4
+/// address it has an IPv6 link-local one, where wireless CarPlay sends iPhones.
 const PROFILE: &str = "navbridge-hotspot";
 /// The hotspot's own address, where phones open the Android Auto session.
 /// They get theirs over DHCP.
 pub const HOTSPOT_IP: Ipv4Addr = Ipv4Addr::new(10, 42, 0, 1);
 const ADDRESS: &str = "10.42.0.1/24";
+/// The hotspot's IPv6: a link-local address only.
+const IPV6_METHOD: &str = "link-local";
 const REFRESH: Duration = Duration::from_secs(10);
 /// A hotspot that failed or dropped is started again after this long, doubled
 /// up to `RETRY_MAX` while it keeps failing. Short at first: at boot, the
@@ -44,6 +47,8 @@ pub struct Hotspot {
     pub ssid: String,
     pub key: String,
     pub bssid: String,
+    /// Its channel, for wireless CarPlay.
+    pub channel: u8,
 }
 
 /// What the Wi-Fi does, as the Wi-Fi thread last saw it.
@@ -65,6 +70,20 @@ fn mac_address(interface: &str) -> io::Result<String> {
     fs::read_to_string(format!("/sys/class/net/{interface}/address"))
 }
 
+/// The IPv6 link-local address of `interface` in /proc/net/if_inet6's
+/// `table`: each line an address in 32 hex digits, the interface's index, the
+/// prefix length, the scope (20 for link), flags and the interface's name.
+fn link_local_in(table: &str, interface: &str) -> Option<Ipv6Addr> {
+    table.lines().find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let [address, _, _, "20", _, name] = fields[..] else {
+            return None;
+        };
+        let address = Ipv6Addr::from(u128::from_str_radix(address, 16).ok()?);
+        (name == interface && address.is_unicast_link_local()).then_some(address)
+    })
+}
+
 /// The hotspot for a phone's Bluetooth setup: whether it is up, as the Wi-Fi
 /// thread last saw it, since the setup must not send the phone there any
 /// sooner, and then its details.
@@ -79,12 +98,16 @@ impl HotspotWatch {
     /// The hotspot's details as NetworkManager has them.
     pub fn details(&self) -> Result<Hotspot, String> {
         let nmcli = Nmcli(vec!["nmcli".into()]);
-        let fields = "802-11-wireless.ssid,802-11-wireless-security.psk";
+        let fields = "802-11-wireless.ssid,802-11-wireless-security.psk,802-11-wireless.channel";
         let values = nmcli.run(&["-s", "-t", "-g", fields, "connection", "show", PROFILE])?;
         let mut lines = values.lines();
         let (Some(ssid), Some(key)) = (lines.next(), lines.next()) else {
             return Err("the hotspot has no network name or password".into());
         };
+        let channel = lines
+            .next()
+            .and_then(|channel| channel.trim().parse().ok())
+            .unwrap_or(0);
         // While the hotspot is up, the interface's address is its BSSID.
         let mac = mac_address(&self.interface)
             .map_err(|e| format!("read {} address: {e}", self.interface))?;
@@ -93,7 +116,21 @@ impl HotspotWatch {
             ssid: ssid.into(),
             key: key.into(),
             bssid: mac.trim().into(),
+            channel,
         })
+    }
+
+    /// The hotspot's interface, as wlan0.
+    pub fn interface(&self) -> &str {
+        &self.interface
+    }
+
+    /// The interface's IPv6 link-local address, once the hotspot is up.
+    pub fn link_local(&self) -> Option<Ipv6Addr> {
+        link_local_in(
+            &fs::read_to_string("/proc/net/if_inet6").ok()?,
+            &self.interface,
+        )
     }
 
     /// The name NavBridge goes by on Wi-Fi and Bluetooth, such as
@@ -371,10 +408,11 @@ impl Wifi {
     }
 
     /// Moves a profile created earlier to core.toml's interface and channel,
-    /// if they have changed since. Its network name and password stay.
+    /// if they have changed since, and gives it an IPv6 link-local address if
+    /// it was made without. Its network name and password stay.
     fn follow_config(&self) {
         let (interface, channel) = (&self.config.interface, self.config.channel.to_string());
-        let fields = "connection.interface-name,802-11-wireless.channel";
+        let fields = "connection.interface-name,802-11-wireless.channel,ipv6.method";
         let Ok(kept) = self
             .nmcli
             .run(&["-t", "-g", fields, "connection", "show", PROFILE])
@@ -383,7 +421,10 @@ impl Wifi {
         };
         // In whichever order nmcli lists them: a name is never a number.
         let kept: Vec<&str> = kept.lines().map(str::trim).collect();
-        if kept.contains(&interface.as_str()) && kept.contains(&channel.as_str()) {
+        if kept.contains(&interface.as_str())
+            && kept.contains(&channel.as_str())
+            && kept.contains(&IPV6_METHOD)
+        {
             return;
         }
         let changed = [
@@ -394,6 +435,8 @@ impl Wifi {
             interface,
             "802-11-wireless.channel",
             &channel,
+            "ipv6.method",
+            IPV6_METHOD,
         ];
         match self.nmcli.run(&changed) {
             Ok(_) => info!(%interface, %channel, "the hotspot follows core.toml"),
@@ -519,7 +562,7 @@ fn profile_args(config: &WirelessConfig, ssid: &str, password: &str) -> Vec<Stri
         "ipv4.addresses",
         ADDRESS,
         "ipv6.method",
-        "disabled",
+        IPV6_METHOD,
     ]
     .map(String::from)
     .to_vec()
@@ -591,6 +634,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_hotspots_link_local_address_is_read_from_the_kernels_table() {
+        let table = "\
+2a010e0a115b8d808aa29efffe538517 03 40 00 00     wlan0
+00000000000000000000000000000001 01 80 10 80       lo
+fe800000000000008aa29efffe538517 03 40 20 80     wlan0
+fe800000000000000000000000000002 04 40 20 80     eth0
+";
+        let expected: Ipv6Addr = "fe80::8aa2:9eff:fe53:8517".parse().unwrap();
+        assert_eq!(link_local_in(table, "wlan0"), Some(expected));
+        assert_eq!(expected.to_string(), "fe80::8aa2:9eff:fe53:8517");
+        assert_eq!(link_local_in(table, "wlan1"), None);
+        assert_eq!(link_local_in("", "wlan0"), None);
+    }
+
+    #[test]
     fn the_hotspot_is_a_5_ghz_wpa2_network_that_never_starts_on_its_own() {
         let args = profile_args(&WirelessConfig::default(), "NavBridge-984B", "secret");
         let value = |key: &str| {
@@ -605,6 +663,7 @@ mod tests {
         assert_eq!(value("wifi-sec.key-mgmt"), "wpa-psk");
         assert_eq!(value("wifi-sec.psk"), "secret");
         assert_eq!(value("ipv4.method"), "shared");
+        assert_eq!(value("ipv6.method"), "link-local");
         assert!(ADDRESS.starts_with(&format!("{HOTSPOT_IP}/")));
         assert_eq!(hotspot_ssid("2c:cf:67:e1:98:4b\n"), "NavBridge-984B");
         assert_eq!(hotspot_ssid(""), "NavBridge");
@@ -651,8 +710,8 @@ echo "$*" >> calls
 case "$*" in
   "-t -g GENERAL.CONNECTION device show wlan0") cat active ;;
   "-t -g GENERAL.CONNECTION device show wlan1") cat active ;;
-  "-t -g connection.interface-name,802-11-wireless.channel connection show navbridge-hotspot")
-    printf 'wlan0\n36\n' ;;
+  "-t -g connection.interface-name,802-11-wireless.channel,ipv6.method connection show navbridge-hotspot")
+    printf 'wlan0\n36\nlink-local\n' ;;
   "connection modify navbridge-hotspot 802-11-wireless-security.psk "*) echo "$5" > psk ;;
   "connection modify navbridge-hotspot "*) ;;
   "-s -t -g 802-11-wireless-security.psk connection show navbridge-hotspot")
@@ -939,7 +998,7 @@ esac
         // Moved, not created again: phones keep its name and password.
         assert!(!calls.contains("connection add "), "{calls}");
         let moved = "connection modify navbridge-hotspot connection.interface-name wlan1 \
-                     802-11-wireless.channel 149\n";
+                     802-11-wireless.channel 149 ipv6.method link-local\n";
         assert_eq!(calls.matches(moved).count(), 1, "{calls}");
         assert!(calls.contains("device show wlan1"), "{calls}");
         assert!(!calls.contains("unexpected"), "{calls}");

@@ -1,0 +1,244 @@
+//! The accessory's side of the control session for wireless CarPlay: it
+//! proves itself with the MFi coprocessor, identifies itself, gives the iPhone
+//! the hotspot's network when asked, and, once the iPhone says wireless
+//! CarPlay is available, starts the session: CarPlayStartSession tells it
+//! where the car's CarPlay receiver is on the hotspot. It does no I/O: each
+//! message from the iPhone gives the reply to send, if any, and a note for
+//! the log. The messages that come later are only noted, to learn what the
+//! iPhone asks.
+
+use std::io;
+
+use super::authentication::{answer, Step};
+use super::control::*;
+use super::identification::{self, Identity};
+use crate::services::carplay::mfi::{Coprocessor, Registers};
+
+// AccessoryWiFiConfigurationInformation's parameters.
+const WIFI_SSID: u16 = 1;
+const WIFI_PASSPHRASE: u16 = 2;
+const WIFI_SECURITY_TYPE: u16 = 3;
+const WIFI_CHANNEL: u16 = 4;
+
+/// WPA2 personal, which NetworkManager's hotspot uses.
+const SECURITY_WPA2_PERSONAL: u8 = 2;
+
+// CarPlayAvailability's parameters: the wired and wireless transports, each
+// a group saying whether CarPlay is available over it.
+const AVAILABILITY_WIRELESS: u16 = 1;
+const TRANSPORT_AVAILABLE: u16 = 0;
+
+// CarPlayStartSession's parameters.
+const START_WIRELESS_ATTRIBUTES: u16 = 1;
+const START_PORT: u16 = 2;
+const START_DEVICE_IDENTIFIER: u16 = 3;
+const START_PUBLIC_KEY: u16 = 4;
+const START_SOURCE_VERSION: u16 = 5;
+const START_SUPPORTS_MUTUAL_AUTHENTICATION: u16 = 8;
+
+/// The coprocessor version that also proves the car to the iPhone in
+/// pairing, which CarPlayStartSession then says.
+const MUTUAL_AUTHENTICATION_PROTOCOL: u8 = 3;
+
+// Its wireless attributes. The security type is left out for WPA2: it names
+// only WPA3's kinds.
+const SESSION_WIFI_SSID: u16 = 0;
+const SESSION_WIFI_PASSPHRASE: u16 = 1;
+const SESSION_WIFI_CHANNEL: u16 = 2;
+const SESSION_IP_ADDRESS: u16 = 3;
+
+/// The network an iPhone joins for wireless CarPlay: the hotspot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WifiConfiguration {
+    pub ssid: String,
+    pub passphrase: String,
+    pub channel: u8,
+}
+
+pub fn wifi_configuration(wifi: &WifiConfiguration) -> Message {
+    Message::new(
+        ACCESSORY_WIFI_CONFIGURATION_INFORMATION,
+        vec![
+            Parameter::string(WIFI_SSID, &wifi.ssid),
+            Parameter::string(WIFI_PASSPHRASE, &wifi.passphrase),
+            Parameter::u8(WIFI_SECURITY_TYPE, SECURITY_WPA2_PERSONAL),
+            Parameter::u8(WIFI_CHANNEL, wifi.channel),
+        ],
+    )
+}
+
+/// Where the iPhone finds the car's CarPlay receiver once on the hotspot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartSession {
+    pub network: WifiConfiguration,
+    /// The car's address on the hotspot: IPv6 link-local, as fe80::1.
+    pub address: String,
+    /// The receiver's TCP port.
+    pub port: u16,
+    /// The hotspot's MAC address, as 88:A2:9E:53:85:17: the car's identifier
+    /// on Wi-Fi.
+    pub device_id: String,
+    /// The car's long-term public key, in hex, which pairing proves.
+    pub public_key: String,
+    /// The receiver's version.
+    pub source_version: String,
+}
+
+/// CarPlayStartSession; `mutual` says the coprocessor can also prove the
+/// car in pairing.
+pub fn carplay_start_session(start: &StartSession, mutual: bool) -> Message {
+    let network = &start.network;
+    let mut message = Message::new(
+        CARPLAY_START_SESSION,
+        vec![
+            Parameter::group(
+                START_WIRELESS_ATTRIBUTES,
+                &[
+                    Parameter::string(SESSION_WIFI_SSID, &network.ssid),
+                    Parameter::string(SESSION_WIFI_PASSPHRASE, &network.passphrase),
+                    Parameter::u8(SESSION_WIFI_CHANNEL, network.channel),
+                    // A list of addresses, each ending in NUL: here one.
+                    Parameter::string(SESSION_IP_ADDRESS, &start.address),
+                ],
+            ),
+            Parameter::u32(START_PORT, u32::from(start.port)),
+            Parameter::string(START_DEVICE_IDENTIFIER, &start.device_id),
+            Parameter::string(START_PUBLIC_KEY, &start.public_key),
+            Parameter::string(START_SOURCE_VERSION, &start.source_version),
+        ],
+    );
+    if mutual {
+        let parameter = Parameter::u8(START_SUPPORTS_MUTUAL_AUTHENTICATION, 1);
+        message.parameters.push(parameter);
+    }
+    message
+}
+
+/// Whether CarPlayAvailability says wireless CarPlay is available.
+fn wireless_available(message: &Message) -> bool {
+    message
+        .parameter(AVAILABILITY_WIRELESS)
+        .and_then(|wireless| wireless.members().ok())
+        .is_some_and(|members| {
+            members
+                .iter()
+                .any(|member| member.id == TRANSPORT_AVAILABLE && member.data == [1])
+        })
+}
+
+/// What the controller asks of the hotspot.
+pub trait Hotspot {
+    /// Its network, once it is up.
+    fn network(&self) -> Result<WifiConfiguration, String>;
+    /// Where the car's CarPlay receiver is on it, once it listens.
+    fn session(&self) -> Result<StartSession, String>;
+}
+
+/// What a message from the iPhone did, for the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Note {
+    CertificateSent,
+    ChallengeSigned,
+    Authenticated,
+    AuthenticationFailed,
+    IdentificationSent,
+    Identified,
+    /// The parameters the iPhone refused.
+    IdentificationRejected(Vec<String>),
+    WifiSent {
+        ssid: String,
+        channel: u8,
+    },
+    WifiUnavailable(String),
+    /// CarPlayStartSession went to the iPhone.
+    SessionStarted {
+        address: String,
+        port: u16,
+    },
+    /// Wireless CarPlay is available, but the receiver is not.
+    SessionUnavailable(String),
+    /// Anything else, described.
+    Other(String),
+}
+
+pub struct Controller<R> {
+    coprocessor: Coprocessor<R>,
+    identity: Identity,
+    /// The Bluetooth adapter's address, as written.
+    bluetooth: [u8; 6],
+    /// CarPlayStartSession went: the iPhone tells again that CarPlay is
+    /// available, which does not start it twice.
+    started: bool,
+}
+
+impl<R: Registers> Controller<R> {
+    pub fn new(coprocessor: Coprocessor<R>, identity: Identity, bluetooth: [u8; 6]) -> Self {
+        Self {
+            coprocessor,
+            identity,
+            bluetooth,
+            started: false,
+        }
+    }
+
+    /// The reply to `message`, if any, and what it did. `hotspot` gives the
+    /// network and the receiver when the iPhone needs them. An error is the
+    /// coprocessor's, and ends the link.
+    pub fn handle(
+        &mut self,
+        message: &Message,
+        hotspot: &impl Hotspot,
+    ) -> io::Result<(Option<Message>, Note)> {
+        if let Some(step) = answer(&mut self.coprocessor, message)? {
+            return Ok(match step {
+                Step::Reply(reply) => {
+                    let note = if reply.id == AUTHENTICATION_CERTIFICATE {
+                        Note::CertificateSent
+                    } else {
+                        Note::ChallengeSigned
+                    };
+                    (Some(reply), note)
+                }
+                Step::Succeeded => (None, Note::Authenticated),
+                Step::Failed => (None, Note::AuthenticationFailed),
+            });
+        }
+        Ok(match message.id {
+            START_IDENTIFICATION => (
+                Some(identification::information(&self.identity, self.bluetooth)),
+                Note::IdentificationSent,
+            ),
+            IDENTIFICATION_ACCEPTED => (None, Note::Identified),
+            IDENTIFICATION_REJECTED => (
+                None,
+                Note::IdentificationRejected(identification::rejected(message)),
+            ),
+            REQUEST_ACCESSORY_WIFI_CONFIGURATION_INFORMATION => match hotspot.network() {
+                Ok(wifi) => (
+                    Some(wifi_configuration(&wifi)),
+                    Note::WifiSent {
+                        ssid: wifi.ssid,
+                        channel: wifi.channel,
+                    },
+                ),
+                Err(e) => (None, Note::WifiUnavailable(e)),
+            },
+            CARPLAY_AVAILABILITY if !self.started && wireless_available(message) => {
+                match hotspot.session() {
+                    Ok(start) => {
+                        self.started = true;
+                        let note = Note::SessionStarted {
+                            address: start.address.clone(),
+                            port: start.port,
+                        };
+                        let mutual =
+                            self.coprocessor.protocol_major == MUTUAL_AUTHENTICATION_PROTOCOL;
+                        (Some(carplay_start_session(&start, mutual)), note)
+                    }
+                    Err(e) => (None, Note::SessionUnavailable(e)),
+                }
+            }
+            _ => (None, Note::Other(describe(message))),
+        })
+    }
+}

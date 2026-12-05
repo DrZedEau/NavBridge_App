@@ -39,8 +39,15 @@ The MFi coprocessor's registers and timings, the iAP2 link and control session
 framing, the authentication message ids, the iPhone's CarPlay USB
 configuration and the iAP2 Bluetooth service UUID in
 `crates/core/src/services/carplay` follow LIVI by Lasse Heitgres
-(GPL-3.0-or-later), checked on 3 November 2026. No code was copied; the
-protocol facts were reimplemented. LIVI's NOTICE adds a term under GPL section
+(GPL-3.0-or-later), checked on 3 November 2026; so do the link's SYN values
+and acknowledgement rules, the identification, Wi-Fi and CarPlay message and
+parameter ids, and the Bluetooth service UUIDs, checked on 4 December 2026, as
+are CarPlayStartSession's parameters and values (a link-local address, the
+hotspot's MAC, an Ed25519 key in hex, mutual authentication with a 3.0
+coprocessor) and the receiver's mDNS record (`_airplay._tcp` and its TXT
+entries, among them the features value), and pairing's parameters (the setup
+code, SRP's group, hash and padding, the HKDF salts and infos, the nonce labels,
+what each side signs, and which control key reads). No code was copied; the protocol facts were reimplemented. LIVI's NOTICE adds a term under GPL section
 7(b): a work containing LIVI code, modified, unmodified or translated, must
 show "Based on LIVI by Lasse Heitgres (https://github.com/f-io/LIVI)" in its
 legal notices (such as an About screen) and its documentation. Should LIVI code

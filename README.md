@@ -6,8 +6,10 @@ directly with a USB data cable, unlock it, and accept Android Auto setup prompts
 
 Wireless Android Auto works over NavBridge's own 5 GHz hotspot once the phone
 is paired over Bluetooth, and a paired phone's calls play on the car's speakers
-and microphone over Bluetooth hands-free (see Calls). This build does not
-provide iPhone CarPlay.
+and microphone over Bluetooth hands-free (see Calls). iPhone CarPlay is in
+progress: with core.toml's `[carplay] enabled = true`, a paired iPhone starts
+wireless CarPlay over Bluetooth, gets the hotspot's network and is sent to the
+car's CarPlay receiver on it, but the CarPlay screen does not show yet.
 At launch the display shows the connected phone's projection as soon as its
 first frame is available. The display is black while waiting. Reverse gear
 takes priority, including when the app starts in reverse or no phone is
@@ -223,7 +225,8 @@ shows neither and whose vendor is absent from
 udev and replug the phone. A phone-like device that cannot be opened or does not
 support AOA is skipped until it is replugged, so it cannot hide a phone on
 another port. Audio, Arduino and GNSS interfaces are not probed as phone
-accessories.
+accessories, and Apple's devices are left to CarPlay: an iPhone shows a PTP
+interface, but Android Auto never opens it.
 
 ## Keyboard
 
@@ -474,7 +477,8 @@ a section's values as it shows it (`EVT MENU_GET section=AUDIO`), and the core
 answers each with `MENU VALUE`, such as `MENU VALUE CALLS +3 dB`. A choice
 made there (`EVT MENU_SET key=REVERSE value=PDC`) is applied, and saved to
 settings.toml; the core logs `a choice in the CD changer menu`, then sends the
-value as it now is:
+value as it now is. For `REVERSE`, `BODY_TYPE`, `DPI` and `CODEC` the board
+sends `value=Next`, and the core picks the next of its own choices:
 
 | Section | Keys |
 | --- | --- |
@@ -483,7 +487,7 @@ value as it now is:
 | VIDEO | `DPI`, `CODEC` (for the next phone) |
 | GNSS | `FIX`, `SATS`, `LAT`, `LON` |
 | SYSTEM | `MODEL`, `CPU`, `TEMP`, `RAM` |
-| PHONES | `PAIRING` (seconds left, `On` opens pairing, `Off` closes it), `PHONE1` to `PHONE4` (paired phones, `Disconnect`) |
+| PHONES | `PAIRING` (seconds left, `On` opens pairing, `Off` closes it), `PHONE1` to `PHONE4` (paired phones, `Disconnect`, or `Forget` to unpair) |
 | WIRELESS | `WIRELESS` (`wireless_android_auto`), `PASSWORD` (the hotspot's) |
 
 Choosing NavBridge in the menu (`EVT MENU_OPEN`) switches the screen to the

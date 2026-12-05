@@ -22,6 +22,8 @@ use services::android_auto::{CarBluetooth, ProjectionService};
 use services::audio::calls::CallService;
 use services::bluetooth::BluetoothService;
 use services::camera::{CameraConfig, CameraService};
+use services::carplay::audio::Devices;
+use services::carplay::Accessory;
 use services::gnss::GnssService;
 use services::ibus::IbusService;
 use services::system::SystemService;
@@ -55,8 +57,30 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     server.set_aspect_ratio(saved.aspect_ratio);
     let system = SystemService::start(config.audio.clone(), settings.clone());
     let wifi = WifiService::start(args.wireless, settings.clone(), config.wireless.clone());
+    // Wireless CarPlay starts over Bluetooth, which sends the iPhone to the
+    // car's receiver on the hotspot. The car's long-term key is kept beside
+    // settings.toml.
+    let carplay = config.carplay.enabled.then(|| {
+        let settings_path = args.settings.clone();
+        let key = settings_path
+            .unwrap_or_else(|| PathBuf::from(settings::PATH))
+            .with_file_name("carplay-key.json");
+        // The iPhone's sound plays where Android Auto's does, and the car's
+        // microphone is the same.
+        let sound = config.audio.enabled.then(|| Devices {
+            playback: config.audio.playback_device.clone(),
+            capture: config.audio.capture_device.clone(),
+        });
+        Arc::new(Accessory::new(
+            config.carplay.clone(),
+            sound,
+            wifi.watch().unit_name(),
+            &key,
+        ))
+    });
     // Sends phones to the hotspot; up while wireless mode is on.
-    let bluetooth = BluetoothService::start(wifi.watch(), saved.default_phone.clone());
+    let bluetooth =
+        BluetoothService::start(wifi.watch(), saved.default_phone.clone(), carplay.clone());
     let projection = ProjectionService::start(
         config.android_auto.clone(),
         config.audio.clone(),
@@ -69,6 +93,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             connect_hands_free: services::bluetooth::connect_hands_free,
         },
     )?;
+    // The iPhone's screen shows in the projection's view.
+    if let Some(carplay) = &carplay {
+        carplay.show_on(projection.screen());
+    }
     // While a receiver is connected, the phone gets the car's position.
     let gnss = GnssService::start(projection.gnss_input());
     // settings.toml's auto_switch: NavBridge's picture once the board's port
