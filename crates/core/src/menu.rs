@@ -242,9 +242,11 @@ impl Core {
                 .snapshot()
                 .cpu_temp_c
                 .map_or_else(none, |temp| format!("{temp:.0} C")),
-            "RAM" => self.system.snapshot().memory.map_or_else(none, |memory| {
-                format!("{}/{} MB", memory.used_kib / 1024, memory.total_kib / 1024)
-            }),
+            "RAM" => self
+                .system
+                .snapshot()
+                .memory
+                .map_or_else(none, |memory| gigabytes(memory.used_kib, memory.total_kib)),
             "PAIRING" => seconds(self.bluetooth.pairing_left()),
             "WIRELESS" => on_off(self.wifi.state().enabled).into(),
             // Until wireless mode is first on, there is no hotspot yet.
@@ -345,6 +347,18 @@ fn codec(codec: VideoCodec) -> &'static str {
     match codec {
         VideoCodec::H264 => "H264",
         VideoCodec::H265 => "H265",
+    }
+}
+
+/// Used and total memory: "2.0/7.9 GB", or whole GB from 10 GB ("5/16 GB"),
+/// so that with "RAM " it fits the board's 14 characters.
+fn gigabytes(used_kib: u64, total_kib: u64) -> String {
+    const KIB_PER_GB: f64 = 1024.0 * 1024.0;
+    let (used, total) = (used_kib as f64 / KIB_PER_GB, total_kib as f64 / KIB_PER_GB);
+    if total < 9.95 {
+        format!("{used:.1}/{total:.1} GB")
+    } else {
+        format!("{used:.0}/{total:.0} GB")
     }
 }
 
@@ -482,7 +496,13 @@ mod tests {
             assert!(fix(status).len() <= 14);
         }
         assert!(format!("{:.5}", -179.123456).len() <= 14);
-        assert!(format!("{}/{} MB", 16_384, 16_384).len() <= 14);
+        assert_eq!(gigabytes(2_097_152, 8_245_824), "2.0/7.9 GB");
+        assert_eq!(gigabytes(5_000_000, 16_454_000), "5/16 GB");
+        assert_eq!(gigabytes(10_433_000, 10_433_000), "9.9/9.9 GB");
+        assert_eq!(gigabytes(10_434_000, 10_434_000), "10/10 GB");
+        for total in [0, 1_048_576, 10_433_000, 67_108_864] {
+            assert!("RAM ".len() + gigabytes(total, total).len() <= 14);
+        }
         // Pairing's seconds, in 3 digits at most.
         assert_eq!(seconds(Some(120)), "120");
         assert_eq!(seconds(Some(1)), "1");
