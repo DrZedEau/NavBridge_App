@@ -70,22 +70,26 @@ set_car_clock = true
 # (the radio draws its menus there). Their presses always come while the
 # navigation's picture shows, so they have no name here and cannot be bound.
 #
-# Commands for Android Auto, which act only while its screen shows a phone:
+# Commands for Android Auto and CarPlay, which act only while the screen shows
+# a phone:
 #   next_track, previous_track  the next or previous track
 #   play_pause                  pauses or resumes
 #   voice_assistant             opens the phone's assistant
 #   answer_call                 answers a call
 #   end_call                    hangs up, or rejects an incoming call
-#   phone_home                  Android Auto's own home screen
+#   phone_home                  Android Auto's or CarPlay's home screen
 #   open_maps                   the phone's navigation app, such as Google Maps
 #   open_media                  the phone's media screen
-# More keys for the phone, sent as they are, once per press, also only while
+#   phone_calendar              the calendar: Android Auto's CALENDAR key,
+#                               CarPlay's Calendar app. Not working yet:
+#                               Android Auto ignores the key, and CarPlay's
+#                               is untried
+# More keys for Android Auto, sent as they are, once per press, also only while
 # its screen shows. What the phone does with each is not documented, and may be
 # nothing, so try them:
 #   phone_menu                  the MENU key
 #   phone_music                 the MUSIC key
 #   phone_contacts              the CONTACTS key
-#   phone_calendar              the CALENDAR key
 #   phone_settings              the SETTINGS key
 #   phone_notification          the NOTIFICATION key
 #   phone_app_switch            the APP_SWITCH key
@@ -116,7 +120,7 @@ preset_6 = "down"
 next = "next_track"
 previous = "previous_track"
 menu = "phone_home"
-clock = "home"
+clock = "phone_calendar"
 tape_direction = "play_pause"
 knob_press = "select"
 knob_left = "left"

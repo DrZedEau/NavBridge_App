@@ -316,7 +316,7 @@ fn default_buttons() -> BTreeMap<Button, InputAction> {
         (Button::Next, InputAction::NextTrack),
         (Button::Previous, InputAction::PreviousTrack),
         (Button::Menu, InputAction::PhoneHome),
-        (Button::Clock, InputAction::Home),
+        (Button::Clock, InputAction::PhoneCalendar),
         (Button::TapeDirection, InputAction::PlayPause),
         (Button::KnobPress, InputAction::Select),
         (Button::KnobLeft, InputAction::Left),

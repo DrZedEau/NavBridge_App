@@ -411,18 +411,19 @@ knob, and the steering wheel's buttons. The board sends each by the name
 `[ibus.buttons]` gives it (`EVT BTN name=knob_press phase=press steps=1`), and
 the UI acts on each as on the key of the same action.
 `[ibus.buttons]` in core.toml says what each button does, with the action
-names of keyboard.toml. The shipped table, with the frames the board decodes:
+names of keyboard.toml. The shipped table, the built-in one too, with the
+frames the board decodes; each command does the same in CarPlay:
 
-| Button | Press frame | Command | In Android Auto |
+| Button | Press frame | Command | In Android Auto and CarPlay |
 | --- | --- | --- | --- |
-| Preset 1 | `F0 .. .. 48 11` | `voice_assistant` | The assistant |
+| Preset 1 | `F0 .. .. 48 11` | `voice_assistant` | The assistant (Siri) |
 | Preset 2 | `F0 .. .. 48 01` | `back` | Back on the phone |
 | Preset 3 | `F0 .. .. 48 12` | `open_maps` | The navigation app |
 | Preset 4 | `F0 .. .. 48 02` | `open_media` | The media screen |
 | Preset 5, 6 | `F0 .. .. 48 13`, `03` | `up`, `down` | Another region (NavBridge: previous, next) |
 | >, < | `F0 .. .. 48 00`, `10` | `next_track`, `previous_track` | Next, previous track |
 | MENU | `F0 .. .. 48 34` | `phone_home` | Its home screen |
-| CLOCK | `F0 .. .. 48 07` | `home` | Phone home |
+| CLOCK | `F0 .. .. 48 07` | `phone_calendar` | The calendar, not yet: see below |
 | Tape direction | `F0 .. .. 48 14` | `play_pause` | Pause or resume |
 | Knob press | `F0 .. .. 48 05` | `select` | Click (NavBridge: open) |
 | Knob turn | `F0 .. .. 49 xx` | `left`, `right` | The previous or next item, one per detent |
@@ -436,10 +437,14 @@ names of keyboard.toml. The shipped table, with the frames the board decodes:
 - Telephone, AM, FM, MODE, RADIO, TONE, SELECT and INFO switch the screen on
   the board, which keeps them: they have no name in `[ibus.buttons]` and
   cannot be bound.
-- Nine commands send the phone further keys: `phone_menu`, `phone_music`,
-  `phone_contacts`, `phone_calendar`, `phone_settings`, `phone_notification`,
-  `phone_app_switch`, `phone_radio` and `phone_tel`. What the phone does with
-  each is not documented, and may be nothing.
+- `phone_calendar` sends Android Auto its CALENDAR key, and CarPlay
+  `requestUI` with `calshow:`, the iPhone Calendar's URL. It does not work
+  yet: Android Auto ignores the key (a Pixel 10, wireless, December 2026), and
+  CarPlay's URL is untried.
+- Eight commands send Android Auto further keys, and CarPlay nothing:
+  `phone_menu`, `phone_music`, `phone_contacts`, `phone_settings`,
+  `phone_notification`, `phone_app_switch`, `phone_radio` and `phone_tel`.
+  What the phone does with each is not documented, and may be nothing.
 - `phone_key_<code>` sends any key by its Android or Android Auto code, such
   as `phone_key_2` (SOFT_RIGHT) or `phone_key_65544` (TURN_CARD), and the car
   then also tells the phone it has that key, for trying the keys that have no
