@@ -9,8 +9,9 @@
 //! reverse view is the PDC, so that the board asks the PDC for its distances
 //! while the car is in reverse, and "MENU ON", as NavBridge fills the CD
 //! changer menu's values. With settings.toml's auto_switch on, the first time
-//! after the core starts, it asks for NavBridge's picture: "RGB RPI". Asked
-//! to set the car's clock, it sends the Pi's local date and time, "TIME
+//! after the core starts, it asks for NavBridge's picture: "RGB RPI". When a
+//! phone asks for the car's own screen, it asks for the navigation's: "RGB
+//! NAV". Asked to set the car's clock, it sends the Pi's local date and time, "TIME
 //! 2026-11-26 19:45:30", which the board puts on the car's I-Bus at the next
 //! minute.
 //!
@@ -108,6 +109,8 @@ enum Request {
     Clock,
     /// A CD changer menu value.
     MenuValue { key: String, value: String },
+    /// The factory navigation's picture.
+    Navigation,
 }
 
 pub struct IbusService {
@@ -201,6 +204,12 @@ impl IbusService {
             key: key.into(),
             value: menu_text(value),
         });
+    }
+
+    /// Asks the board for the factory navigation's picture, "RGB NAV", as for
+    /// a phone that asks for the car's own screen.
+    pub fn show_navigation(&self) {
+        self.request(Request::Navigation);
     }
 
     /// The ignition has been off for the shutdown delay, and stayed off: time
@@ -441,6 +450,10 @@ fn requested(
         }
         Request::MenuValue { key, value } if caps.menu => {
             session.send(port, format!("MENU VALUE {key} {value}"))?;
+        }
+        Request::Navigation => {
+            info!("asking the board for the navigation's picture");
+            session.send(port, "RGB NAV".into())?;
         }
         // The session it was for has ended.
         request => debug!(?request, "not sent: the board cannot take it now"),

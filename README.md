@@ -464,9 +464,16 @@ The board starts on the navigation's picture. With `auto_switch = true`, the
 core sends it `RGB RPI` after its first `HELLO` since the core started, and
 logs `asking the board for NavBridge's picture`; the board replies `OK RGB
 source=rpi`. A port that comes back later, as when the board is unplugged,
-gets nothing, and with the switch off the core sends the board nothing of the
-picture. Its firmware types no keys, so a USB keyboard acts alongside the
+gets nothing. Its firmware types no keys, so a USB keyboard acts alongside the
 car's buttons without any of them acting twice.
+
+The phone's own way back to the car's screen, Android Auto's exit or
+CarPlay's button with the car maker's logo, switches to the navigation's
+picture: the core logs `the phone asks for the car's own screen` and sends
+the board `RGB NAV`, whatever `auto_switch` says. The phone keeps running:
+Android Auto gets its screen back at once and restarts its launcher, and
+CarPlay keeps its own, so the telephone button or the CD changer menu's AA -
+CarPlay shows the phone again.
 
 With `set_car_clock = true` in core.toml's `[ibus]`, the default, the core
 sets the car's clock once each time it starts: as soon as the board is

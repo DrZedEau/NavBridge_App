@@ -44,7 +44,9 @@ use super::keys::hex;
 use super::mfi::{Coprocessor, I2cRegisters};
 use super::microphone::send_microphone;
 use super::receiver::{read_request, response, shown_body, Request};
-use super::session::{AudioStream, Outside, MAIN_SCREEN, PLIST_TYPE, SCREEN_UUID};
+use super::session::{
+    asks_for_car_screen, AudioStream, Outside, MAIN_SCREEN, PLIST_TYPE, SCREEN_UUID,
+};
 use super::CarPlayConfig;
 use crate::services::android_auto::{LentScreen, ProjectionScreen};
 use crate::services::video::PushResult;
@@ -140,10 +142,10 @@ impl Outside for Streams {
 
     fn events(&mut self, keys: [[u8; 32]; 2]) -> Result<u16, String> {
         let (listener, port) = listen()?;
-        let channel = self.show.events.clone();
+        let show = self.show.clone();
         self.spawn("carplay-events", None, move |on| {
             if let Some(stream) = accept(&listener, on, "event channel") {
-                follow_events(stream, keys, &channel, on);
+                follow_events(stream, keys, &show, on);
             }
         })?;
         Ok(port)
@@ -210,6 +212,10 @@ impl Outside for Streams {
             }
             !ends
         });
+    }
+
+    fn car_screen(&mut self) {
+        self.show.car_screen();
     }
 }
 
@@ -379,7 +385,8 @@ pub fn force_keyframe(uuid: &str) -> Value {
 /// answered 200, and its answers to the car's. The car seals what it writes
 /// with `keys`' second; the iPhone seals with the first, though the second
 /// is tried too, and the log names the one that opens.
-fn follow_events(stream: TcpStream, keys: [[u8; 32]; 2], channel: &EventChannel, on: &AtomicBool) {
+fn follow_events(stream: TcpStream, keys: [[u8; 32]; 2], show: &Show, on: &AtomicBool) {
+    let channel = &show.events;
     match stream.try_clone() {
         Ok(writer) => channel.open(writer, keys[1]),
         Err(e) => return warn!(%e, "CarPlay: the event channel cannot be written"),
@@ -421,6 +428,9 @@ fn follow_events(stream: TcpStream, keys: [[u8; 32]; 2], channel: &EventChannel,
             body = %shown_body(&request),
             "CarPlay: event from the iPhone"
         );
+        if asks_for_car_screen(&request) {
+            show.car_screen();
+        }
         if let Err(e) = channel.answer(&request) {
             warn!(%e, "CarPlay: the event channel could not be answered");
             break;
@@ -772,6 +782,15 @@ struct Show {
 }
 
 impl Show {
+    /// The iPhone asks for the car's own screen: CarPlay keeps its screen,
+    /// and the car shows the navigation's picture.
+    fn car_screen(&self) {
+        info!("CarPlay: the iPhone asks for the car's own screen");
+        if let Some(screen) = &self.screen {
+            screen.ask_for_car_screen();
+        }
+    }
+
     /// The projection's view, unless another phone has it.
     fn lend(&self) -> Option<LentScreen> {
         let lent = self.screen.as_ref()?.lend(&self.phone, SESSION);

@@ -754,6 +754,9 @@ fn the_menu_asks_and_navbridge_answers() {
         sent_to_board(&mut board, 2),
         ["MENU VALUE CALLS +4 dB", "MENU VALUE MIC -"]
     );
+    // A phone asks for the car's own screen.
+    ibus.show_navigation();
+    assert_eq!(sent_to_board(&mut board, 1), ["RGB NAV"]);
     // A value the board refuses is logged, and nothing is out of step.
     board
         .write_all(b"OK MENU\nERR MENU range\nEVT IGN state=acc\n")

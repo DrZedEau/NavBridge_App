@@ -11,8 +11,11 @@
 //!   each on a port of the car's. Then with streams: the screen (110, 111)
 //!   and audio (100 to 102), each on ports of the car's and sealed with a
 //!   key of the stream's own.
-//! - TEARDOWN ends streams; RECORD and the rest are acknowledged, as LIVI
-//!   acknowledges what it does not handle.
+//! - TEARDOWN ends streams. POST /command with requestUI is the iPhone asking
+//!   for the car's own screen, as its button with the car maker's logo does:
+//!   the car keeps CarPlay's screen and switches to the navigation's picture.
+//!   RECORD and the rest are acknowledged, as LIVI acknowledges what it does
+//!   not handle.
 //!
 //! What reaches past the session, the coprocessor and the sockets, goes
 //! through [`Outside`]: the receiver's `streams::Streams`, or a stand-in in
@@ -264,6 +267,18 @@ pub trait Outside {
 
     /// Ends the streams of these types; with None, all the session's.
     fn teardown(&mut self, kinds: Option<Vec<i128>>);
+
+    /// The iPhone asks for the car's own screen.
+    fn car_screen(&mut self);
+}
+
+/// Whether `request` is the iPhone's requestUI, which asks for the car's own
+/// screen: POST /command, on the control or the event channel.
+pub fn asks_for_car_screen(request: &Request) -> bool {
+    request.method == "POST"
+        && request.path.ends_with("/command")
+        && bplist::decode(&request.body)
+            .is_ok_and(|command| command.get("type").and_then(Value::text) == Some("requestUI"))
 }
 
 pub struct Session<O> {
@@ -291,6 +306,10 @@ impl<O: Outside> Session<O> {
             "TEARDOWN" => self.teardown(&request.body),
             _ if path.ends_with("/auth-setup") => self.auth_setup(&request.body),
             _ if path.ends_with("/info") => Reply::ok(Body::Plist(self.info.clone())),
+            _ if asks_for_car_screen(request) => {
+                self.outside.car_screen();
+                Reply::ok(Body::Empty)
+            }
             _ => Reply::ok(Body::Empty),
         }
     }

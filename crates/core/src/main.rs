@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 use config::{CoreConfig, IbusConfig};
 use ipc::IpcServer;
 use navbridge_common::{
-    camera_frame_path, video_frame_path, AppSnapshot, ClientCommand, ReverseView, ServerEvent,
+    camera_frame_path, video_frame_path, AppSnapshot, ClientCommand, ProjectionEvent, ReverseView,
+    ServerEvent,
 };
 use services::android_auto::{CarBluetooth, ProjectionService};
 use services::audio::calls::CallService;
@@ -158,6 +159,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         for event in core.projection.take_events() {
+            // The phone's exit, or CarPlay's car-maker button: the factory
+            // navigation's picture, while the UI gives the phone its screen
+            // back, ready for the next switch to NavBridge.
+            if event == ProjectionEvent::RequestHostUi {
+                info!("the phone asks for the car's own screen");
+                core.ibus.show_navigation();
+            }
             server.broadcast_event(ServerEvent::ProjectionEvent { event });
         }
         let heard = core.ibus.take();

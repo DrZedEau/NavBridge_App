@@ -1400,6 +1400,7 @@ mod session_and_streams {
         screens: Vec<(i128, [u8; 32])>,
         audio: Vec<(AudioStream, [u8; 32])>,
         teardowns: Vec<Option<Vec<i128>>>,
+        car_screens: usize,
     }
 
     /// Ports of its own, and what the session asked.
@@ -1435,6 +1436,29 @@ mod session_and_streams {
         fn teardown(&mut self, kinds: Option<Vec<i128>>) {
             self.0.borrow_mut().teardowns.push(kinds);
         }
+
+        fn car_screen(&mut self) {
+            self.0.borrow_mut().car_screens += 1;
+        }
+    }
+
+    #[test]
+    fn the_iphones_request_for_the_cars_screen_is_passed_on() {
+        let calls = Rc::new(RefCell::new(Calls::default()));
+        let mut session = Session::new(FakeOutside(calls.clone()), Value::Bool(true), Vec::new());
+        let command = |kind: &str| {
+            let body = bplist::encode(&bplist::dict([("type", kind.into())]));
+            request("POST", "/command", body)
+        };
+        // Answered as any other request, and passed on.
+        let reply = session.handle(&command("requestUI"));
+        assert_eq!(reply.status, OK);
+        assert_eq!(calls.borrow().car_screens, 1);
+        // Another command, or no command at all, is not.
+        session.handle(&command("modesChanged"));
+        session.handle(&request("POST", "/command", b"not a plist".to_vec()));
+        session.handle(&request("GET", "/command", Vec::new()));
+        assert_eq!(calls.borrow().car_screens, 1);
     }
 
     fn request(method: &str, path: &str, body: Vec<u8>) -> Request {

@@ -54,7 +54,8 @@ temporary directory in tmpfs instead.
 
 - The display requests a snapshot and frame size and forwards touch, navigation,
   phone actions, day/night and parking-brake input. It restores projection focus
-  when the phone requests the host UI.
+  when the phone requests the host UI, for which the core has the board show
+  the navigation's picture (`RGB NAV`); CarPlay's requestUI is the same event.
 - The core sends geometry in its hello, projection lifecycle and I-Bus input
   events, and snapshots at startup, on request, on vehicle changes and periodically.
   Reverse gear and the configured reverse view determine display priority. The

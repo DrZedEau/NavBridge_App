@@ -65,6 +65,11 @@ impl ProjectionScreen {
         true
     }
 
+    /// The phone asks for the car's own screen, as Android Auto's exit does.
+    pub fn ask_for_car_screen(&self) {
+        let _ = self.events.send(ProjectionEvent::RequestHostUi);
+    }
+
     /// The view, for the phone `phone` and its `session` ("CarPlay"), with a
     /// decoder of its own; an error if another phone has it or the decoder
     /// does not start.
