@@ -1,11 +1,11 @@
-//! Renders the reverse view as the panel shows it, with sample data, into PPM
-//! images in /tmp: `cargo test -p navbridge-ui --features navbridge-ui/direct-kms
-//! -- --ignored preview`.
+//! Renders the splash and the reverse view as the panel shows them, with
+//! sample data, into PPM images in /tmp: `cargo test -p navbridge-ui
+//! --features navbridge-ui/direct-kms -- --ignored preview`.
 
 use std::rc::Rc;
 
 use crate::{render::render_state, state::UiState, AppWindow};
-use navbridge_common::{PdcDistances, ReverseView, UI_HEIGHT, UI_WIDTH};
+use navbridge_common::{PdcDistances, ProjectionPhase, ReverseView, UI_HEIGHT, UI_WIDTH};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::ComponentHandle;
@@ -31,6 +31,10 @@ fn preview() {
         core_connected: true,
         ..UiState::default()
     };
+    state.snapshot.projection.phase = ProjectionPhase::Starting;
+    state.snapshot.projection.phone_name = "Pixel 10".into();
+    render_state(&ui, &state);
+    capture(&ui, &window, "splash", (UI_WIDTH, UI_HEIGHT));
     state.snapshot.vehicle.reverse = Some(true);
     state.snapshot.reverse_view = ReverseView::Pdc;
     state.snapshot.vehicle.pdc = Some(PdcDistances {

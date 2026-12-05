@@ -11,7 +11,9 @@ progress: with core.toml's `[carplay] enabled = true`, a paired iPhone starts
 wireless CarPlay over Bluetooth, gets the hotspot's network and is sent to the
 car's CarPlay receiver on it, but the CarPlay screen does not show yet.
 At launch the display shows the connected phone's projection as soon as its
-first frame is available. The display is black while waiting. Reverse gear
+first frame is available. Until then it shows the boot splash, with the phone
+link's state under it: `Waiting for a phone`, `Connecting to Pixel 10`, or
+the error that stops it. Reverse gear
 takes priority, including when the app starts in reverse or no phone is
 connected. Leaving reverse restores the latest projection frame automatically.
 

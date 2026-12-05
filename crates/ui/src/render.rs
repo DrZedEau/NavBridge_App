@@ -1,22 +1,24 @@
-//! Render the active projection or reverse view.
+//! Render the active projection or reverse view, or the splash until a
+//! phone's picture shows.
 
 use crate::pdc;
 use crate::projection::{refresh_camera, refresh_projection};
 use crate::state::UiState;
 use crate::{AppWindow, Palette, Theme};
-use navbridge_common::{CameraState, ReverseView};
+use navbridge_common::{CameraState, ProjectionPhase, ReverseView};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
     ui.set_page_width(state.ui_width() as f32);
     ui.set_reversing(state.reversing());
+    ui.global::<Palette>()
+        .set_theme(match state.snapshot.theme {
+            navbridge_common::Theme::Amber => Theme::Amber,
+            navbridge_common::Theme::Blue => Theme::Blue,
+            navbridge_common::Theme::Green => Theme::Green,
+        });
+    ui.set_idle_status(idle_text(state).into());
     if state.reversing() {
-        ui.global::<Palette>()
-            .set_theme(match state.snapshot.theme {
-                navbridge_common::Theme::Amber => Theme::Amber,
-                navbridge_common::Theme::Blue => Theme::Blue,
-                navbridge_common::Theme::Green => Theme::Green,
-            });
         ui.set_reverse_camera(state.snapshot.reverse_view == ReverseView::Camera);
         ui.set_camera_status(camera_text(state.snapshot.camera.as_ref()).into());
         let zones = pdc::zones(state.ui_width(), state.snapshot.vehicle.pdc);
@@ -53,6 +55,27 @@ pub(crate) fn update_list<T: Clone + PartialEq + 'static>(
     }
     list.extend(rows);
     None
+}
+
+/// What the splash says under its title: the phone link's state, Android
+/// Auto's or CarPlay's.
+pub(crate) fn idle_text(state: &UiState) -> String {
+    let projection = &state.snapshot.projection;
+    if !state.core_connected {
+        return "Starting".into();
+    }
+    match projection.phase {
+        ProjectionPhase::WaitingForPhone => "Waiting for a phone".into(),
+        ProjectionPhase::Starting | ProjectionPhase::Running
+            if projection.phone_name.is_empty() =>
+        {
+            "Connecting a phone".into()
+        }
+        ProjectionPhase::Starting | ProjectionPhase::Running => {
+            format!("Connecting to {}", projection.phone_name)
+        }
+        ProjectionPhase::Error => projection.status.clone(),
+    }
 }
 
 pub(crate) fn camera_text(camera: Option<&CameraState>) -> &'static str {

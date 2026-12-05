@@ -40,6 +40,8 @@ export component AppWindow inherits Window {
     in property <PdcCarBox> pdc-car-box;
     in property <image> pdc-car: @image-url("cars/default.svg");
     in property <int> car-model: 0;
+    // What the phone link does, until a phone's picture shows.
+    in property <string> idle-status;
 
     callback key-event(string, bool, bool);
     callback projection-touch(int, length, length);
@@ -62,6 +64,26 @@ export component AppWindow inherits Window {
         key-released(event) => {
             root.key-event(event.text, false, false);
             accept
+        }
+    }
+
+    // Until a phone's picture shows: the boot splash, which the panel had
+    // until now, and the phone link's status under its title.
+    if !root.video-active && !root.reversing: Rectangle {
+        x: 0px; y: 0px; width: root.page-width; height: 240px;
+        Image {
+            x: 0px; y: 0px; width: root.page-width; height: 240px;
+            source: @image-url("../../../packaging/splash.png");
+            image-fit: fill;
+        }
+        Text {
+            x: 12px; y: 118px; width: root.page-width - 24px; height: 60px;
+            text: root.idle-status;
+            // Calibri's look-alike, from install_runtime_deps.sh.
+            font-family: "Carlito";
+            color: Palette.text; font-size: 17px; font-weight: 700;
+            horizontal-alignment: center; vertical-alignment: top;
+            wrap: word-wrap;
         }
     }
 
