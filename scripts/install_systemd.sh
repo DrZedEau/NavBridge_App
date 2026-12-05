@@ -110,9 +110,12 @@ if [[ -f $ROOT/release.info ]]; then
 fi
 "$ROOT/scripts/install_runtime_deps.sh"
 apt-get install -y --no-install-recommends "${CALL_PACKAGES[@]}"
-# Only the hands-free profile, without LC3-SWB where bluez-alsa has it.
+# Only the hands-free profile, and only CVSD: the wideband codecs this
+# bluez-alsa has are turned off.
 CODECS=""
-if bluealsa --help 2>&1 | grep -q 'LC3-SWB'; then CODECS="-c -LC3-SWB"; fi
+for codec in mSBC LC3-SWB; do
+  if bluealsa --help 2>&1 | grep -q "$codec"; then CODECS+=" -c -$codec"; fi
+done
 sed -e "s/@CODECS@/$CODECS/" "$ROOT/packaging/bluealsa-navbridge.conf" > "$STAGE/bluealsa-navbridge.conf"
 for app in navbridge-core navbridge-ui; do
   if ! libraries=$(ldd "$BIN_DIR/$app" 2>&1) || [[ $libraries == *'not found'* ]]; then

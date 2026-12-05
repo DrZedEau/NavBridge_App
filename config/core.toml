@@ -143,7 +143,9 @@ channel = 36
 enabled = true
 # plug converts rates/channels; dmix mixes music and navigation/assistant streams.
 playback_device = 'plug:SLAVE="dmix:CARD=CODEC,DEV=0"'
-capture_device = "plughw:CARD=CODEC,DEV=0"
+# dsnoop shares the microphone: the core keeps it running from its start, as
+# the codec does not start its input once its output plays.
+capture_device = 'plug:SLAVE="dsnoop:CARD=CODEC,DEV=0"'
 
 # Wireless CarPlay, and Apple's MFi authentication coprocessor on the board,
 # which signs the iPhone's challenges. With enabled = true, while wireless mode

@@ -165,7 +165,7 @@ channel = 36
 [audio]
 enabled = true
 playback_device = 'plug:SLAVE="dmix:CARD=CODEC,DEV=0"'
-capture_device = "plughw:CARD=CODEC,DEV=0"
+capture_device = 'plug:SLAVE="dsnoop:CARD=CODEC,DEV=0"'
 ```
 
 `[wireless]` names the Wi-Fi interface that becomes the hotspot for wireless
@@ -648,8 +648,10 @@ rate, and `the call's audio ended`.
   calls`, or `could not open the phone's hands-free connection` with BlueZ's
   reason.
 - On a Raspberry Pi's own Bluetooth chip, call audio is sent over its HCI link
-  (a command run before bluez-alsa starts) and LC3-SWB is turned off: the chip
-  loses its packets, so phones use mSBC (16 kHz).
+  (a command run before bluez-alsa starts).
+- Calls use CVSD (8 kHz), as most car kits do. The chip loses LC3-SWB's
+  packets, and with mSBC, under wireless Android Auto, the phone at times
+  chose it and never opened the call's audio link: the call stayed silent.
 - Phones send a call's audio well below music's loudness, so the caller plays
   at the configured `call_volume_db` offset, from -12 to +18 dB,
   0 dB at first. Turned up, a word that would clip is turned down just

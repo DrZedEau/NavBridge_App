@@ -169,6 +169,13 @@ thread polls: playback sleeps in `poll()` until
 new samples arrive or ALSA has room for queued ones, and capture sleeps until
 the phone opens the microphone, then blocks on each 20 ms read.
 
+The codec's input runs from the core's start to its end, read and dropped by
+its own thread, and the microphone's users (Android Auto, CarPlay, calls) join
+it through `dsnoop`. Behind the board's USB hub, on the CM5's `dwc2`
+controller, the codec does not start its input once its output plays, and the
+output crackles while it tries: a call during Android Auto's music did that
+for the whole call. The core logs `the codec's input runs` at its start.
+
 ## Wireless mode
 
 The Wi-Fi service switches `wlan0` (core.toml's `[wireless] interface`, with

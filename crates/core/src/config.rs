@@ -252,7 +252,7 @@ impl Default for AudioConfig {
         Self {
             enabled: true,
             playback_device: "plug:SLAVE=\"dmix:CARD=CODEC,DEV=0\"".into(),
-            capture_device: "plughw:CARD=CODEC,DEV=0".into(),
+            capture_device: "plug:SLAVE=\"dsnoop:CARD=CODEC,DEV=0\"".into(),
         }
     }
 }

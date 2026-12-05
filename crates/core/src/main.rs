@@ -21,6 +21,7 @@ use navbridge_common::{
 };
 use services::android_auto::{CarBluetooth, ProjectionService};
 use services::audio::calls::CallService;
+use services::audio::Input;
 use services::bluetooth::BluetoothService;
 use services::camera::{CameraConfig, CameraService};
 use services::carplay::audio::Devices;
@@ -56,6 +57,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let settings = Arc::new(Settings::load(args.settings.as_deref())?);
     let saved = settings.saved();
     server.set_aspect_ratio(saved.aspect_ratio);
+    // Before anything plays: the codec's input starts only then.
+    let _input = config
+        .audio
+        .enabled
+        .then(|| Input::start(&config.audio.capture_device));
     let system = SystemService::start(config.audio.clone(), settings.clone());
     let wifi = WifiService::start(args.wireless, settings.clone(), config.wireless.clone());
     // Wireless CarPlay starts over Bluetooth, which sends the iPhone to the
