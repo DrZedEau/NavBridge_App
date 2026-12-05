@@ -1,7 +1,7 @@
 use crate::services::camera::CameraConfig;
 use crate::services::carplay::CarPlayConfig;
 use crate::services::ibus::Button;
-use navbridge_common::{InputAction, VideoCodec, DEFAULT_SOCKET_PATH, MEDIA_DPI};
+use navbridge_common::{CodecChoice, InputAction, VideoCodec, DEFAULT_SOCKET_PATH, MEDIA_DPI};
 use serde::{de::IgnoredAny, Deserialize};
 use std::{collections::BTreeMap, fs, net::SocketAddr, path::Path};
 use tracing::warn;
@@ -125,8 +125,9 @@ impl WirelessConfig {
 pub struct ProjectionConfig {
     /// How large the phone draws its screen, as Android Auto's DPI.
     pub dpi: u32,
-    /// The codec the phone is asked for.
-    pub codec: VideoCodec,
+    /// The codec the phone is asked for, or Auto: the one the board decodes
+    /// in hardware, else H.264.
+    pub codec: CodecChoice,
     /// Which decoder shows the picture.
     pub decoder: DecoderChoice,
     /// Whether the driver sits on the left.
@@ -136,7 +137,7 @@ impl Default for ProjectionConfig {
     fn default() -> Self {
         Self {
             dpi: MEDIA_DPI,
-            codec: VideoCodec::H264,
+            codec: CodecChoice::Auto,
             decoder: DecoderChoice::Auto,
             left_hand_drive: true,
         }
@@ -148,7 +149,7 @@ impl Default for ProjectionConfig {
 #[serde(default, deny_unknown_fields)]
 struct ProjectionKeys {
     dpi: Option<u32>,
-    codec: Option<VideoCodec>,
+    codec: Option<CodecChoice>,
     decoder: Option<DecoderChoice>,
     left_hand_drive: Option<bool>,
 }
@@ -177,7 +178,7 @@ pub struct AndroidAutoConfig {
     /// `[projection]`'s keys, where a core.toml from before it has them,
     /// which `[projection]`'s own replace.
     dpi: Option<u32>,
-    codec: Option<VideoCodec>,
+    codec: Option<CodecChoice>,
     decoder: Option<DecoderChoice>,
     left_hand_drive: Option<bool>,
     /// Not from [android_auto]: [projection], which the session reads.
@@ -192,6 +193,10 @@ pub struct AndroidAutoConfig {
     /// shape, set for each session from the size the UI asks for.
     #[serde(skip)]
     pub margin_width: u32,
+    /// Not from core.toml: the codec the phone is asked for, as each session
+    /// settles the projection's codec choice.
+    #[serde(skip)]
+    pub video_codec: VideoCodec,
     /// Not from [android_auto]: the key codes [ibus.buttons] sends as they
     /// are, by phone_key_<code>, which the car also tells the phone it has.
     #[serde(skip)]
@@ -210,6 +215,7 @@ impl Default for AndroidAutoConfig {
             private_key: None,
             head_unit_server: None,
             margin_width: 0,
+            video_codec: VideoCodec::H264,
             phone_keys: Vec::new(),
         }
     }
@@ -330,7 +336,7 @@ mod tests {
         // The shipped picture is the built-in one, which Android Auto gets.
         assert_eq!(
             (c.projection.dpi, c.projection.codec, c.projection.decoder),
-            (160, VideoCodec::H264, DecoderChoice::Auto)
+            (160, CodecChoice::Auto, DecoderChoice::Auto)
         );
         assert!(c.projection.left_hand_drive);
         assert_eq!(c.projection, ProjectionConfig::default());
@@ -414,9 +420,11 @@ mod tests {
         assert_eq!(c.projection.decoder, DecoderChoice::Software);
         let c =
             CoreConfig::parse("[projection]\ncodec = \"h265\"\nleft_hand_drive = false").unwrap();
-        assert_eq!(c.projection.codec, VideoCodec::H265);
+        assert_eq!(c.projection.codec, CodecChoice::H265);
         assert!(!c.projection.left_hand_drive);
         assert_eq!(c.android_auto.projection, c.projection);
+        let c = CoreConfig::parse("[projection]\ncodec = \"auto\"").unwrap();
+        assert_eq!(c.projection.codec, CodecChoice::Auto);
         // A value it cannot take, in [projection] or where it was before.
         for wrong in [
             "codec = \"vp9\"",
@@ -477,7 +485,7 @@ mod tests {
         .unwrap();
         let older = ProjectionConfig {
             dpi: 140,
-            codec: VideoCodec::H265,
+            codec: CodecChoice::H265,
             decoder: DecoderChoice::Software,
             left_hand_drive: false,
         };
@@ -494,7 +502,7 @@ mod tests {
             c.projection,
             ProjectionConfig {
                 dpi: 160,
-                codec: VideoCodec::H264,
+                codec: CodecChoice::Auto,
                 decoder: DecoderChoice::Auto,
                 left_hand_drive: false,
             }

@@ -18,8 +18,8 @@ use crate::services::frames::FrameSize;
 use crate::services::gnss::GnssUpdate;
 use crate::settings::Settings;
 use navbridge_common::{
-    NavigationKey, PhoneAction, ProjectionEvent, ProjectionPhase, ProjectionSnapshot, TouchKind,
-    VehicleSnapshot, VideoCodec, UI_HEIGHT,
+    CodecChoice, NavigationKey, PhoneAction, ProjectionEvent, ProjectionPhase, ProjectionSnapshot,
+    TouchKind, VehicleSnapshot, UI_HEIGHT,
 };
 use tracing::{debug, error, info, warn};
 
@@ -146,7 +146,7 @@ impl ProjectionService {
         self.settings.update(|saved| saved.dpi = Some(dpi));
     }
     /// For the next phone that connects, as the DPI is.
-    pub fn set_codec(&self, codec: VideoCodec) {
+    pub fn set_codec(&self, codec: CodecChoice) {
         self.state.write().unwrap().projection.codec = codec;
         self.settings
             .update(|saved| saved.video_codec = Some(codec));

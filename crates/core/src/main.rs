@@ -398,7 +398,7 @@ fn parse_args() -> Result<Args, Box<dyn std::error::Error>> {
             "--wireless" => wireless = true,
             "-h" | "--help" => {
                 println!(
-                    "NavBridge Core\n\nUsage: navbridge-core [--config PATH] [--settings PATH] [--wireless]\n\n  --wireless  start with wireless Android Auto on (the hotspot replaces the home Wi-Fi)\n\nMedia session: 800x480; DPI from projection.dpi (default 160), codec from projection.codec (default h264)"
+                    "NavBridge Core\n\nUsage: navbridge-core [--config PATH] [--settings PATH] [--wireless]\n\n  --wireless  start with wireless Android Auto on (the hotspot replaces the home Wi-Fi)\n\nMedia session: 800x480; DPI from projection.dpi (default 160), codec from projection.codec (h264, h265 or auto; default auto)"
                 );
                 std::process::exit(0);
             }

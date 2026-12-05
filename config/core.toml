@@ -7,9 +7,11 @@ snapshot_interval_ms = 500
 [projection]
 # Android Auto display density. An explicit dpi in settings.toml overrides it.
 dpi = 160
-# The video codec the phone is asked for: "h264", or "h265", which a phone
-# without it ignores. An explicit video_codec in settings.toml overrides it.
-codec = "h264"
+# The video codec the phone is asked for: "auto", the default, for the one
+# the board decodes in hardware, H.264 on a Pi 4 / CM4, H.265 on a Pi 5 /
+# CM5, else H.264 in software; or "h264", or "h265", which a phone without it
+# ignores. An explicit video_codec in settings.toml overrides it.
+codec = "auto"
 # "auto": the board's hardware decoder, for H.264 the Pi 4 / CM4's, for H.265
 # the HEVC one of the Pi 4 and 5, else software, as for H.264 on the Pi 5 /
 # CM5; "software" never tries the hardware one.

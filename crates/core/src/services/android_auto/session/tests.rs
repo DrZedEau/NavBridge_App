@@ -333,7 +333,7 @@ fn setup_negotiates_codec_not_legacy_config_index() {
     ] {
         let (tls, mut peer) = super::super::tls::tests::pair();
         let mut s = connected_session();
-        s.config.projection.codec = offered;
+        s.config.video_codec = offered;
         s.tls = tls;
         s.opened[VIDEO as usize] = true;
         s.opened[MEDIA as usize] = true;
@@ -421,7 +421,7 @@ fn a_4_3_ui_has_the_phone_draw_between_margins() {
 fn discovery_names_the_codec_only_for_h265() {
     let codec = |codec| {
         let mut config = AndroidAutoConfig::default();
-        config.projection.codec = codec;
+        config.video_codec = codec;
         let bytes = discovery(&config, false, false, None)
             .write_to_bytes()
             .unwrap();

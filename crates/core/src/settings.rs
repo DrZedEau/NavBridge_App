@@ -1,5 +1,5 @@
 //! File-backed projection, audio, wireless and vehicle preferences.
-use navbridge_common::{AspectRatio, CarModel, ReverseView, Theme, VideoCodec};
+use navbridge_common::{AspectRatio, CarModel, CodecChoice, ReverseView, Theme};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -17,7 +17,7 @@ pub struct Saved {
     pub wireless_android_auto: bool,
     /// The projection's DPI and codec, instead of core.toml's.
     pub dpi: Option<u32>,
-    pub video_codec: Option<VideoCodec>,
+    pub video_codec: Option<CodecChoice>,
     /// The codec's output volume and microphone gain, in percent of their range.
     pub volume: Option<u8>,
     pub microphone: Option<u8>,
@@ -194,7 +194,7 @@ mod tests {
         assert_eq!(settings.saved(), Saved::default());
         settings.update(|saved| saved.wireless_android_auto = true);
         settings.update(|saved| saved.dpi = Some(140));
-        settings.update(|saved| saved.video_codec = Some(VideoCodec::H265));
+        settings.update(|saved| saved.video_codec = Some(CodecChoice::Auto));
         settings.update(|saved| saved.volume = Some(70));
         settings.update(|saved| saved.theme = Theme::Blue);
         settings.update(|saved| saved.auto_switch = true);
@@ -208,7 +208,7 @@ mod tests {
             Saved {
                 wireless_android_auto: true,
                 dpi: Some(140),
-                video_codec: Some(VideoCodec::H265),
+                video_codec: Some(CodecChoice::Auto),
                 volume: Some(70),
                 microphone: None,
                 call_volume_db: 6,
@@ -226,7 +226,7 @@ mod tests {
         assert!(file.contains("theme = \"blue\""));
         assert!(file.contains("reverse_view = \"pdc\""));
         assert!(file.contains("car_model = \"e39\""));
-        assert!(file.contains("video_codec = \"h265\""));
+        assert!(file.contains("video_codec = \"auto\""));
         assert!(file.contains("aspect_ratio = \"4:3\""));
         // A change to what was already chosen leaves the file as it is.
         fs::remove_file(&path).unwrap();
@@ -254,6 +254,10 @@ mod tests {
         assert_eq!(saved.car_model, CarModel::Default);
         assert_eq!(saved.aspect_ratio, None);
         assert_eq!(saved.default_phone, None);
+        // A codec chosen before Auto was one still reads.
+        fs::write(&path, "video_codec = \"h265\"\n").unwrap();
+        let saved = Settings::new(&path).saved();
+        assert_eq!(saved.video_codec, Some(CodecChoice::H265));
         fs::remove_dir_all(dir).unwrap();
     }
 }

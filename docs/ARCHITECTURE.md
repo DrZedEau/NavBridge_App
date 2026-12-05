@@ -17,7 +17,8 @@
 6. Video is H.264, or H.265 when chosen, decoded with FFmpeg: H.264 on the
    board's hardware decoder where there is one (Pi 4 / CM4), in software
    otherwise (Pi 5 / CM5); H.265 on the HEVC hardware of the Pi 4 and 5, in
-   software without it.
+   software without it. Auto, the default, asks for the codec the board
+   decodes in hardware, H.264 first, else H.264.
 7. Audio stays in the core.
 8. Touch works alongside the keyboard: a touchscreen panel (libinput on the
    Pi), or the left mouse button in a PC window.

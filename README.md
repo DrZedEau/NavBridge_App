@@ -41,7 +41,8 @@ draws the layout on the left, with black on the right.
   Video uses a generation-aware frame file beside the socket
   (`/run/navbridge/video.rgba`, open only to the services' group) rather than
   JSON. See [architecture](docs/ARCHITECTURE.md).
-- Projection is H.264, or H.265 when configured, at 800x480, averaged
+- Projection is H.264 or H.265, by default the one the board decodes in
+  hardware, at 800x480, averaged
   2:1 (area scaling, with full chroma) to the 400x240 panel. Every picture is decoded, but of those that queue up while decoding
   lags, only the newest is scaled and shown.
   FFmpeg normalizes full/limited color range. The phone is asked for 60 fps;
@@ -147,7 +148,7 @@ snapshot_interval_ms = 500
 
 [projection]
 dpi = 160
-codec = "h264"
+codec = "auto"
 decoder = "auto"
 left_hand_drive = true
 
@@ -178,9 +179,15 @@ where they are still read, and the core logs that they now go in
 `[projection]`; a key set in both takes `[projection]`'s.
 
 `codec` is the video codec the phone is asked for: `"h264"`, which every phone
-encodes, or `"h265"`. A phone without H.265 stays on H.264, and video decodes
-either way; the core logs the codec the phone chose (`Android Auto video
-codec`). An explicit `video_codec` in settings.toml overrides this choice.
+encodes, `"h265"`, or `"auto"`, the default. Auto asks for the codec the board
+decodes in hardware, looked for when the first phone connects: H.264 where it
+can, as on the Pi 4 / CM4, else H.265, as on the Pi 5 / CM5. With none, or
+with `decoder = "software"`, it asks for H.264, which FFmpeg decodes faster in
+software. A codec whose hardware decoder fails while decoding is not asked for
+again until the core restarts. The core logs Auto's pick (`Auto asks the phone
+for ...`). A phone without H.265 stays on H.264, and video decodes either way;
+the core logs the codec the phone chose (`Android Auto video codec`). An
+explicit `video_codec` in settings.toml overrides this choice.
 
 `decoder = "auto"` tries the board's hardware decoder for the codec first: for
 H.264 the Pi 4 / CM4's, for H.265 the HEVC one of the Pi 4 and 5. It falls back
@@ -484,7 +491,7 @@ sends `value=Next`, and the core picks the next of its own choices:
 | --- | --- |
 | SETTINGS | `REVERSE` (`reverse_view`), `FORMAT` (`aspect_ratio`), `AUTO_SWITCH`, `BODY_TYPE` (`car_model`) |
 | AUDIO | `SPEAKERS` and `MIC` (`volume`, `microphone`), `CALLS` (`call_volume_db`) |
-| VIDEO | `DPI`, `CODEC` (for the next phone) |
+| VIDEO | `DPI`, `CODEC` (`H264`, `H265` or `AUTO`, for the next phone) |
 | GNSS | `FIX`, `SATS`, `LAT`, `LON` |
 | SYSTEM | `MODEL`, `CPU`, `TEMP`, `RAM` |
 | PHONES | `PAIRING` (seconds left, `On` opens pairing, `Off` closes it), `PHONE1` to `PHONE4` (paired phones, `Disconnect`, or `Forget` to unpair) |

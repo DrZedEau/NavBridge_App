@@ -142,9 +142,9 @@ pub struct ProjectionSnapshot {
     #[serde(default)]
     pub dpi: u32,
     /// The codec the phone is asked for when it connects, as settings.toml or
-    /// the CD changer menu chose it.
+    /// the CD changer menu chose it: one of them, or Auto.
     #[serde(default)]
-    pub codec: VideoCodec,
+    pub codec: CodecChoice,
     /// The video decoder in use, such as "FFmpeg 7.1.5 h264 (software)".
     #[serde(default)]
     pub decoder: String,
@@ -160,7 +160,7 @@ impl Default for ProjectionSnapshot {
             phone_name: String::new(),
             wireless: false,
             dpi: 0,
-            codec: VideoCodec::default(),
+            codec: CodecChoice::default(),
             decoder: String::new(),
         }
     }
@@ -177,11 +177,36 @@ pub enum VideoCodec {
 }
 
 impl VideoCodec {
-    /// As the CD changer menu shows it: "H.264" or "H.265".
+    /// "H.264" or "H.265".
     pub fn name(self) -> &'static str {
         match self {
             Self::H264 => "H.264",
             Self::H265 => "H.265",
+        }
+    }
+}
+
+/// The codec chosen in core.toml, settings.toml or the CD changer menu: one
+/// of them, or Auto, which asks for the one the board decodes in hardware.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodecChoice {
+    H264,
+    H265,
+    #[default]
+    Auto,
+}
+
+impl CodecChoice {
+    /// The codec the phone is asked for. For Auto, `hardware` gives the
+    /// codec this board decodes in hardware, if any, H.264 first; without
+    /// one, H.264, which every phone encodes and FFmpeg decodes faster in
+    /// software. A phone without H.265 stays on H.264 either way.
+    pub fn codec(self, hardware: impl FnOnce() -> Option<VideoCodec>) -> VideoCodec {
+        match self {
+            Self::H264 => VideoCodec::H264,
+            Self::H265 => VideoCodec::H265,
+            Self::Auto => hardware().unwrap_or(VideoCodec::H264),
         }
     }
 }
@@ -775,5 +800,25 @@ mod tests {
         assert_eq!(codec("h264").unwrap(), VideoCodec::H264);
         assert_eq!(codec("h265").unwrap(), VideoCodec::H265);
         assert!(codec("hevc").is_err());
+        let choice = |name: &str| serde_json::from_str::<CodecChoice>(&format!("\"{name}\""));
+        assert_eq!(choice("h264").unwrap(), CodecChoice::H264);
+        assert_eq!(choice("h265").unwrap(), CodecChoice::H265);
+        assert_eq!(choice("auto").unwrap(), CodecChoice::Auto);
+        assert!(choice("AUTO").is_err());
+        // Without a choice, Auto.
+        assert_eq!(CodecChoice::default(), CodecChoice::Auto);
+        assert_eq!(ProjectionSnapshot::default().codec, CodecChoice::Auto);
+    }
+
+    #[test]
+    fn auto_asks_for_the_codec_the_board_decodes_in_hardware() {
+        let unasked = || -> Option<VideoCodec> { panic!("only Auto looks at the hardware") };
+        assert_eq!(CodecChoice::H264.codec(unasked), VideoCodec::H264);
+        assert_eq!(CodecChoice::H265.codec(unasked), VideoCodec::H265);
+        // A Pi 5: H.265 in hardware. A Pi 4: H.264. Neither: H.264 in software.
+        for hardware in [Some(VideoCodec::H265), Some(VideoCodec::H264)] {
+            assert_eq!(CodecChoice::Auto.codec(|| hardware), hardware.unwrap());
+        }
+        assert_eq!(CodecChoice::Auto.codec(|| None), VideoCodec::H264);
     }
 }

@@ -298,6 +298,8 @@ fn a_failing_hardware_decoder_gives_way_to_software_mid_stream() {
     info.changed.store(false, Ordering::Relaxed);
     engine.give_up_hardware(&failure).unwrap();
     assert!(engine.on_hardware.is_none() && engine.hardware.is_empty());
+    // Auto asks for H.264 in hardware no more.
+    assert_eq!(*info.software_only.lock().unwrap(), [VideoCodec::H264]);
     assert!(info.name.lock().unwrap().ends_with(" h264 (software)"));
     assert!(info.changed.load(Ordering::Relaxed));
     assert!(info.keyframe_wanted.load(Ordering::Relaxed));
@@ -389,6 +391,10 @@ fn a_drm_hwaccel_that_does_not_start_leaves_software_decoding() {
     assert_eq!(count.load(Ordering::Relaxed), 24);
     assert!(engine.on_hardware.is_none());
     assert!(engine.hardware.is_empty(), "not tried again");
+    assert_eq!(
+        *engine.info.software_only.lock().unwrap(),
+        [VideoCodec::H264]
+    );
     assert!(engine
         .info
         .name
@@ -396,6 +402,46 @@ fn a_drm_hwaccel_that_does_not_start_leaves_software_decoding() {
         .unwrap()
         .ends_with(" h264 (software)"));
     assert!(engine.info.changed.load(Ordering::Relaxed));
+}
+
+#[test]
+fn auto_picks_a_codec_whose_hardware_decoder_opens() {
+    ffmpeg::init().unwrap();
+    let pipeline = |candidates: Vec<(VideoCodec, Hardware)>| {
+        let (tx, _) = mpsc::sync_channel(1);
+        VideoPipeline {
+            tx: Some(tx),
+            worker: None,
+            counters: VideoCounters::default(),
+            wait_for_keyframe: Arc::new(AtomicBool::new(false)),
+            frame_path: PathBuf::new(),
+            generation: Arc::new(Mutex::new(0)),
+            decoder: DecoderInfo::default(),
+            codec: Cell::new(VideoCodec::H264),
+            hardware: HardwareCodecs {
+                candidates,
+                found: OnceCell::new(),
+            },
+        }
+    };
+    // FFmpeg's software decoders stand in for hardware ones that open.
+    let (h264, hevc) = (Hardware::Decoder("h264"), Hardware::Decoder("hevc"));
+    let missing = Hardware::Decoder("no_such_decoder");
+    // A Pi 4: H.264 first, as every phone sends it.
+    let both = pipeline(vec![(VideoCodec::H264, h264), (VideoCodec::H265, hevc)]);
+    assert_eq!(both.hardware_codec(), Some(VideoCodec::H264));
+    // A Pi 5: no H.264 decoder, so H.265.
+    let pi5 = pipeline(vec![(VideoCodec::H264, missing), (VideoCodec::H265, hevc)]);
+    assert_eq!(pi5.hardware_codec(), Some(VideoCodec::H265));
+    // Once H.265's fails while decoding, none: Auto asks for H.264.
+    pi5.decoder.software_only(VideoCodec::H265);
+    assert_eq!(pi5.hardware_codec(), None);
+    // `decoder = "software"`, or a board without any.
+    assert_eq!(pipeline(Vec::new()).hardware_codec(), None);
+    assert_eq!(
+        pipeline(vec![(VideoCodec::H264, missing)]).hardware_codec(),
+        None
+    );
 }
 
 #[test]
@@ -414,6 +460,7 @@ fn a_new_decoder_asks_the_phone_for_a_keyframe() {
         generation: Arc::new(Mutex::new(0)),
         decoder: decoder.clone(),
         codec: Cell::new(VideoCodec::H264),
+        hardware: HardwareCodecs::default(),
     };
     decoder.keyframe_wanted.store(true, Ordering::Relaxed);
     let picture = [0, 0, 0, 1, 0x41];
@@ -495,6 +542,7 @@ fn a_full_queue_asks_once_for_a_keyframe_then_waits_for_one() {
         generation: Arc::new(Mutex::new(0)),
         decoder: DecoderInfo::default(),
         codec: Cell::new(VideoCodec::H264),
+        hardware: HardwareCodecs::default(),
     };
     let (keyframe, frame): (&[u8], &[u8]) = (&[0, 0, 0, 1, 0x65], &[0, 0, 0, 1, 0x41]);
     assert_eq!(pipeline.push(frame), PushResult::Accepted);
@@ -589,6 +637,7 @@ fn a_decoder_thread_that_gave_up_is_reported() {
         generation: Arc::new(Mutex::new(0)),
         decoder: DecoderInfo::default(),
         codec: Cell::new(VideoCodec::H264),
+        hardware: HardwareCodecs::default(),
     };
     assert!(pipeline.stopped());
     assert_eq!(pipeline.push(&[0, 0, 0, 1, 0x65]), PushResult::Stopped);
@@ -610,6 +659,7 @@ fn reset_invalidates_full_queue_and_in_flight_decoder() {
         generation: generation.clone(),
         decoder: DecoderInfo::default(),
         codec: Cell::new(VideoCodec::H264),
+        hardware: HardwareCodecs::default(),
     };
     assert_eq!(pipeline.push(&[0, 0, 0, 1, 0x65]), PushResult::Accepted);
     fs::write(&path, b"old frame").unwrap();

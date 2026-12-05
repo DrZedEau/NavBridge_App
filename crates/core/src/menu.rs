@@ -12,7 +12,7 @@
 use crate::services::audio::mixer::Gain;
 use crate::services::ibus::MenuRequest;
 use crate::{ipc::IpcServer, Core};
-use navbridge_common::{AspectRatio, CarModel, GnssStatus, ReverseView, VideoCodec};
+use navbridge_common::{AspectRatio, CarModel, CodecChoice, GnssStatus, ReverseView};
 use std::sync::OnceLock;
 use std::time::Instant;
 use tracing::{debug, info, warn};
@@ -34,7 +34,7 @@ enum Choice {
     CallVolume(i8),
     /// For the next phone.
     Dpi(u32),
-    VideoCodec(VideoCodec),
+    VideoCodec(CodecChoice),
     /// Opens Bluetooth pairing, or closes it before its time.
     Pairing(bool),
     /// Disconnects the paired phone at this place in the list.
@@ -292,7 +292,7 @@ fn choice(key: &str, value: &str) -> Option<Choice> {
 
 /// The menu's DPI steps.
 const DPI_CHOICES: [u32; 2] = [140, 160];
-const CODECS: [VideoCodec; 2] = [VideoCodec::H264, VideoCodec::H265];
+const CODECS: [CodecChoice; 3] = [CodecChoice::H264, CodecChoice::H265, CodecChoice::Auto];
 
 /// For the board's `Next`: the choice after `current`, or the first after the
 /// last or a value not in the list, such as another DPI from settings.toml.
@@ -343,10 +343,11 @@ fn decibels(db: i8) -> String {
     }
 }
 
-fn codec(codec: VideoCodec) -> &'static str {
+fn codec(codec: CodecChoice) -> &'static str {
     match codec {
-        VideoCodec::H264 => "H264",
-        VideoCodec::H265 => "H265",
+        CodecChoice::H264 => "H264",
+        CodecChoice::H265 => "H265",
+        CodecChoice::Auto => "AUTO",
     }
 }
 
@@ -425,7 +426,7 @@ mod tests {
         assert_eq!(choice("DPI", "140"), Some(Choice::Dpi(140)));
         assert_eq!(
             choice("CODEC", "H265"),
-            Some(Choice::VideoCodec(VideoCodec::H265))
+            Some(Choice::VideoCodec(CodecChoice::H265))
         );
         assert_eq!(choice("PAIRING", "On"), Some(Choice::Pairing(true)));
         assert_eq!(choice("PAIRING", "Off"), Some(Choice::Pairing(false)));
@@ -467,7 +468,7 @@ mod tests {
         for db in [0, 3, 10, -12, 18] {
             assert_eq!(choice("CALLS", &decibels(db)), Some(Choice::CallVolume(db)));
         }
-        for c in [VideoCodec::H264, VideoCodec::H265] {
+        for c in CODECS {
             assert_eq!(choice("CODEC", codec(c)), Some(Choice::VideoCodec(c)));
         }
         for view in ReverseView::ALL {
@@ -521,6 +522,8 @@ mod tests {
         assert_eq!(next("DPI", "160"), "140");
         assert_eq!(next("DPI", "120"), "140");
         assert_eq!(next("CODEC", "H264"), "H265");
+        assert_eq!(next("CODEC", "H265"), "AUTO");
+        assert_eq!(next("CODEC", "AUTO"), "H264");
         assert_eq!(super::next("FORMAT", "16:9"), None);
         // Each is a choice, and fits the board's 14 characters after its label.
         for (key, label) in [

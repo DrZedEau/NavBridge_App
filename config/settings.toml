@@ -25,5 +25,5 @@ call_volume_db = 0 # -12..18
 
 # Optional overrides for core.toml's projection settings and frontend.toml's width.
 # dpi = 160
-# video_codec = "h264"
+# video_codec = "auto" # or "h264", or "h265"
 # aspect_ratio = "4:3"

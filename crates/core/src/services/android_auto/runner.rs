@@ -169,7 +169,7 @@ pub(super) fn runner(
         }
         video.reset();
         audio.reset();
-        let (night, parked, gnss, speedometer, speed, dpi, codec) = {
+        let (night, parked, gnss, speedometer, speed, dpi, choice) = {
             let mut s = state.write().unwrap();
             s.projection.wireless = matches!(transport, Transport::Wifi(_));
             s.projection.phase = ProjectionPhase::Starting;
@@ -184,6 +184,20 @@ pub(super) fn runner(
                 s.projection.codec,
             )
         };
+        // Auto: the codec this board decodes in hardware, else H.264.
+        let codec = choice.codec(|| {
+            let hardware = video.hardware_codec();
+            match hardware {
+                Some(codec) => {
+                    info!(
+                        ?codec,
+                        "Auto asks the phone for the codec this board decodes in hardware"
+                    )
+                }
+                None => info!("Auto asks the phone for H.264: no hardware video decoder"),
+            }
+            hardware
+        });
         // Without FFmpeg's H.265 decoder, the phone is asked for H.264.
         let codec = if video.decodes(codec) {
             codec
@@ -199,7 +213,7 @@ pub(super) fn runner(
             let config = {
                 let mut config = config.clone();
                 config.projection.dpi = dpi;
-                config.projection.codec = codec;
+                config.video_codec = codec;
                 config.margin_width = margin_width;
                 config
             };
