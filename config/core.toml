@@ -151,9 +151,9 @@ capture_device = 'plug:SLAVE="dsnoop:CARD=CODEC,DEV=0"'
 # which signs the iPhone's challenges. With enabled = true, while wireless mode
 # is on, a paired iPhone starts it over Bluetooth (iAP2: authentication,
 # identification), gets the hotspot's network and is sent to the car's CarPlay
-# receiver on it (TCP port 7000), where it pairs; the CarPlay session there
-# is not written yet. The car's long-term key, and the iPhones paired with it,
-# are kept in carplay-key.json beside settings.toml.
+# receiver on it (TCP port 7000), where it pairs and shows its screen, with
+# its sound and the car's microphone. The car's long-term key, and the iPhones
+# paired with it, are kept in carplay-key.json beside settings.toml.
 [carplay]
 # enabled = true
 # Its I2C bus. On the NavBridge CM4 board it is on the module's SDA0/SCL0

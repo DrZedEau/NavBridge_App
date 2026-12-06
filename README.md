@@ -6,10 +6,10 @@ directly with a USB data cable, unlock it, and accept Android Auto setup prompts
 
 Wireless Android Auto works over NavBridge's own 5 GHz hotspot once the phone
 is paired over Bluetooth, and a paired phone's calls play on the car's speakers
-and microphone over Bluetooth hands-free (see Calls). iPhone CarPlay is in
-progress: with core.toml's `[carplay] enabled = true`, a paired iPhone starts
-wireless CarPlay over Bluetooth, gets the hotspot's network and is sent to the
-car's CarPlay receiver on it, but the CarPlay screen does not show yet.
+and microphone over Bluetooth hands-free (see Calls). Wireless CarPlay works
+too, with core.toml's `[carplay] enabled = true`: a paired iPhone starts it
+over Bluetooth, joins the hotspot and shows its screen, with its sound and
+the car's microphone.
 At launch the display shows the connected phone's projection as soon as its
 first frame is available. Until then it shows the boot splash, with the phone
 link's state under it: `Waiting for a phone`, `Connecting to Pixel 10`, or
@@ -174,9 +174,9 @@ and which others an access point may use depends on the country. A hotspot
 created earlier moves to a changed interface or channel at its next start,
 keeping its name and password; the core logs `the hotspot follows core.toml`.
 
-`[projection]` sets the phone's picture, for Android Auto now and CarPlay once
-the core starts it: `dpi`, `codec`, `decoder`, and `left_hand_drive`, which
-side the driver sits. A core.toml from before has them in `[android_auto]`,
+`[projection]` sets Android Auto's picture; CarPlay does not read it yet:
+`dpi`, `codec`, `decoder`, and `left_hand_drive`, which side the driver
+sits. A core.toml from before has them in `[android_auto]`,
 where they are still read, and the core logs that they now go in
 `[projection]`; a key set in both takes `[projection]`'s.
 

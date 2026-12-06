@@ -368,7 +368,7 @@ which `pdc.rs` takes as the car's proportions (`CAR_ASPECT`), so that each
 fills the car's place and the fields meet its bumpers; drawn front up, they
 are turned inside the SVG.
 
-## CarPlay (wireless, as far as the iPhone's screen)
+## CarPlay (wireless)
 
 Native CarPlay, with Apple's MFi authentication coprocessor on the board's I²C:
 the module's SDA0/SCL0 (pins 82 and 80), which a CM4 (`dtparam=i2c_vc=on`,
@@ -423,14 +423,17 @@ to the iPhone instead of Android Auto (`carplay::input`): hidSendReport on the
 event channel, from the knob and touch screen GET /info offers (left and right
 turn the knob, up and down nudge it, select, back and home tap its buttons).
 A session ends when the iPhone closes it, falls silent for 10 s (it asks POST
-/feedback every 2 s), or wireless mode ends. Audio is counted, not played.
-While an iPhone's iAP2 link is open no phone is called, and wireless mode's end
-closes it. Every step and every other message from the iPhone is logged with
-the "CarPlay:" prefix. Next: audio. `usb` can put a wired iPhone in its CarPlay
-configuration; nothing uses it. Android Auto's USB discovery leaves Apple's
+/feedback every 2 s), or wireless mode ends. Each audio stream SETUP takes
+plays through core.toml's playback device, which dmix mixes with the rest
+(`carplay::audio`: RTP sealed with ChaCha20-Poly1305, carrying PCM, AAC-LC or
+Opus, decoded by FFmpeg); an input stream, Siri's or a call's, sends the
+iPhone the car's microphone from the capture device, coded as SETUP asks
+(`carplay::microphone`). While an iPhone's iAP2 link is open no phone is
+called, and wireless mode's end closes it. Every step and every other message
+from the iPhone is logged with the "CarPlay:" prefix. `usb` can put a wired
+iPhone in its CarPlay configuration; nothing uses it. Android Auto's USB discovery leaves Apple's
 devices alone.
 
 ## Next
 
 - IBUS: battery voltage and oil temperature.
-- iPhone CarPlay: see above.
