@@ -64,13 +64,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let ui = AppWindow::new()?;
     ui.window().set_fullscreen(ui_config.fullscreen);
-    // Another car model's drawing for the PDC's page; the built-in one if it
-    // cannot be read.
+    // Another car's drawing for the PDC's page, whichever car Settings has;
+    // that car's if it cannot be read.
     if let Some(path) = &ui_config.pdc_car {
         match Image::load_from_path(path) {
-            Ok(car) => ui.set_pdc_car(car),
+            Ok(car) => {
+                ui.set_pdc_car(car);
+                ui.set_pdc_car_loaded(true);
+            }
             Err(e) => {
-                tracing::warn!(path = %path.display(), ?e, "cannot read pdc_car; drawing the built-in car")
+                tracing::warn!(path = %path.display(), ?e, "cannot read pdc_car; drawing the chosen car")
             }
         }
     }

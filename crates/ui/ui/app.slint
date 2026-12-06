@@ -38,8 +38,10 @@ export component AppWindow inherits Window {
     in property <string> camera-status: "";
     in property <[PdcZone]> pdc-zones;
     in property <PdcCarBox> pdc-car-box;
-    in property <image> pdc-car: @image-url("cars/default.svg");
-    in property <int> car-model: 0;
+    // frontend.toml's pdc_car, drawn in place of car-model's once loaded.
+    in property <image> pdc-car;
+    in property <bool> pdc-car-loaded: false;
+    in property <int> car-model: 9;
     // What the phone link does, until a phone's picture shows.
     in property <string> idle-status;
 
@@ -147,17 +149,17 @@ export component AppWindow inherits Window {
             Image {
                 x: root.pdc-car-box.x; y: root.pdc-car-box.y;
                 width: root.pdc-car-box.width; height: root.pdc-car-box.height;
-                source: root.car-model == 1 ? @image-url("cars/e85.svg")
-                    : root.car-model == 2 ? @image-url("cars/e86.svg")
-                    : root.car-model == 3 ? @image-url("cars/e46.svg")
-                    : root.car-model == 4 ? @image-url("cars/e38.svg")
-                    : root.car-model == 5 ? @image-url("cars/e39.svg")
-                    : root.car-model == 6 ? @image-url("cars/e83.svg")
-                    : root.car-model == 7 ? @image-url("cars/compact.svg")
-                    : root.car-model == 8 ? @image-url("cars/suv.svg")
-                    : root.car-model == 9 ? @image-url("cars/coupe.svg")
-                    : root.car-model == 10 ? @image-url("cars/sedan.svg")
-                    : root.pdc-car;
+                source: root.pdc-car-loaded ? root.pdc-car
+                    : root.car-model == 0 ? @image-url("cars/e85.svg")
+                    : root.car-model == 1 ? @image-url("cars/e86.svg")
+                    : root.car-model == 2 ? @image-url("cars/e46.svg")
+                    : root.car-model == 3 ? @image-url("cars/e38.svg")
+                    : root.car-model == 4 ? @image-url("cars/e39.svg")
+                    : root.car-model == 5 ? @image-url("cars/e83.svg")
+                    : root.car-model == 6 ? @image-url("cars/compact.svg")
+                    : root.car-model == 7 ? @image-url("cars/suv.svg")
+                    : root.car-model == 8 ? @image-url("cars/coupe.svg")
+                    : @image-url("cars/sedan.svg");
                 image-fit: contain;
                 colorize: Palette.text;
             }

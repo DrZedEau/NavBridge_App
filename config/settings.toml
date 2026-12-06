@@ -4,9 +4,9 @@
 # in the CD changer menu is written here too.
 # In reverse show "pdc", "camera", or "none" (keep showing projection).
 reverse_view = "pdc"
-# PDC drawing: "default", "e85", "e86", "e46", "e38", "e39", "e83", or a body
-# type for any car: "compact", "suv", "coupe", or "sedan".
-car_model = "default"
+# PDC drawing: "e85", "e86", "e46", "e38", "e39", "e83", or a body type for
+# any car: "compact", "suv", "coupe", or "sedan".
+car_model = "sedan"
 # PDC colours: "amber", "green", or "blue".
 theme = "amber"
 # Ask the carrier board to select the Pi display when its port opens.

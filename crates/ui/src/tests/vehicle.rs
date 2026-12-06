@@ -96,21 +96,22 @@ fn the_pdcs_fields_show_only_while_it_answers_with_a_band_per_object() {
 }
 
 #[test]
-fn each_car_model_has_its_drawing_and_default_its_own() {
+fn each_car_model_has_its_drawing() {
     use navbridge_common::CarModel;
-    // The page's numbers: 0 Default's drawing, then each model's
-    // cars/<model>.svg, in Settings' order, as app.slint picks them.
+    // The page's numbers: each model's cars/<model>.svg, in Settings' order,
+    // as app.slint picks them; Sedan's, the last, also for any other number.
     assert_eq!(
         CarModel::ALL.map(pdc::drawing),
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     );
     assert_eq!(
         CarModel::ALL.map(CarModel::name),
-        ["Default", "E85", "E86", "E46", "E38", "E39", "E83", "Compact", "SUV", "Coupe", "Sedan"]
+        ["E85", "E86", "E46", "E38", "E39", "E83", "Compact", "SUV", "Coupe", "Sedan"]
     );
+    assert_eq!(CarModel::default(), CarModel::Sedan);
     // Each listed model's drawing is in the source, where app.slint finds it.
     let slint = include_str!("../../ui/app.slint");
-    for model in &CarModel::ALL[1..] {
+    for model in &CarModel::ALL {
         let file = format!("cars/{}.svg", model.name().to_lowercase());
         assert!(slint.contains(&file), "{file}");
     }

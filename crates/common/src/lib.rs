@@ -382,13 +382,10 @@ pub enum CameraState {
 }
 
 /// The car, as settings.toml's car_model names it, whose drawing the PDC's
-/// page shows: a BMW by its chassis code, or a body type for any car;
-/// Default for any other.
+/// page shows: a BMW by its chassis code, or a body type for any car.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CarModel {
-    #[default]
-    Default,
     /// Z4 Roadster.
     E85,
     /// Z4 Coupé.
@@ -407,14 +404,16 @@ pub enum CarModel {
     Suv,
     /// A two-door fastback.
     Coupe,
-    /// A four-door saloon with a boot.
+    /// A four-door saloon with a boot. Also settings.toml's "default", a
+    /// choice there was before.
+    #[default]
+    #[serde(alias = "default")]
     Sedan,
 }
 
 impl CarModel {
     /// The CD changer menu's order.
-    pub const ALL: [CarModel; 11] = [
-        CarModel::Default,
+    pub const ALL: [CarModel; 10] = [
         CarModel::E85,
         CarModel::E86,
         CarModel::E46,
@@ -429,7 +428,6 @@ impl CarModel {
 
     pub fn name(self) -> &'static str {
         match self {
-            CarModel::Default => "Default",
             CarModel::E85 => "E85",
             CarModel::E86 => "E86",
             CarModel::E46 => "E46",

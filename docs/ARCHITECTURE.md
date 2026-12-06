@@ -362,8 +362,8 @@ with the `software-renderer-path` feature). Over them, the car: an SVG seen
 from above, front to the left, coloured with the theme's text colour
 (`colorize`). `car_model` in settings.toml ( `CarModel`,
 `AppSnapshot.car_model`) picks it: each listed model's `cars/<model>.svg`,
-built in, or for Default `cars/default.svg` (the E46's) or frontend.toml's
-`pdc_car`, loaded at start. The drawings are 512 by 248, front to the left,
+built in, Sedan's by default, unless frontend.toml's `pdc_car`, loaded at
+start, replaces it. The drawings are 512 by 248, front to the left,
 which `pdc.rs` takes as the car's proportions (`CAR_ASPECT`), so that each
 fills the car's place and the fields meet its bumpers; drawn front up, they
 are turned inside the SVG.

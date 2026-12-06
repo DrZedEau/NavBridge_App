@@ -386,8 +386,9 @@ Set `reverse_view` in settings.toml to choose the display in reverse:
   four body types, each with its own drawing: Compact (a five-door
   hatchback), SUV, Coupe (a two-door fastback) and Sedan (`compact`,
   `suv`, `coupe` and `sedan`, from `crates/ui/ui/cars/compact.svg` and so
-  on). Default is the E46's (`crates/ui/ui/cars/default.svg`), or the SVG
-  that `pdc_car` in frontend.toml names. Every drawing is seen from above, front
+  on). Sedan is the default; a settings.toml from before that has
+  `default` reads as Sedan. `pdc_car` in frontend.toml names an SVG drawn
+  in place of whichever car is chosen. Every drawing is seen from above, front
   to the left, as lines on a transparent background, 512 by 248 for the
   car to fill its place; the page draws every line in the theme's colour.
   A drawing made front up, 248 by 512, goes in turned a quarter to the left

@@ -516,10 +516,9 @@ mod tests {
         let next = |key: &str, current: &str| next(key, current).unwrap();
         assert_eq!(next("REVERSE", "None"), "Camera");
         assert_eq!(next("REVERSE", "PDC"), "None");
-        assert_eq!(next("BODY_TYPE", "Default"), "E85");
         assert_eq!(next("BODY_TYPE", "E83"), "Compact");
         assert_eq!(next("BODY_TYPE", "Coupe"), "Sedan");
-        assert_eq!(next("BODY_TYPE", "Sedan"), "Default");
+        assert_eq!(next("BODY_TYPE", "Sedan"), "E85");
         assert_eq!(next("DPI", "140"), "160");
         assert_eq!(next("DPI", "160"), "140");
         assert_eq!(next("DPI", "120"), "140");

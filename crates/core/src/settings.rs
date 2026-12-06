@@ -251,7 +251,7 @@ mod tests {
         assert!(!saved.auto_switch);
         // Nothing in reverse unless chosen.
         assert_eq!(saved.reverse_view, ReverseView::None);
-        assert_eq!(saved.car_model, CarModel::Default);
+        assert_eq!(saved.car_model, CarModel::Sedan);
         assert_eq!(saved.aspect_ratio, None);
         assert_eq!(saved.default_phone, None);
         // A codec chosen before Auto was one still reads.
@@ -261,6 +261,9 @@ mod tests {
         // A body type, for a car the list has no model of.
         fs::write(&path, "car_model = \"suv\"\n").unwrap();
         assert_eq!(Settings::new(&path).saved().car_model, CarModel::Suv);
+        // Default, a choice there was before, reads as Sedan.
+        fs::write(&path, "car_model = \"default\"\n").unwrap();
+        assert_eq!(Settings::new(&path).saved().car_model, CarModel::Sedan);
         fs::remove_dir_all(dir).unwrap();
     }
 }
