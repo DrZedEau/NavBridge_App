@@ -6,7 +6,7 @@ use std::{
 
 use super::protocol::*;
 use super::*;
-use navbridge_common::{PdcDistances, Picture};
+use navbridge_common::{Changer, PdcDistances, Picture};
 
 /// PROTOCOL.md's Example, as it is there: `>` from the app, `<` from the
 /// board.
@@ -157,8 +157,7 @@ fn the_examples_events_are_read() {
             }),
             pdc(PdcState::Off, None),
             Some(Event::Picture(Some(Picture::Navigation))),
-            // The CD changer emulator's: NavBridge does not use it.
-            None,
+            Some(Event::Changer(Some(Changer::Emulated))),
             Some(Event::Picture(Some(Picture::Pi))),
             pdc(PdcState::On, None),
             Some(Event::Button(Press {
@@ -221,6 +220,22 @@ fn the_menus_events_and_text_fields_are_read() {
         panic!();
     };
     assert_eq!(fields.get("rpm"), Some("900"));
+}
+
+#[test]
+fn the_changer_says_whether_the_car_has_a_real_one() {
+    for (state, changer) in [
+        ("off", Some(Changer::Off)),
+        ("wait", Some(Changer::Waiting)),
+        ("on", Some(Changer::Emulated)),
+        ("real", Some(Changer::Real)),
+        ("broken", None),
+    ] {
+        assert_eq!(
+            event_of(&format!("EVT CHANGER state={state} play=off")),
+            Some(Event::Changer(changer))
+        );
+    }
 }
 
 #[test]
@@ -626,6 +641,7 @@ fn a_session_starts_with_hello_and_then_navbridges_settings() {
         "OK PDC state=on",
         "OK MENU state=on",
         "EVT IGN state=on",
+        "EVT CHANGER state=real play=off",
         "EVT RGB source=nav",
         "OK RGB source=rpi",
         "EVT RGB source=rpi",
@@ -636,8 +652,8 @@ fn a_session_starts_with_hello_and_then_navbridges_settings() {
     let v = ibus.snapshot();
     assert_eq!(v.status, "Connected");
     assert_eq!(
-        (v.ignition, v.events, v.bad_lines),
-        (Some(Ignition::On), 3, 0)
+        (v.ignition, v.changer, v.events, v.bad_lines),
+        (Some(Ignition::On), Some(Changer::Real), 4, 0)
     );
     assert!(ibus.take().changed);
     nothing_sent_to_board(&mut board);

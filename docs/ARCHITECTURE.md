@@ -250,7 +250,9 @@ proto=1 fw= board= caps=` starts the session; the state topics follow, each
 whole: ignition (`EVT IGN`), road and engine speed (`SPEED`), outside and
 coolant temperature (`TEMP`), the on-board computer's range and consumption
 (`OBC`), the handbrake and reverse gear (`SENSORS`), the low beam (`LIGHTS`),
-the PDC (`PDC`) and the picture (`RGB`). Each holds in the state until the
+the PDC (`PDC`), the picture (`RGB`) and the CD changer emulator (`CHANGER`:
+`real` when the car has its own CD changer, which keeps the emulator off).
+Each holds in the state until the
 board sends its topic again; nothing expires, as the board sends only changes.
 A protocol 0 firmware answers `ERROR unknown command`: the status says `MCU
 firmware too old`, and the service sends it nothing more. The service then

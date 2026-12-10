@@ -311,7 +311,9 @@ The on-board computer sends its values as the text it would show: all of them
 as the ignition comes on, then from time to time. Range and consumption hold
 until it sends them again, and show n/a while it shows dashes, or in miles or
 mpg (the board sends `-`). The ignition (`EVT IGN`) is not shown but still
-read: it clears the speeds and starts the shutdown (see Shutdown).
+read: it clears the speeds and starts the shutdown (see Shutdown). The CD
+changer emulator's state (`EVT CHANGER`) is not shown either: `real` when the
+car has its own CD changer, which keeps the emulator off.
 
 A changed reading shows at once. How often one changes is up to the cluster:
 it sends road and engine speed every 2 seconds, and NavBridge cannot ask for

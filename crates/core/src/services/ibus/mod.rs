@@ -753,6 +753,12 @@ impl State {
                 }
                 car.picture = picture;
             }
+            Event::Changer(changer) => {
+                if car.changer != changer {
+                    info!(?changer, "the board's CD changer emulator");
+                }
+                car.changer = changer;
+            }
             _ => {}
         }
         self.car != before

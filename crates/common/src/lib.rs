@@ -321,6 +321,24 @@ pub struct VehicleSnapshot {
     /// The picture the display shows, as the board switched it.
     #[serde(default)]
     pub picture: Option<Picture>,
+    /// The board's CD changer emulator, which the radio needs to play its CD
+    /// changer input, unless the car has a real CD changer.
+    #[serde(default)]
+    pub changer: Option<Changer>,
+}
+
+/// What the board's CD changer emulator does.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Changer {
+    /// The ignition is off, or the firmware was built without the emulator.
+    Off,
+    /// The ignition is on: a real CD changer still has time to answer.
+    Waiting,
+    /// It answers the radio as its CD changer: the car has none.
+    Emulated,
+    /// The car has a real CD changer, so the emulator stays off.
+    Real,
 }
 
 /// The picture the car's display shows, which the carrier board switches.

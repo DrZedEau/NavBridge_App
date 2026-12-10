@@ -10,7 +10,7 @@
 //! runs to its end ("value=+3 dB"); "-" is a value the board does not know.
 //! What NavBridge does not know, a topic, a field or a choice, it skips, so
 //! that either side can add some without breaking the other.
-use navbridge_common::{Ignition, PdcDistances, Picture};
+use navbridge_common::{Changer, Ignition, PdcDistances, Picture};
 use serde::{de::value::StrDeserializer, Deserialize};
 
 /// The protocol NavBridge speaks, which "HELLO" asks for.
@@ -233,6 +233,8 @@ pub enum Event {
     },
     /// The picture the display shows.
     Picture(Option<Picture>),
+    /// The CD changer emulator, which stays off in a car with a real one.
+    Changer(Option<Changer>),
     /// A car button, while the display shows NavBridge's picture.
     Button(Press),
     /// After "TIME": the car's clock was set at `at`, or the board's I-Bus
@@ -320,6 +322,13 @@ pub fn event(topic: &str, fields: &Fields) -> Option<Event> {
         "RGB" => Event::Picture(match fields.get("source") {
             Some("rpi") => Some(Picture::Pi),
             Some("nav") => Some(Picture::Navigation),
+            _ => None,
+        }),
+        "CHANGER" => Event::Changer(match fields.get("state") {
+            Some("off") => Some(Changer::Off),
+            Some("wait") => Some(Changer::Waiting),
+            Some("on") => Some(Changer::Emulated),
+            Some("real") => Some(Changer::Real),
             _ => None,
         }),
         "BTN" => Event::Button(Press {
