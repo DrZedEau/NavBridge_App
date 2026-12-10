@@ -18,6 +18,8 @@ use tracing::{info, warn};
 const MIN_BEARING_SPEED: f64 = 1.0;
 /// A reading older than this no longer describes the receiver's fix.
 const MAX_AGE: Duration = Duration::from_secs(5);
+/// How long a reading stands in where GPSD's next reports leave it out.
+const KEPT: Duration = Duration::from_millis(1500);
 
 /// A position from the receiver, in degrees, metres and metres per second.
 #[derive(Clone, Debug, PartialEq)]
@@ -179,6 +181,8 @@ struct Receiver {
     field_times: [Option<Instant>; 4],
     sky: Option<Instant>,
     hdop: Option<Instant>,
+    /// The accuracy, altitude, speed and track last reported, and when.
+    kept: [Option<(f64, Instant)>; 4],
 }
 impl Receiver {
     fn select(&mut self) {
@@ -292,7 +296,7 @@ impl Receiver {
                             }
                         }
                     }
-                    return fix(v, mode);
+                    return self.fix(v, mode, now);
                 } else {
                     let sats = v["satellites"].as_array();
                     let count = |key: &str| v[key].as_u64().map(|n| n as u32);
@@ -315,6 +319,38 @@ impl Receiver {
             _ => {}
         }
         None
+    }
+    /// The fix in a TPV report, when it carries a valid position. GPSD can
+    /// report a second several times, as each sentence comes, with only what
+    /// it has so far: a reading left out is the last one given, while fresh.
+    fn fix(&mut self, v: &Value, mode: u64, now: Instant) -> Option<Fix> {
+        let (latitude, longitude) = (number(v, "lat")?, number(v, "lon")?);
+        if mode < 2 || !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude)
+        {
+            return None;
+        }
+        let given = [
+            number(v, "eph").or_else(|| Some(number(v, "epx")?.hypot(number(v, "epy")?))),
+            number(v, "altHAE"),
+            number(v, "speed").filter(|s| *s >= 0.0),
+            number(v, "track"),
+        ];
+        let [accuracy, altitude, speed, track] = std::array::from_fn(|i| {
+            if let Some(value) = given[i] {
+                self.kept[i] = Some((value, now));
+            }
+            self.kept[i]
+                .filter(|(_, at)| now.duration_since(*at) < KEPT)
+                .map(|(value, _)| value)
+        });
+        Some(Fix {
+            latitude,
+            longitude,
+            accuracy,
+            altitude: altitude.filter(|_| mode == 3),
+            speed,
+            bearing: track.filter(|_| speed.is_some_and(|s| s >= MIN_BEARING_SPEED)),
+        })
     }
     fn expire(&mut self, now: Instant) {
         let old = |at: Option<Instant>| at.is_some_and(|t| now.duration_since(t) > MAX_AGE);
@@ -350,22 +386,6 @@ impl Receiver {
 }
 fn number(v: &Value, key: &str) -> Option<f64> {
     v[key].as_f64().filter(|n| n.is_finite())
-}
-/// The fix in a TPV report, when it carries a valid position.
-fn fix(v: &Value, mode: u64) -> Option<Fix> {
-    let (latitude, longitude) = (number(v, "lat")?, number(v, "lon")?);
-    if mode < 2 || !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
-        return None;
-    }
-    let speed = number(v, "speed").filter(|s| *s >= 0.0);
-    Some(Fix {
-        latitude,
-        longitude,
-        accuracy: number(v, "eph").or_else(|| Some(number(v, "epx")?.hypot(number(v, "epy")?))),
-        altitude: number(v, "altHAE").filter(|_| mode == 3),
-        speed,
-        bearing: number(v, "track").filter(|_| speed.is_some_and(|s| s >= MIN_BEARING_SPEED)),
-    })
 }
 
 #[cfg(test)]
@@ -475,6 +495,29 @@ mod tests {
         assert_eq!(
             (fix.altitude, fix.bearing, fix.accuracy),
             (None, None, Some(5.0))
+        );
+    }
+    #[test]
+    fn a_report_that_leaves_readings_out_takes_the_last_ones_given() {
+        let mut r = Receiver::default();
+        let now = Instant::now();
+        let whole = json!({"class":"TPV","device":"a","mode":3,"lat":48.5,"lon":2.25,
+            "altHAE":117.0,"eph":3.5,"speed":12.5,"track":90.0});
+        // As GPSD reports the next second's first sentence: the position alone.
+        let partial = json!({"class":"TPV","device":"a","mode":3,"lat":48.5,"lon":2.26});
+        let first = r.report(&whole, now).unwrap();
+        assert_eq!(
+            r.report(&partial, now + Duration::from_secs(1)),
+            Some(Fix {
+                longitude: 2.26,
+                ..first
+            })
+        );
+        // Not once they are old, as they were not given again.
+        let late = r.report(&partial, now + Duration::from_secs(2)).unwrap();
+        assert_eq!(
+            (late.accuracy, late.altitude, late.speed, late.bearing),
+            (None, None, None, None)
         );
     }
     #[test]
