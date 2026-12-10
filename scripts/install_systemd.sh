@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Deploy a release bundle or existing build. No source code or Rust required.
+# Deploy a release bundle or existing build, with the boot splash. No source
+# code or Rust required.
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 START=1
 DRY_RUN=0
 FORCE=0
+SPLASH=1
+SPLASH_IMAGE="$ROOT/packaging/splash.png"
 BIN_DIR="$ROOT/bin"
 [[ -d $BIN_DIR ]] || BIN_DIR="$ROOT/target/release"
 ARGS=("$@")
@@ -14,10 +17,15 @@ while (( $# )); do
     --no-start) START=0; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --force) FORCE=1; shift ;;
+    --no-splash) SPLASH=0; shift ;;
+    --splash-image) [[ $# -ge 2 ]] || { echo 'Missing image file' >&2; exit 2; }; SPLASH_IMAGE=$(realpath -m -- "$2"); shift 2 ;;
     --binary-dir) [[ $# -ge 2 ]] || { echo 'Missing binary directory' >&2; exit 2; }; BIN_DIR=$(realpath -m -- "$2"); shift 2 ;;
     --help|-h)
-      echo "Usage: $0 [--binary-dir DIR] [--no-start] [--dry-run] [--force]"
+      echo "Usage: $0 [--binary-dir DIR] [--splash-image FILE.png | --no-splash] [--no-start] [--dry-run] [--force]"
       echo "Install prebuilt binaries and runtime dependencies, never build the application."
+      echo "--splash-image: show FILE.png while the Pi boots (default: packaging/splash.png, 400x240),"
+      echo "  stretched to the panel's size if it differs."
+      echo "--no-splash: install without the boot splash, and remove an installed one."
       echo "--force: install on a machine whose desktop (display manager) uses tty1."
       exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -53,6 +61,12 @@ CALL_PACKAGES=(bluez bluez-alsa-utils libasound2-plugin-bluez)
 for rule in "${POLKIT_RULES[@]}"; do
   sed -e "s/@USER@/$INSTALL_USER/g" "$ROOT/packaging/$rule" > "$STAGE/$rule"
 done
+APPS=(navbridge-core navbridge-ui)
+if (( SPLASH )); then APPS+=(navbridge-splash); fi
+# The boot splash: the image on the panel from the moment the display driver
+# starts until the UI takes the display.
+SPLASH_FILES=(/etc/udev/rules.d/60-navbridge-splash.rules /etc/systemd/system/navbridge-splash.service
+  /opt/navbridge/bin/navbridge-splash /opt/navbridge/splash.png)
 if (( DRY_RUN )); then
   echo "User: $INSTALL_USER; group: $INSTALL_GROUP; home: $INSTALL_HOME"
   echo "Source: $ROOT; binaries: /opt/navbridge/bin; configuration: /opt/navbridge/config"
@@ -62,6 +76,11 @@ if (( DRY_RUN )); then
   echo "Will let $INSTALL_USER switch the Wi-Fi hotspot through NetworkManager (polkit rule)."
   echo "Will let $INSTALL_USER shut the Pi down when the car's ignition stays off (polkit rule)."
   echo "Will install ${CALL_PACKAGES[*]} and run bluez-alsa as the hands-free device for calls only (no A2DP); bluealsa-aplay off."
+  if (( SPLASH )); then
+    echo "Will show $SPLASH_IMAGE on the panel while the Pi boots: navbridge-splash.service, started by udev when /dev/fb0 appears."
+  else
+    echo "Will not install the boot splash, and will remove ${SPLASH_FILES[*]} if there."
+  fi
   echo "Will disable getty@tty1 so NavBridge owns the dedicated display. Start now: $START"
   if (( DESKTOP )); then
     echo "This machine runs a desktop: the install stops unless --force is given."
@@ -93,13 +112,17 @@ if [[ $(tty 2>/dev/null || true) == /dev/tty1 ]]; then
   echo "Installing from tty1: services will start on next boot to keep this installation session alive."
 fi
 
-for app in navbridge-core navbridge-ui; do
+for app in "${APPS[@]}"; do
   [[ -f $BIN_DIR/$app ]] || { echo "Missing $BIN_DIR/$app. Supply a published release or build it separately." >&2; exit 1; }
   # Reject scripts and binaries for the wrong CPU before invoking ldd.
   header=$(od -An -tx1 -N6 "$BIN_DIR/$app" | tr -d ' \n')
   machine=$(od -An -tu1 -j18 -N2 "$BIN_DIR/$app" | xargs)
   [[ $header == 7f454c460201 && $machine == "$MACHINE" ]] || { echo "$app is not a $MACHINE_NAME ELF binary for this computer." >&2; exit 1; }
 done
+if (( SPLASH )); then
+  [[ -f $SPLASH_IMAGE ]] || { echo "Missing splash image $SPLASH_IMAGE" >&2; exit 1; }
+  "$BIN_DIR/navbridge-splash" --check "$SPLASH_IMAGE"
+fi
 if [[ -f $ROOT/release.info ]]; then
   expected=$(sed -n 's/^os_codename=//p' "$ROOT/release.info")
   actual=$(. /etc/os-release; printf '%s' "${VERSION_CODENAME:-}")
@@ -117,7 +140,7 @@ for codec in mSBC LC3-SWB; do
   if bluealsa --help 2>&1 | grep -q "$codec"; then CODECS+=" -c -$codec"; fi
 done
 sed -e "s/@CODECS@/$CODECS/" "$ROOT/packaging/bluealsa-navbridge.conf" > "$STAGE/bluealsa-navbridge.conf"
-for app in navbridge-core navbridge-ui; do
+for app in "${APPS[@]}"; do
   if ! libraries=$(ldd "$BIN_DIR/$app" 2>&1) || [[ $libraries == *'not found'* ]]; then
     printf 'Incompatible or missing runtime libraries for %s:\n%s\n' "$app" "$libraries" >&2
     exit 1
@@ -181,6 +204,27 @@ install -m 0644 "$STAGE/navbridge-core.service" /etc/systemd/system/navbridge-co
 install -m 0644 "$STAGE/navbridge-ui.service" /etc/systemd/system/navbridge-ui.service
 install -d -m 0755 /etc/systemd/system/bluealsa.service.d
 install -m 0644 "$STAGE/bluealsa-navbridge.conf" /etc/systemd/system/bluealsa.service.d/navbridge.conf
+
+HAD_SPLASH=0
+for file in "${SPLASH_FILES[@]}"; do
+  if [[ -f $file ]]; then cp -a "$file" "$BACKUP/"; HAD_SPLASH=1; fi
+done
+if (( SPLASH )); then
+  install -m 0755 "$BIN_DIR/navbridge-splash" /opt/navbridge/bin/navbridge-splash.new
+  mv -f /opt/navbridge/bin/navbridge-splash.new /opt/navbridge/bin/navbridge-splash
+  install -m 0644 "$SPLASH_IMAGE" /opt/navbridge/splash.png.new
+  mv -f /opt/navbridge/splash.png.new /opt/navbridge/splash.png
+  install -m 0644 "$ROOT/packaging/navbridge-splash.service" /etc/systemd/system/navbridge-splash.service
+  install -m 0644 "$ROOT/packaging/60-navbridge-splash.rules" /etc/udev/rules.d/60-navbridge-splash.rules
+  systemd-analyze verify /etc/systemd/system/navbridge-splash.service
+elif (( HAD_SPLASH )); then
+  rm -f -- "${SPLASH_FILES[@]}"
+  # The text console draws on the panel again.
+  for console in /sys/class/vtconsole/vtcon*; do
+    if grep -q 'frame buffer' "$console/name" 2>/dev/null; then echo 1 > "$console/bind" || true; fi
+  done
+fi
+udevadm control --reload-rules
 systemctl daemon-reload
 # The phone's media comes through Android Auto, not bluez-alsa's player.
 systemctl disable --now bluealsa-aplay.service 2>/dev/null || true
@@ -207,4 +251,12 @@ fi
 echo "Installed for $INSTALL_USER. Configuration: /opt/navbridge/config; backups: $BACKUP"
 echo "Logs: journalctl -u navbridge-core -u navbridge-ui -f"
 echo "Restart: sudo systemctl restart navbridge-core navbridge-ui"
+if (( SPLASH )); then
+  if [[ -r /sys/class/graphics/fb0/virtual_size ]]; then
+    echo "Boot splash: the panel's framebuffer is $(tr ',' 'x' < /sys/class/graphics/fb0/virtual_size); the splash is stretched to it."
+  fi
+  echo "Boot splash installed: /opt/navbridge/splash.png, from the next boot."
+else
+  echo "No boot splash: the text console draws on the panel while the Pi boots."
+fi
 if (( ! START )); then echo "Services enabled for the next boot. Reboot when ready."; fi

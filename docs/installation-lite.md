@@ -7,7 +7,7 @@ Use 64-bit Raspberry Pi OS Lite on Pi 5 / CM5 with a working KMS display.
 | `install_build_deps.sh` | Native build tools, Rust, runtime libraries and USB udev rules. |
 | `build_kms.sh` | Build KMS binaries and assemble a publishable release archive. |
 | `run_kms.sh` | Run the locally built core and UI with temporary config and process cleanup. |
-| `install_systemd.sh` | Install prebuilt binaries, runtime dependencies, udev rules and two services. Never compiles. |
+| `install_systemd.sh` | Install prebuilt binaries, runtime dependencies, udev rules, two services and the boot splash. Never compiles. |
 | `install_runtime_deps.sh` | Runtime libraries, GPSD and udev rules only; no compiler or Rust. On a Pi, also chrony, which sets the clock from the GNSS receiver. |
 
 ## Build and run from source
@@ -41,7 +41,6 @@ packaging/chrony-navbridge-gnss.conf
 packaging/splash.png
 scripts/install_systemd.sh
 scripts/install_runtime_deps.sh
-scripts/install_splash.sh
 release.info
 README.md
 THIRD_PARTY_NOTICES.md
@@ -66,6 +65,8 @@ Installed layout:
 ```text
 /opt/navbridge/bin/navbridge-core
 /opt/navbridge/bin/navbridge-ui
+/opt/navbridge/bin/navbridge-splash
+/opt/navbridge/splash.png
 /opt/navbridge/config/core.toml
 /opt/navbridge/config/frontend.toml
 /opt/navbridge/config/keyboard.toml
@@ -78,18 +79,13 @@ The installer also adds `/etc/polkit-1/rules.d/50-navbridge-wifi.rules`, which l
 
 Existing config under `/opt/navbridge/config` is preserved. For upgrades from the previous layout, existing `/etc/navbridge/*.toml` files are copied into the new directory if it has no corresponding file. Future edits belong under `/opt/navbridge/config`. Both core and frontend socket paths must be `/run/navbridge/core.sock`. Previous installed binaries and units are saved under `/var/backups/navbridge/`.
 
-The UI reserves tty1 and disables its login console. SSH and other terminals remain available. Installation from tty1 automatically defers app startup until reboot. Panel overlays, timings and boot configuration are not modified (the boot splash, below, is installed separately).
+The UI reserves tty1 and disables its login console. SSH and other terminals remain available. Installation from tty1 automatically defers app startup until reboot. Panel overlays, timings and boot configuration are not modified (the boot splash, below, draws through the framebuffer).
 
 ## Boot splash
 
-```bash
-./scripts/install_splash.sh --dry-run
-./scripts/install_splash.sh
-```
+The installer also shows `packaging/splash.png` (400x240) on the panel from the moment the display driver starts, a few seconds into the boot, until the UI draws over it. It installs `/opt/navbridge/bin/navbridge-splash` and `/opt/navbridge/splash.png`, `navbridge-splash.service`, and a udev rule (`60-navbridge-splash.rules`) that starts it as soon as `/dev/fb0` appears. The program reads the framebuffer's size and pixel format, stretches the image to fill the panel, and stops the kernel's text console from drawing over it. The image stays in the framebuffer, so it should also come back whenever the UI gives the display up, such as while the Pi shuts down.
 
-Shows `packaging/splash.png` (400x240) on the panel from the moment the display driver starts, a few seconds into the boot, until the UI draws over it. Run it after `install_systemd.sh`, from the release bundle or a checkout built with `./scripts/build_kms.sh`. It installs `/opt/navbridge/bin/navbridge-splash` and `/opt/navbridge/splash.png`, `navbridge-splash.service`, and a udev rule (`60-navbridge-splash.rules`) that starts it as soon as `/dev/fb0` appears. The program reads the framebuffer's size and pixel format, stretches the image to fill the panel, and stops the kernel's text console from drawing over it. The image stays in the framebuffer, so it should also come back whenever the UI gives the display up, such as while the Pi shuts down.
-
-Use another image with `--image my-splash.png`; make it the panel's size (320x240 for a 4:3 panel) so that it is not stretched. To see it without rebooting, over SSH: `sudo systemctl stop navbridge-ui`, `sudo systemctl start navbridge-splash`, then `sudo systemctl start navbridge-ui`. `./scripts/install_splash.sh --uninstall` removes it and lets the text console draw on the panel again.
+Use another image with `./scripts/install_systemd.sh --splash-image my-splash.png`; make it the panel's size (320x240 for a 4:3 panel) so that it is not stretched. To see it without rebooting, over SSH: `sudo systemctl stop navbridge-ui`, `sudo systemctl start navbridge-splash`, then `sudo systemctl start navbridge-ui`. `./scripts/install_systemd.sh --no-splash` installs without it, and removes an installed one, so the text console draws on the panel again.
 
 ## Preview, defer startup, and manage services
 

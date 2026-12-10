@@ -1,6 +1,6 @@
 //! Shows the NavBridge splash on the panel while the Pi boots: from when the
 //! display driver starts until the UI takes the display. Started by udev as
-//! soon as `/dev/fb0` appears (scripts/install_splash.sh installs it).
+//! soon as `/dev/fb0` appears (scripts/install_systemd.sh installs it).
 
 mod framebuffer;
 mod picture;

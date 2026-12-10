@@ -116,9 +116,8 @@ display manager unless given `--force`, for a dedicated kiosk PC.
 | `build_kms.sh` | Build binaries and a complete release archive. |
 | `run_kms.sh` | Run the local build on the display (KMS); clean up both processes together. `--detach` runs it in the background. |
 | `run_desktop.sh` | Run the local build in a window on a desktop PC. |
-| `install_systemd.sh` | Deploy existing binaries, runtime packages, udev rules and two services. Never builds. |
+| `install_systemd.sh` | Deploy existing binaries, runtime packages, udev rules, two services and the boot splash. Never builds. `--no-splash` leaves the splash out. |
 | `install_runtime_deps.sh` | Runtime packages, GPSD and udev rules only; on a Pi, also the clock from GNSS (chrony). |
-| `install_splash.sh` | The boot splash on the panel. `--uninstall` removes it. |
 
 See [installation guide](docs/installation-lite.md) for releases and systemd.
 
