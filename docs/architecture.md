@@ -243,7 +243,7 @@ ends that session too.
 ## I-Bus
 
 The I-Bus service talks with the carrier board's microcontroller on its own
-thread, in the board's USB protocol 1 (NavBridge_CM4's `firmware/PROTOCOL.md`):
+thread, in the board's USB protocol 1 (NavBridge_CM4's `firmware/protocol.md`):
 the board decodes the I-Bus and sends named events, and every command the core
 sends gets one reply, `OK` or `ERR`, in order. `services/ibus/protocol.rs`
 reads the lines (`OK <command> k=v...`, `ERR <command> <code> ...`,

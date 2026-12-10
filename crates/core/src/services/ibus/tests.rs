@@ -8,7 +8,7 @@ use super::protocol::*;
 use super::*;
 use navbridge_common::{Changer, PdcDistances, Picture};
 
-/// PROTOCOL.md's Example, as it is there: `>` from the app, `<` from the
+/// protocol.md's Example, as it is there: `>` from the app, `<` from the
 /// board.
 const EXAMPLE: &str = "\
 > HELLO 1

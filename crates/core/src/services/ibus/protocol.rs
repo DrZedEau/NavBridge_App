@@ -1,5 +1,5 @@
 //! The carrier board's USB protocol, protocol 1, as NavBridge_CM4's
-//! firmware/PROTOCOL.md gives it. The board's microcontroller decodes the
+//! firmware/protocol.md gives it. The board's microcontroller decodes the
 //! car's I-Bus and sends what happens there as named events, one line each:
 //! "EVT IGN state=on", "EVT BTN name=knob_right phase=press steps=2". Each of
 //! NavBridge's commands, "HELLO 1", "PDC ON", gets one reply, in the order

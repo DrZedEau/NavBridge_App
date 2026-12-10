@@ -6,7 +6,7 @@
 //! the only place, beside the files, where NavBridge's settings change, and
 //! where phones pair and wireless mode switches.
 //!
-//! Sections, keys and values are spelled as the board's firmware/PROTOCOL.md
+//! Sections, keys and values are spelled as the board's firmware/protocol.md
 //! gives them. For REVERSE, BODY_TYPE, DPI and CODEC the board sends `Next`
 //! and shows what comes back: their choices are only here.
 use crate::services::audio::mixer::Gain;

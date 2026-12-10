@@ -46,7 +46,7 @@ draws the layout on the left, with black on the right.
 - Bounded JSON-lines IPC carries commands and snapshots through a Unix socket.
   Video uses a generation-aware frame file beside the socket
   (`/run/navbridge/video.rgba`, open only to the services' group) rather than
-  JSON. See [architecture](docs/ARCHITECTURE.md).
+  JSON. See [architecture](docs/architecture.md).
 - Projection is H.264 or H.265, by default the one the board decodes in
   hardware, at 800x480, averaged
   2:1 (area scaling, with full chroma) to the 400x240 panel. Every picture is decoded, but of those that queue up while decoding
@@ -289,7 +289,7 @@ The carrier board's microcontroller (the NavBridge CM4's STM32C071) hears the
 car's I-Bus (BMW E46 and E85 electrics), decodes it, and tells the Pi over USB
 serial what happens in the car, by name, one line each: `EVT IGN state=on`,
 `EVT BTN name=knob_right phase=press steps=2`. This is the board's protocol 1,
-which NavBridge_CM4's `firmware/PROTOCOL.md` gives. The core reads `[ibus]
+which NavBridge_CM4's `firmware/protocol.md` gives. The core reads `[ibus]
 device` in core.toml, the board's stable `/dev/serial/by-id/` name
 (`usb-NavBridge_NavBridge_CM4_MCU-if00` by default), says `HELLO 1` at each
 opening of the port, and reopens it whenever the board is unplugged and back.
