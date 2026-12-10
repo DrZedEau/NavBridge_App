@@ -13,7 +13,8 @@ the car's microphone.
 At launch the display shows the connected phone's projection as soon as its
 first frame is available. Until then it shows the boot splash, with the phone
 link's state under it: `Waiting for a phone`, `Connecting to Pixel 10`, or
-the error that stops it. Reverse gear
+the error that stops it. In a car with its own CD changer, NavBridge's menu
+shows in its place (see [CD changer menu](#cd-changer-menu)). Reverse gear
 takes priority, including when the app starts in reverse or no phone is
 connected. Leaving reverse restores the latest projection frame automatically.
 
@@ -313,7 +314,8 @@ until it sends them again, and show n/a while it shows dashes, or in miles or
 mpg (the board sends `-`). The ignition (`EVT IGN`) is not shown but still
 read: it clears the speeds and starts the shutdown (see Shutdown). The CD
 changer emulator's state (`EVT CHANGER`) is not shown either: `real` when the
-car has its own CD changer, which keeps the emulator off.
+car has its own CD changer, which keeps the emulator off, and the UI shows its
+own menu (see [CD changer menu](#cd-changer-menu)).
 
 A changed reading shows at once. How often one changes is up to the cluster:
 it sends road and engine speed every 2 seconds, and NavBridge cannot ask for
@@ -476,7 +478,9 @@ picture: the core logs `the phone asks for the car's own screen` and sends
 the board `RGB NAV`, whatever `auto_switch` says. The phone keeps running:
 Android Auto gets its screen back at once and restarts its launcher, and
 CarPlay keeps its own, so the telephone button or the CD changer menu's AA -
-CarPlay shows the phone again.
+CarPlay shows the phone again. In a car with its own CD changer, the screen
+stays on the Pi's picture and shows the UI's menu instead, whose AA - CarPlay
+shows the phone again.
 
 With `set_car_clock = true` in core.toml's `[ibus]`, the default, the core
 sets the car's clock once each time it starts: as soon as the board is
@@ -533,6 +537,16 @@ call it, and turns its wireless Android Auto away, until wireless mode is next
 turned on. **Wireless**'s **Enable** turns wireless mode on or off at once and
 saves it to settings.toml, as `wireless_android_auto`. **Password** is the
 hotspot's, `-` until wireless mode has been on once.
+
+In a car with its own CD changer, the radio plays that one and the board's
+menu cannot show (`EVT CHANGER state=real`). The UI then shows the NavBridge
+page itself, on the Pi's picture, in place of the splash: four tiles, **AA -
+CarPlay**, **Wireless**, **Pair phone** and **Paired phones**, whose pages are
+the board's. Turning the knob moves through the tiles and rows (up and down
+change row), pressing it chooses, and Back, or a page's last row, goes back;
+the core logs `a choice in the UI's menu`. A phone's picture takes over as soon
+as it streams, and the phone's own way back to the car's screen shows the menu
+again; **AA - CarPlay** shows the phone once more.
 
 ### Shutdown
 

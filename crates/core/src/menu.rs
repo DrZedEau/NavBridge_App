@@ -12,7 +12,7 @@
 use crate::services::audio::mixer::Gain;
 use crate::services::ibus::MenuRequest;
 use crate::{ipc::IpcServer, Core};
-use navbridge_common::{AspectRatio, CarModel, CodecChoice, GnssStatus, ReverseView};
+use navbridge_common::{AspectRatio, CarModel, CodecChoice, GnssStatus, MenuChoice, ReverseView};
 use std::sync::OnceLock;
 use std::time::Instant;
 use tracing::{debug, info, warn};
@@ -122,6 +122,19 @@ impl Core {
                 choice.is_some()
             }
         }
+    }
+
+    /// A choice in the UI's own menu, in a car with a real CD changer: as the
+    /// same choice in the CD changer menu.
+    pub(crate) fn choose(&mut self, choice: MenuChoice, server: &mut IpcServer) {
+        let choice = match choice {
+            MenuChoice::Pairing(on) => Choice::Pairing(on),
+            MenuChoice::Wireless(on) => Choice::Wireless(on),
+            MenuChoice::Disconnect(index) => Choice::Disconnect(index),
+            MenuChoice::Forget(index) => Choice::Forget(index),
+        };
+        info!(?choice, "a choice in the UI's menu");
+        self.apply(choice, server);
     }
 
     /// Applies a choice, and keeps a setting in settings.toml.

@@ -56,15 +56,22 @@ temporary directory in tmpfs instead.
   phone actions, day/night and parking-brake input. It restores projection focus
   when the phone requests the host UI, for which the core has the board show
   the navigation's picture (`RGB NAV`); CarPlay's requestUI is the same event.
+  In a car with a real CD changer (`CHANGER` `real`), the display draws the CD
+  changer menu's NavBridge page itself instead: while no phone streams, and
+  from the phone's host UI request until its AA - CarPlay, for which the core
+  does not switch the picture. Its choices go to the core as `choose` commands,
+  applied as the CD changer menu's, and `list_phones` as its phones' page opens.
 - The core sends geometry in its hello, projection lifecycle and I-Bus input
   events, and snapshots at startup, on request, on vehicle changes and periodically.
   Reverse gear and the configured reverse view determine display priority. The
   shared projection frame file supplies the picture once a session is streaming.
 - The core loads operational preferences from settings.toml at startup. The IPC
-  carries no settings: only the CD changer menu (see the I-Bus below) changes
-  them while the core runs, and writes the file again. The snapshot carries
-  only what the UI draws: the projection's state, the car's readings, the
-  reverse view, the camera's state, the PDC's car and colours.
+  carries no settings: only the CD changer menu (see the I-Bus below), or the
+  display's in its place, changes them while the core runs, and writes the
+  file again. The snapshot carries only what the UI draws: the projection's
+  state, the car's readings, the reverse view, the camera's state, the PDC's
+  car and colours, and for the display's menu the paired phones, pairing,
+  wireless mode and the hotspot's password.
 
 The core's main loop sleeps in `poll()` on the listening socket, its clients and
 two internal sockets that signal projection events and stop requests, so a

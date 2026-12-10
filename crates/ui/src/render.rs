@@ -1,10 +1,10 @@
-//! Render the active projection or reverse view, or the splash until a
-//! phone's picture shows.
+//! Render the active projection or reverse view, or until a phone's picture
+//! shows, the splash, or with a real CD changer NavBridge's own menu.
 
 use crate::pdc;
 use crate::projection::{refresh_camera, refresh_projection};
 use crate::state::UiState;
-use crate::{AppWindow, Palette, Theme};
+use crate::{AppWindow, MenuItem, Palette, Theme};
 use navbridge_common::{CameraState, ProjectionPhase, ReverseView};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
@@ -18,6 +18,24 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
             navbridge_common::Theme::Green => Theme::Green,
         });
     ui.set_idle_status(idle_text(state).into());
+    ui.set_show_menu(state.show_menu());
+    if state.show_menu() {
+        let view = state.menu.view(&state.snapshot.phones);
+        ui.set_menu_grid(view.grid);
+        ui.set_menu_title(view.title.into());
+        let items = view
+            .items
+            .into_iter()
+            .map(|(label, value)| MenuItem {
+                label: label.into(),
+                value: value.into(),
+            })
+            .collect();
+        if let Some(list) = update_list(&ui.get_menu_items(), items) {
+            ui.set_menu_items(list);
+        }
+        ui.set_menu_selected(view.selected as i32);
+    }
     if state.reversing() {
         ui.set_reverse_camera(state.snapshot.reverse_view == ReverseView::Camera);
         ui.set_camera_status(camera_text(state.snapshot.camera.as_ref()).into());

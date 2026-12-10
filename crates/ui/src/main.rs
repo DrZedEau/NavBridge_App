@@ -3,6 +3,7 @@ mod config;
 mod frame_watch;
 mod input;
 mod ipc;
+mod menu;
 mod pdc;
 mod projection;
 mod render;
@@ -16,10 +17,11 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
-use crate::actions::{apply_snapshot, core_hello, handle_key_event};
+use crate::actions::{apply_snapshot, core_hello, handle_key_event, release_navigation};
 use crate::config::{KeyboardConfig, UiConfig};
-use crate::input::KeyMap;
+use crate::input::{KeyAction, KeyMap};
 use crate::ipc::IpcEvent;
+use crate::menu::Menu;
 use crate::projection::{refresh_camera, refresh_projection, touch_projection};
 use crate::render::render_state;
 use crate::state::UiState;
@@ -101,6 +103,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let state = Rc::clone(&state);
         let keymap = Rc::clone(&keymap);
         let command_tx = command_tx.clone();
+        let weak = ui.as_weak();
         ui.on_key_event(move |text, pressed, repeat| {
             let text = text.to_string();
             let Some(action) = keymap.action_for(&text) else {
@@ -111,6 +114,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             // no keys for them, so none acts twice.
             let mut state = state.borrow_mut();
             handle_key_event(&mut state, action, pressed, repeat, &command_tx);
+            // The menu moves at once, not at the core's next message.
+            if let Some(ui) = weak.upgrade().filter(|_| state.show_menu()) {
+                render_state(&ui, &state);
+            }
+        });
+    }
+
+    // A tap on the menu selects as the knob's press would.
+    {
+        let state = Rc::clone(&state);
+        let commands = command_tx.clone();
+        let weak = ui.as_weak();
+        ui.on_menu_tap(move |index| {
+            let mut state = state.borrow_mut();
+            state.menu.selected = index as usize;
+            handle_key_event(&mut state, KeyAction::Select, true, false, &commands);
+            if let Some(ui) = weak.upgrade() {
+                render_state(&ui, &state);
+            }
         });
     }
 
@@ -172,16 +194,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         ProjectionEvent::PhoneConnected => {
                             state.snapshot.projection.phone_connected = true
                         }
+                        // A phone starting anew takes the screen from the menu.
                         ProjectionEvent::StreamingReady => {
-                            state.snapshot.projection.streaming = true
+                            state.snapshot.projection.streaming = true;
+                            state.host_ui = false;
                         }
                         ProjectionEvent::PhoneDisconnected => {
                             state.snapshot.projection.phone_connected = false;
                             state.snapshot.projection.streaming = false;
                             state.clear_projection();
                         }
+                        // With a real CD changer, the menu's home page.
+                        ProjectionEvent::RequestHostUi if state.own_menu() => {
+                            release_navigation(&mut state, &commands);
+                            state.host_ui = true;
+                            state.menu = Menu::default();
+                        }
+                        // Otherwise there is no host menu here: the core shows the
+                        // factory navigation, and the phone gets video focus back.
                         ProjectionEvent::RequestHostUi => {
-                            // There is no host menu. Give video focus back to the phone.
                             let _ =
                                 commands.send(navbridge_common::ClientCommand::ResumeProjection);
                         }

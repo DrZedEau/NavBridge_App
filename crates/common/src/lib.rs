@@ -382,6 +382,34 @@ pub struct AppSnapshot {
     /// The model the PDC's page draws.
     #[serde(default)]
     pub car_model: CarModel,
+    /// For the UI's own menu, in a car with a real CD changer.
+    #[serde(default)]
+    pub phones: PhonesSnapshot,
+}
+
+/// The paired phones and wireless mode, as the CD changer menu shows them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhonesSnapshot {
+    /// The paired phones' names, at most four.
+    pub paired: Vec<String>,
+    /// The seconds pairing stays open, while it is.
+    pub pairing_left: Option<u64>,
+    pub wireless: bool,
+    /// The hotspot's password, once wireless mode has been on.
+    pub password: Option<String>,
+}
+
+/// A choice in the UI's own menu: the CD changer menu's, on its NavBridge
+/// page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuChoice {
+    /// Opens Bluetooth pairing, or closes it before its time.
+    Pairing(bool),
+    Wireless(bool),
+    /// The paired phone at this place in the list.
+    Disconnect(usize),
+    Forget(usize),
 }
 
 /// What the reverse camera does.
@@ -614,6 +642,8 @@ pub enum ClientCommand {
     NavigationInput { key: NavigationKey, pressed: bool },
     Touch { kind: TouchKind, x: u32, y: u32 },
     PhoneAction { action: PhoneAction },
+    Choose { choice: MenuChoice },
+    ListPhones,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

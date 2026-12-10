@@ -3,9 +3,10 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use crate::menu::Menu;
 use navbridge_common::{
-    camera_frame_path, video_frame_path, AppSnapshot, AspectRatio, ClientCommand, NavigationKey,
-    ReverseView, DEFAULT_SOCKET_PATH, UI_HEIGHT, UI_WIDTH,
+    camera_frame_path, video_frame_path, AppSnapshot, AspectRatio, Changer, ClientCommand,
+    NavigationKey, ReverseView, DEFAULT_SOCKET_PATH, UI_HEIGHT, UI_WIDTH,
 };
 
 pub(crate) struct UiState {
@@ -25,6 +26,11 @@ pub(crate) struct UiState {
     /// pixels, and when it last moved there.
     pub(crate) touch: Option<(u32, u32)>,
     pub(crate) touch_moved_at: Option<Instant>,
+    /// NavBridge's own menu, in a car with a real CD changer.
+    pub(crate) menu: Menu,
+    /// The phone asked for the car's own screen: the menu, until AA -
+    /// CarPlay is chosen or a phone starts anew.
+    pub(crate) host_ui: bool,
 }
 
 impl Default for UiState {
@@ -40,6 +46,8 @@ impl Default for UiState {
             camera_sequence: std::cell::Cell::new(None),
             touch: None,
             touch_moved_at: None,
+            menu: Menu::default(),
+            host_ui: false,
         }
     }
 }
@@ -67,6 +75,7 @@ impl UiState {
         self.held_navigation = None;
         self.touch = None;
         self.touch_moved_at = None;
+        self.host_ui = false;
         self.video_sequence.set(None);
     }
 
@@ -77,7 +86,21 @@ impl UiState {
     }
 
     pub(crate) fn show_projection(&self) -> bool {
-        self.core_connected && self.snapshot.projection.streaming && !self.reversing()
+        self.core_connected
+            && self.snapshot.projection.streaming
+            && !self.reversing()
+            && !self.host_ui
+    }
+
+    /// The car has a real CD changer, so the board's CD changer menu cannot
+    /// show: NavBridge's own menu stands in for it.
+    pub(crate) fn own_menu(&self) -> bool {
+        self.core_connected && self.snapshot.vehicle.changer == Some(Changer::Real)
+    }
+
+    /// The menu shows while no phone's picture or reverse view does.
+    pub(crate) fn show_menu(&self) -> bool {
+        self.own_menu() && !self.reversing() && !self.show_projection()
     }
 }
 

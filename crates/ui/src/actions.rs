@@ -1,6 +1,7 @@
 //! Forward display input to the active phone.
 
 use crate::input::KeyAction;
+use crate::menu::Outcome;
 use crate::state::{Commands, UiState};
 use navbridge_common::{AppSnapshot, AspectRatio, ClientCommand, NavigationKey, TouchKind};
 
@@ -78,6 +79,17 @@ pub(crate) fn handle_key_event(
             release_navigation(state, commands);
             let _ = slint::quit_event_loop();
             return;
+        }
+        // The menu takes the keys the phone's picture would.
+        _ if state.show_menu() && navigation_key(action).is_some() => {
+            match state.menu.press(action, &state.snapshot.phones) {
+                Some(Outcome::Command(command)) => command,
+                Some(Outcome::Projection) => {
+                    state.host_ui = false;
+                    ClientCommand::ResumeProjection
+                }
+                None => return,
+            }
         }
         _ if !state.core_connected
             || !state.snapshot.projection.phone_connected

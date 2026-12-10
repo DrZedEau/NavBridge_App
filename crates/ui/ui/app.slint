@@ -22,6 +22,12 @@ export struct PdcCarBox {
     height: length,
 }
 
+// A tile or row of NavBridge's own menu, and its value, if any.
+export struct MenuItem {
+    label: string,
+    value: string,
+}
+
 export component AppWindow inherits Window {
     in property <length> page-width: 400px;
     width: root.page-width;
@@ -44,9 +50,18 @@ export component AppWindow inherits Window {
     in property <int> car-model: 9;
     // What the phone link does, until a phone's picture shows.
     in property <string> idle-status;
+    // NavBridge's own menu, in a car with a real CD changer, in place of the
+    // splash: its tiles, or a page's rows under its title.
+    in property <bool> show-menu: false;
+    in property <bool> menu-grid: true;
+    in property <string> menu-title;
+    in property <[MenuItem]> menu-items;
+    in property <int> menu-selected;
 
     callback key-event(string, bool, bool);
     callback projection-touch(int, length, length);
+    // A tap on the menu's tile or row.
+    callback menu-tap(int);
     // Invoked from Rust when the core has published a new projection frame.
     callback frame-ready();
     // And a new reverse camera frame.
@@ -71,7 +86,7 @@ export component AppWindow inherits Window {
 
     // Until a phone's picture shows: the boot splash, which the panel had
     // until now, and the phone link's status under its title.
-    if !root.video-active && !root.reversing: Rectangle {
+    if !root.video-active && !root.reversing && !root.show-menu: Rectangle {
         x: 0px; y: 0px; width: root.page-width; height: 240px;
         Image {
             x: 0px; y: 0px; width: root.page-width; height: 240px;
@@ -86,6 +101,77 @@ export component AppWindow inherits Window {
             color: Palette.text; font-size: 17px; font-weight: 700;
             horizontal-alignment: center; vertical-alignment: top;
             wrap: word-wrap;
+        }
+    }
+
+    // The selected tile or row stands out in the theme's colour.
+    if root.show-menu && !root.reversing: Rectangle {
+        x: 0px; y: 0px; width: root.page-width; height: 240px;
+        background: black;
+        if root.menu-grid: Rectangle {
+            for item[i] in root.menu-items: Rectangle {
+                x: 8px + mod(i, 2) * (root.page-width - 8px) / 2;
+                y: 8px + floor(i / 2) * 116px;
+                width: (root.page-width - 24px) / 2;
+                height: 108px;
+                border-radius: 6px;
+                background: i == root.menu-selected ? Palette.selected-surface : black;
+                border-width: i == root.menu-selected ? 2px : 1px;
+                border-color: i == root.menu-selected ? Palette.text : Palette.text.transparentize(0.65);
+                Text {
+                    x: 6px; y: 0px; width: parent.width - 12px;
+                    height: item.value == "" ? parent.height : parent.height * 0.62;
+                    text: item.label;
+                    font-family: "Carlito";
+                    color: Palette.text; font-size: 20px; font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: item.value == "" ? center : bottom;
+                    wrap: word-wrap;
+                }
+                if item.value != "": Text {
+                    x: 6px; y: parent.height * 0.66; width: parent.width - 12px; height: 24px;
+                    text: item.value;
+                    font-family: "Carlito";
+                    color: Palette.text; font-size: 16px;
+                    horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.menu-tap(i); } }
+            }
+        }
+        if !root.menu-grid: Rectangle {
+            Text {
+                x: 12px; y: 4px; width: root.page-width - 24px; height: 32px;
+                text: root.menu-title;
+                font-family: "Carlito";
+                color: Palette.text; font-size: 17px; font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            for item[i] in root.menu-items: Rectangle {
+                x: 8px; y: 40px + i * 40px; width: root.page-width - 16px; height: 36px;
+                border-radius: 4px;
+                background: i == root.menu-selected ? Palette.selected-surface : black;
+                border-width: i == root.menu-selected ? 2px : 0px;
+                border-color: Palette.text;
+                Text {
+                    x: 10px; height: parent.height;
+                    width: item.value == "" ? parent.width - 20px : parent.width * 0.45;
+                    text: item.label;
+                    font-family: "Carlito";
+                    color: Palette.text; font-size: 17px; font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    x: parent.width * 0.45; width: parent.width * 0.55 - 10px; height: parent.height;
+                    text: item.value;
+                    font-family: "Carlito";
+                    color: Palette.text; font-size: 17px;
+                    horizontal-alignment: right; vertical-alignment: center;
+                    overflow: elide;
+                }
+                TouchArea { clicked => { root.menu-tap(i); } }
+            }
         }
     }
 

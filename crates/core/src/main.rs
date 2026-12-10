@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use config::{CoreConfig, IbusConfig};
 use ipc::IpcServer;
 use navbridge_common::{
-    camera_frame_path, video_frame_path, AppSnapshot, ClientCommand, ProjectionEvent, ReverseView,
-    ServerEvent,
+    camera_frame_path, video_frame_path, AppSnapshot, Changer, ClientCommand, PhonesSnapshot,
+    ProjectionEvent, ReverseView, ServerEvent,
 };
 use services::android_auto::{CarBluetooth, ProjectionService};
 use services::audio::calls::CallService;
@@ -161,16 +161,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if shows_at_once(&command) {
                 next_snapshot = Instant::now();
             }
-            core.command(command);
+            core.command(command, &mut server);
         }
 
         for event in core.projection.take_events() {
             // The phone's exit, or CarPlay's car-maker button: the factory
             // navigation's picture, while the UI gives the phone its screen
-            // back, ready for the next switch to NavBridge.
+            // back, ready for the next switch to NavBridge. With a real CD
+            // changer, the UI's own menu is the car's screen: the UI shows it.
             if event == ProjectionEvent::RequestHostUi {
                 info!("the phone asks for the car's own screen");
-                core.ibus.show_navigation();
+                if core.ibus.snapshot().changer != Some(Changer::Real) {
+                    core.ibus.show_navigation();
+                }
             }
             server.broadcast_event(ServerEvent::ProjectionEvent { event });
         }
@@ -270,9 +273,9 @@ impl Core {
         })
     }
 
-    /// Carries out a command from the UI: input for the phone, and what the
-    /// UI needs to show it.
-    fn command(&mut self, command: ClientCommand) {
+    /// Carries out a command from the UI: input for the phone, what the UI
+    /// needs to show it, and a choice in its own menu.
+    fn command(&mut self, command: ClientCommand, server: &mut IpcServer) {
         match command {
             ClientCommand::Hello { client } => info!(%client, "IPC hello"),
             // The size the UI shows projection frames at.
@@ -290,6 +293,8 @@ impl Core {
             }
             ClientCommand::Touch { kind, x, y } => self.projection.touch(kind, x, y),
             ClientCommand::PhoneAction { action } => self.projection.phone_action(action),
+            ClientCommand::Choose { choice } => self.choose(choice, server),
+            ClientCommand::ListPhones => self.bluetooth.list_phones(),
         }
     }
 
@@ -335,6 +340,12 @@ impl Core {
             reverse_view: saved.reverse_view,
             car_model: saved.car_model,
             camera: self.camera.as_ref().map(CameraService::state),
+            phones: PhonesSnapshot {
+                paired: self.bluetooth.phones().into_iter().take(4).collect(),
+                pairing_left: self.bluetooth.pairing_left(),
+                wireless: wireless.enabled,
+                password: wireless.password,
+            },
         }
     }
 
@@ -355,7 +366,10 @@ impl Core {
 /// Whether the UI gets a snapshot as soon as a command is carried out, rather
 /// than at the next one: only when it asks for one.
 fn shows_at_once(command: &ClientCommand) -> bool {
-    matches!(command, ClientCommand::RequestSnapshot)
+    matches!(
+        command,
+        ClientCommand::RequestSnapshot | ClientCommand::Choose { .. }
+    )
 }
 
 /// SIGTERM or SIGINT makes the returned socket readable instead of killing the
