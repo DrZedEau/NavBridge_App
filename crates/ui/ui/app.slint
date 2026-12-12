@@ -109,11 +109,12 @@ export component AppWindow inherits Window {
         x: 0px; y: 0px; width: root.page-width; height: 240px;
         background: black;
         if root.menu-grid: Rectangle {
+            // Two rows of tiles, with room above and below them.
             for item[i] in root.menu-items: Rectangle {
                 x: 8px + mod(i, 2) * (root.page-width - 8px) / 2;
-                y: 8px + floor(i / 2) * 116px;
+                y: 36px + floor(i / 2) * 88px;
                 width: (root.page-width - 24px) / 2;
-                height: 108px;
+                height: 80px;
                 border-radius: 6px;
                 background: i == root.menu-selected ? Palette.selected-surface : black;
                 border-width: i == root.menu-selected ? 2px : 1px;

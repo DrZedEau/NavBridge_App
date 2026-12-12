@@ -8,10 +8,10 @@ use crate::input::KeyAction;
 use navbridge_common::{ClientCommand, MenuChoice, PhonesSnapshot};
 
 /// The home page's tiles, two by two, row by row.
-const TILES: [&str; 4] = ["AA - CarPlay", "Wireless", "Pair phone", "Paired phones"];
+const TILES: [&str; 4] = ["AA - CarPlay", "Pair phone", "Wireless", "Paired phones"];
 const AA_CARPLAY: usize = 0;
-const WIRELESS: usize = 1;
-const PAIR_PHONE: usize = 2;
+const PAIR_PHONE: usize = 1;
+const WIRELESS: usize = 2;
 const PAIRED_PHONES: usize = 3;
 /// The phones the list has room for, as on the CD changer menu.
 const PHONE_ROWS: usize = 4;

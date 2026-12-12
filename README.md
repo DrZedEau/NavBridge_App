@@ -543,9 +543,10 @@ hotspot's, `-` until wireless mode has been on once.
 In a car with its own CD changer, the radio plays that one and the board's
 menu cannot show (`EVT CHANGER state=real`). The UI then shows the NavBridge
 page itself, on the Pi's picture, in place of the splash: four tiles, **AA -
-CarPlay**, **Wireless**, **Pair phone** and **Paired phones**, whose pages are
-the board's. Turning the knob moves through the tiles and rows (up and down
-change row), pressing it chooses, and Back, or a page's last row, goes back;
+CarPlay** and **Pair phone** on top, **Wireless** and **Paired phones** below,
+with room above and below them, whose pages are the board's. Turning the knob
+moves through the tiles and rows (up and down change row), pressing it
+chooses, and Back, or a page's last row, goes back;
 the core logs `a choice in the UI's menu`. A phone's picture takes over as soon
 as it streams, and the phone's own way back to the car's screen shows the menu
 again; **AA - CarPlay** shows the phone once more.

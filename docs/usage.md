@@ -207,7 +207,7 @@ cannot show on the factory screen. NavBridge then shows its own menu on its
 picture, where the logo would be. If the factory navigation is on the screen,
 press the **Telephone** button to see it.
 
-- Four tiles: **AA - CarPlay** and **Wireless** on top, **Pair phone** and
+- Four tiles: **AA - CarPlay** and **Pair phone** on top, **Wireless** and
   **Paired phones** below. Their pages work as in the CD changer menu above.
 - Turn the knob to move between tiles and rows, and press it to choose.
   Presets 5 and 6 move up and down. Preset 2, or a page's **Back** row, goes

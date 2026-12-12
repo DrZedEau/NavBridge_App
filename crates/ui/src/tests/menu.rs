@@ -71,7 +71,7 @@ fn the_knob_walks_the_tiles_and_up_and_down_change_row() {
             .iter()
             .map(|(label, _)| label.as_str())
             .collect::<Vec<_>>(),
-        ["AA - CarPlay", "Wireless", "Pair phone", "Paired phones"]
+        ["AA - CarPlay", "Pair phone", "Wireless", "Paired phones"]
     );
     let mut seen = Vec::new();
     for _ in 0..4 {
@@ -93,7 +93,8 @@ fn the_knob_walks_the_tiles_and_up_and_down_change_row() {
 #[test]
 fn wireless_turns_on_and_off_and_shows_its_password_when_asked() {
     let mut state = real_changer();
-    assert!(press(&mut state, &[KeyAction::Right, KeyAction::Select]).is_empty());
+    // Below AA - CarPlay.
+    assert!(press(&mut state, &[KeyAction::Down, KeyAction::Select]).is_empty());
     assert_eq!(state.menu.page, Page::Wireless);
     let row = |state: &UiState, i: usize| labels(state)[i].clone();
     assert_eq!(row(&state, 0), ("Enable".into(), "On".into()));
@@ -118,7 +119,7 @@ fn wireless_turns_on_and_off_and_shows_its_password_when_asked() {
         state.menu,
         Menu {
             page: Page::Home,
-            selected: 1,
+            selected: 2,
             password_shown: false
         }
     );
@@ -136,18 +137,15 @@ fn wireless_turns_on_and_off_and_shows_its_password_when_asked() {
 #[test]
 fn pair_phone_opens_pairing_and_closes_it_while_open() {
     let mut state = real_changer();
+    // Top right.
     assert!(matches!(
-        press(
-            &mut state,
-            &[KeyAction::Right, KeyAction::Right, KeyAction::Select]
-        )
-        .as_slice(),
+        press(&mut state, &[KeyAction::Right, KeyAction::Select]).as_slice(),
         [ClientCommand::Choose {
             choice: MenuChoice::Pairing(true)
         }]
     ));
     state.snapshot.phones.pairing_left = Some(118);
-    assert_eq!(labels(&state)[2], ("Pair phone".into(), "118 s".into()));
+    assert_eq!(labels(&state)[1], ("Pair phone".into(), "118 s".into()));
     assert!(matches!(
         press(&mut state, &[KeyAction::Select]).as_slice(),
         [ClientCommand::Choose {
