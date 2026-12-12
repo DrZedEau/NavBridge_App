@@ -28,12 +28,15 @@ pub(super) const CARPLAY_PROFILE: &str = "/org/navbridge/carplay";
 
 pub(super) const IAP2_CLIENT_PROFILE: &str = "/org/navbridge/iap2_client";
 
-/// A headset: the role NavBridge takes to call a phone.
+/// A headset: the role NavBridge takes to call a phone while bluez-alsa does
+/// not run.
 pub(super) const HEADSET_UUID: &str = "00001108-0000-1000-8000-00805f9b34fb";
 
 /// The phone's side of a headset or hands-free connection.
 pub(super) const HEADSET_GATEWAY_UUID: &str = "00001112-0000-1000-8000-00805f9b34fb";
 
+/// The phone's side of a hands-free connection: NavBridge calls phones there
+/// while bluez-alsa runs, and the connection stays open for calls.
 pub(super) const HANDS_FREE_GATEWAY_UUID: &str = "0000111f-0000-1000-8000-00805f9b34fb";
 
 /// bluez-alsa's name on the system bus: it takes calls as a hands-free device.
@@ -133,12 +136,20 @@ pub(super) enum Refusal {
 /// adapter or bluez-alsa.
 pub fn hands_free_address() -> Option<String> {
     let connection = Connection::system().ok()?;
-    let bus = zbus::blocking::fdo::DBusProxy::new(&connection).ok()?;
-    let name = zbus::names::BusName::try_from(HANDS_FREE_SERVICE).ok()?;
-    if !bus.name_has_owner(name).ok()? {
+    if !hands_free_runs(&connection) {
         return None;
     }
     adapter(&connection).ok()?.address().ok()
+}
+
+/// Whether bluez-alsa runs, to take calls as a hands-free device.
+pub(super) fn hands_free_runs(connection: &Connection) -> bool {
+    let runs = || {
+        let bus = zbus::blocking::fdo::DBusProxy::new(connection).ok()?;
+        let name = zbus::names::BusName::try_from(HANDS_FREE_SERVICE).ok()?;
+        bus.name_has_owner(name).ok()
+    };
+    runs().unwrap_or(false)
 }
 
 /// Whether BlueZ has paired with the phone at `address`, as "64:9D:38:E1:B6:24".
@@ -219,13 +230,27 @@ pub(super) fn adapter(connection: &Connection) -> zbus::Result<Adapter1ProxyBloc
         .build()
 }
 
+/// A profile's registration options: only paired phones, over an encrypted
+/// link.
+fn options(name: &'static str) -> HashMap<&'static str, Value<'static>> {
+    HashMap::from([
+        ("Name", Value::from(name)),
+        ("RequireAuthentication", Value::from(true)),
+        ("RequireAuthorization", Value::from(false)),
+    ])
+}
+
 /// Registers the agent and the profiles with BlueZ, replacing an earlier
-/// registration: Android Auto's and the headset's, and with `carplay`
-/// wireless CarPlay's, whose failure only stops CarPlay. Returns the RFCOMM
-/// channel of the Android Auto wireless service: one the kernel finds free, as
-/// BlueZ's own services hold some. Its SIM access service holds 8, the channel
-/// wireless dongles use.
-pub(super) fn register_services(connection: &Connection, carplay: bool) -> zbus::Result<u8> {
+/// registration: Android Auto's, with `headset` the headset's, and with
+/// `carplay` wireless CarPlay's, whose failure only stops CarPlay. Returns the
+/// RFCOMM channel of the Android Auto wireless service: one the kernel finds
+/// free, as BlueZ's own services hold some. Its SIM access service holds 8,
+/// the channel wireless dongles use.
+pub(super) fn register_services(
+    connection: &Connection,
+    carplay: bool,
+    headset: bool,
+) -> zbus::Result<u8> {
     let _ = unregister_services(connection);
     let address = adapter(connection)?.address()?;
     let device = bluetooth_address(&address)
@@ -233,14 +258,6 @@ pub(super) fn register_services(connection: &Connection, carplay: bool) -> zbus:
     let channel = free_channel(device)
         .map_err(|e| zbus::Error::Failure(format!("no free RFCOMM channel: {e}")))?;
     let profiles = ProfileManager1ProxyBlocking::new(connection)?;
-    let options = |name: &'static str| {
-        HashMap::from([
-            ("Name", Value::from(name)),
-            // Only paired phones, over an encrypted link.
-            ("RequireAuthentication", Value::from(true)),
-            ("RequireAuthorization", Value::from(false)),
-        ])
-    };
     let mut android_auto = options("Android Auto Wireless");
     android_auto.insert("Role", Value::from("server"));
     android_auto.insert("Channel", Value::from(u16::from(channel)));
@@ -256,12 +273,9 @@ pub(super) fn register_services(connection: &Connection, carplay: bool) -> zbus:
             "BlueZ is not listening on RFCOMM channel {channel}"
         )));
     }
-    // Only used to call phones, so its own listening channel does not matter.
-    tolerate_existing(profiles.register_profile(
-        &ObjectPath::try_from(HEADSET_PROFILE)?,
-        HEADSET_UUID,
-        options("Headset"),
-    ))?;
+    if headset {
+        offer_headset(connection, true)?;
+    }
     if carplay {
         let registered = (|| -> zbus::Result<()> {
             for (path, uuid, name) in [
@@ -290,6 +304,30 @@ pub(super) fn register_services(connection: &Connection, carplay: bool) -> zbus:
     }
     register_agent(connection)?;
     Ok(channel)
+}
+
+/// Offers the headset service, to call phones as a headset, or withdraws it.
+/// It is offered only while bluez-alsa does not run: otherwise a phone knows
+/// the car only as a hands-free device. Only used to call phones, so its own
+/// listening channel does not matter.
+pub(super) fn offer_headset(connection: &Connection, offered: bool) -> zbus::Result<()> {
+    let profiles = ProfileManager1ProxyBlocking::new(connection)?;
+    let path = ObjectPath::try_from(HEADSET_PROFILE)?;
+    if offered {
+        return tolerate_existing(profiles.register_profile(
+            &path,
+            HEADSET_UUID,
+            options("Headset"),
+        ));
+    }
+    match profiles.unregister_profile(&path) {
+        Err(zbus::Error::MethodError(name, _, _))
+            if name.as_str() == "org.bluez.Error.DoesNotExist" =>
+        {
+            Ok(())
+        }
+        other => other,
+    }
 }
 
 /// Registers NavBridge's agent as BlueZ's default: it lets a phone that asks
@@ -321,12 +359,17 @@ pub(super) fn unregister_services(connection: &Connection) -> zbus::Result<()> {
     let agent = unregister_agent(connection);
     let profiles = ProfileManager1ProxyBlocking::new(connection)?;
     let wireless = profiles.unregister_profile(&ObjectPath::try_from(WIRELESS_PROFILE)?);
-    let headset = profiles.unregister_profile(&ObjectPath::try_from(HEADSET_PROFILE)?);
-    // Registered only with CarPlay on.
-    for path in [IAP2_PROFILE, CARPLAY_PROFILE, IAP2_CLIENT_PROFILE] {
+    // The headset's only while bluez-alsa does not run, CarPlay's only with
+    // CarPlay on.
+    for path in [
+        HEADSET_PROFILE,
+        IAP2_PROFILE,
+        CARPLAY_PROFILE,
+        IAP2_CLIENT_PROFILE,
+    ] {
         let _ = profiles.unregister_profile(&ObjectPath::try_from(path)?);
     }
-    agent.and(wireless).and(headset)
+    agent.and(wireless)
 }
 
 /// Registering again what is still registered is fine.

@@ -224,15 +224,23 @@ for the menu's `PHONES`, whenever the board asks. It registers:
   password and BSSID; the phone joins the hotspot, reports whether it could,
   and opens the session on 10.42.0.1:5288, where the core listens from the
   start (IP_FREEBIND) and accepts it at once;
-- a headset service: as soon as wireless mode is on, so that Bluetooth and the
-  hotspot start together, again once the hotspot is up if no phone answered,
-  and then every 20 seconds while no phone has a session or is setting one up,
-  NavBridge connects to the paired phones as a headset, which makes the phone's
-  Android Auto look for the wireless service. The headset connection is closed
-  at once. Phones are called one after another until one's Android Auto
-  connects; a phone that answered gets 3 seconds for that before the next is
-  called, so that two phones do not set up at once. With a default phone
-  configured in settings.toml, only that one is called, while it is paired.
+- a headset service, only while bluez-alsa does not run. As soon as wireless
+  mode is on, so that Bluetooth and the hotspot start together, again once the
+  hotspot is up if no phone answered, and then every 20 seconds while no phone
+  has a session or is setting one up, NavBridge calls the paired phones, which
+  makes the phone's Android Auto look for the wireless service. While
+  bluez-alsa runs, a phone is called on its hands-free service (BlueZ's
+  `ConnectProfile` on `0x111f`), a connection that stays open for its calls,
+  and no headset is offered, so that the phone knows the car only as a
+  hands-free device; each round checks for bluez-alsa, which may start after
+  the core. Without it, a phone is called as a headset, a connection closed at
+  once. A phone already connected counts as answered and is not called again:
+  its hands-free connection stays open, so a phone whose Android Auto ends
+  while it is open is not woken again until it reconnects. Phones are called
+  one after another until one's Android Auto connects; a phone that answered
+  gets 3 seconds for that before the next is called, so that two phones do not
+  set up at once. With a default phone configured in settings.toml, only that
+  one is called, while it is paired.
 
 Both services require a paired phone over an encrypted link. The menu's
 `Disconnect` on a phone calls BlueZ's `Device1.Disconnect`; until wireless mode
@@ -399,7 +407,8 @@ The board has no USB port for phones, so CarPlay is wireless. With
 `[carplay] enabled`, the Bluetooth service offers the accessory's iAP2 service
 (`00000000-deca-fade-deca-deafdecacaff`) and a CarPlay one beside Android
 Auto's, and, while wireless mode is on, calls a paired iPhone (one that lists
-its own iAP2 service, `...cafe`) on that service instead of as a headset.
+its own iAP2 service, `...cafe`) on that service instead of its hands-free or
+headset service.
 Either way the RFCOMM link goes to `carplay::bluetooth::serve`, which runs iAP2
 over it with the coprocessor and answers the iPhone's
 RequestAccessoryWiFiConfigurationInformation with the hotspot's name,

@@ -1,6 +1,6 @@
 //! The services phones connect to: the Android Auto wireless service, whose
-//! handshake sends a phone to the hotspot, the headset service, and wireless
-//! CarPlay's iAP2 services.
+//! handshake sends a phone to the hotspot, the headset service while
+//! bluez-alsa does not run, and wireless CarPlay's iAP2 services.
 
 use std::collections::HashMap;
 use std::os::unix::net::UnixStream;
@@ -108,9 +108,12 @@ pub(super) fn setup(
     }
 }
 
-/// The headset service. Being called as a headset makes a phone's Android
-/// Auto look for the wireless service; the connection itself is not needed,
-/// and closing it keeps calls on the phone.
+/// The headset service, offered only while bluez-alsa does not run. Being
+/// called as a headset makes a phone's Android Auto look for the wireless
+/// service; the connection itself is not needed, and closing it keeps calls on
+/// the phone. While bluez-alsa runs, phones are called on their hands-free
+/// service instead, and no headset is offered beside it, so that the phone
+/// knows the car only as a hands-free device.
 pub(super) struct HeadsetProfile;
 
 #[zbus::interface(name = "org.bluez.Profile1")]

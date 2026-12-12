@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 
 use super::agent::Agent;
 use super::bluez::{
-    adapter, devices, paired_phones, register_agent, register_services, unregister_agent,
-    unregister_services, Device, Device1ProxyBlocking, AGENT, CARPLAY_PROFILE,
-    HEADSET_GATEWAY_UUID, HEADSET_PROFILE, IAP2_CLIENT_PROFILE, IAP2_PROFILE, WIRELESS_PROFILE,
+    adapter, already_open, devices, hands_free_runs, offer_headset, paired_phones, register_agent,
+    register_services, unregister_agent, unregister_services, Device, Device1ProxyBlocking, AGENT,
+    CARPLAY_PROFILE, HANDS_FREE_GATEWAY_UUID, HEADSET_GATEWAY_UUID, HEADSET_PROFILE,
+    IAP2_CLIENT_PROFILE, IAP2_PROFILE, WIRELESS_PROFILE,
 };
 use super::profiles::{CarPlayProfile, HeadsetProfile, WirelessProfile, HOTSPOT_WAIT};
 use super::{Phone, Request, Shared, Update, PAIRING_TIME};
@@ -57,6 +58,8 @@ pub(super) struct Worker {
     pub(super) session: bool,
     /// The agent and profiles are registered with BlueZ.
     pub(super) registered: bool,
+    /// The headset service is offered: only while bluez-alsa does not run.
+    pub(super) headset: bool,
     /// The agent alone is registered, for pairing while wireless mode is off.
     pub(super) agent: bool,
     /// Phones can find NavBridge and pair.
@@ -98,7 +101,9 @@ pub(super) fn newly_paired<'a>(
 
 /// Calls the phones one after another until one's Android Auto connects: a
 /// phone that answered gets `setup_time` for that before the next is called,
-/// so that two phones do not set up at once.
+/// so that two phones do not set up at once. A phone already connected on
+/// the service called, as a hands-free connection stays open, counts as
+/// answered.
 pub(super) fn call_in_turn<P>(
     phones: &[(P, String)],
     shared: &Mutex<Shared>,
@@ -127,6 +132,11 @@ pub(super) fn call_in_turn<P>(
                 answered.store(true, Ordering::Relaxed);
                 answered_at = Some(Instant::now());
                 info!(phone = %name, ms, "called the phone over Bluetooth");
+            }
+            Err(zbus::Error::MethodError(error, _, _)) if already_open(error.as_str()) => {
+                answered.store(true, Ordering::Relaxed);
+                answered_at = Some(Instant::now());
+                debug!(phone = %name, %error, "the phone is already connected: not called again");
             }
             Err(e) => debug!(%e, phone = %name, ms, "the phone did not answer"),
         }
@@ -229,6 +239,7 @@ impl Worker {
                     name = %self.name,
                     channel,
                     carplay = self.carplay.is_some(),
+                    hands_free = !self.headset,
                     "Bluetooth ready for wireless Android Auto"
                 );
                 self.registered = true;
@@ -246,7 +257,10 @@ impl Worker {
         let adapter = adapter(&connection)?;
         adapter.set_powered(true)?;
         adapter.set_alias(&self.name)?;
-        register_services(&connection, self.carplay.is_some())
+        let headset = !hands_free_runs(&connection);
+        let channel = register_services(&connection, self.carplay.is_some(), headset)?;
+        self.headset = headset;
+        Ok(channel)
     }
 
     pub(super) fn down(&mut self) {
@@ -263,6 +277,7 @@ impl Worker {
             }
         }
         self.registered = false;
+        self.headset = false;
         let mut shared = self.shared.lock().unwrap();
         shared.joining = None;
         shared.last_setup = None;
@@ -482,15 +497,36 @@ impl Worker {
         self.refresh_phones();
     }
 
-    /// Calls the paired phones as a headset, or only the default one, on a
-    /// thread of its own: a phone out of range takes seconds to fail. With
-    /// CarPlay on, an iPhone is called on its own iAP2 service instead, which
-    /// starts wireless CarPlay. Phones disconnected from the menu are left
-    /// alone.
+    /// Calls the paired phones, or only the default one, on a thread of its
+    /// own: a phone out of range takes seconds to fail. While bluez-alsa runs
+    /// a phone is called on its hands-free service, a connection that stays
+    /// open for calls, else as a headset. With CarPlay on, an iPhone is
+    /// called on its own iAP2 service instead, which starts wireless CarPlay.
+    /// Phones disconnected from the menu are left alone.
     pub(super) fn call_phones(&mut self) {
         self.refresh_phones();
         let Some(connection) = self.connection.clone() else {
             return;
+        };
+        let hands_free = hands_free_runs(&connection);
+        // bluez-alsa may start or stop after the services were registered.
+        if self.headset == hands_free {
+            match offer_headset(&connection, !hands_free) {
+                Ok(()) if hands_free => {
+                    self.headset = false;
+                    info!("bluez-alsa runs: phones are called on their hands-free service");
+                }
+                Ok(()) => {
+                    self.headset = true;
+                    info!("bluez-alsa stopped: phones are called as a headset");
+                }
+                Err(e) => debug!(%e, hands_free, "could not change the headset service"),
+            }
+        }
+        let wake = if hands_free {
+            HANDS_FREE_GATEWAY_UUID
+        } else {
+            HEADSET_GATEWAY_UUID
         };
         let turned_away = self.shared.lock().unwrap().turned_away.clone();
         let carplay = self.carplay.is_some();
@@ -502,7 +538,7 @@ impl Worker {
                     let service = if carplay && phone.iphone {
                         IAP2_DEVICE_UUID
                     } else {
-                        HEADSET_GATEWAY_UUID
+                        wake
                     };
                     ((phone.path, service), phone.name)
                 })

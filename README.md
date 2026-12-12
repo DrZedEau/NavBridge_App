@@ -660,6 +660,13 @@ rate, and `the call's audio ended`.
   Android Auto, and allowed *Phone calls* for it (the phone's Bluetooth
   settings). **Pair phone** and `bluetoothctl` pair it whether wireless mode
   is on or not.
+- With wireless mode on, the core calls the phone on its hands-free service,
+  which makes its Android Auto connect, and the connection stays open for
+  calls. NavBridge offers no headset service while bluez-alsa runs, so the
+  phone knows the car only as a hands-free device. `Bluetooth ready for
+  wireless Android Auto` logs `hands_free=true`. After the core restarts, or
+  wireless mode is turned off and on, a phone whose hands-free connection is
+  still open is not called again: turn the phone's Bluetooth off and on.
 - When Android Auto asks whether the car knows the phone, in each session, the
   core opens the phone's hands-free connection if it is not open: a phone
   opens it itself on a pairing it has taken calls on before, but not always on

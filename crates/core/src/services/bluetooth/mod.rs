@@ -146,6 +146,7 @@ impl BluetoothService {
             early_until: None,
             session: false,
             registered: false,
+            headset: false,
             agent: false,
             pairing: false,
             paired_before: Vec::new(),

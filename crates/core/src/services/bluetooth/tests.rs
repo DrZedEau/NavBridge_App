@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::agent::Agent;
 use super::bluez::{
-    adapter, already_open, bluetooth_address, device_path, is_phone, paired_phones,
+    adapter, already_open, bluetooth_address, device_path, is_phone, offer_headset, paired_phones,
     register_services, unregister_services, Device, AGENT, HANDS_FREE_GATEWAY_UUID,
     HEADSET_GATEWAY_UUID, HEADSET_PROFILE, WIRELESS_PROFILE,
 };
@@ -99,6 +99,28 @@ fn calls_stop_once_a_phone_sets_up() {
     });
     assert_eq!(called, ["Pixel 10", "Pixel 8"]);
     assert!(started.elapsed() < setup_time);
+
+    // A phone whose hands-free connection is already open answered: the
+    // next waits for its setup too.
+    let (shared, answered) = (Mutex::new(Shared::default()), AtomicBool::new(false));
+    let (mut called, started) = (Vec::new(), Instant::now());
+    call_in_turn(&phones, &shared, &answered, setup_time, |phone: &String| {
+        called.push(phone.clone());
+        match phone.as_str() {
+            "Pixel 10" => Err(zbus::Error::MethodError(
+                "org.bluez.Error.AlreadyConnected".try_into().unwrap(),
+                None,
+                zbus::message::Message::method_call("/", "Ping")
+                    .unwrap()
+                    .build(&())
+                    .unwrap(),
+            )),
+            _ => Ok(()),
+        }
+    });
+    assert_eq!(called, ["Pixel 10", "Pixel 8"]);
+    assert!(answered.load(Ordering::Relaxed));
+    assert!(started.elapsed() >= setup_time);
 
     // While a phone sets up, nobody is called.
     let shared = Mutex::new(Shared {
@@ -267,9 +289,14 @@ fn live_bluez_registration() {
         adapter.pairable().unwrap(),
         adapter.discoverable().unwrap()
     );
-    register_services(&connection, true).unwrap();
-    // Twice is fine, as after a restart of NavBridge.
-    let channel = register_services(&connection, true).unwrap();
+    register_services(&connection, true, true).unwrap();
+    // Twice is fine, as after a restart of NavBridge, and the headset service
+    // comes and goes with bluez-alsa.
+    let channel = register_services(&connection, true, false).unwrap();
+    offer_headset(&connection, true).unwrap();
+    offer_headset(&connection, true).unwrap();
+    offer_headset(&connection, false).unwrap();
+    offer_headset(&connection, false).unwrap();
     let device = bluetooth_address(&adapter.address().unwrap()).unwrap();
     assert!(
         listened(device, channel),
