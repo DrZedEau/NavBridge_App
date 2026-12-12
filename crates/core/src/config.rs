@@ -349,11 +349,12 @@ mod tests {
         assert!(c.ibus.phone_keys().is_empty());
         assert!(c.ibus.shutdown);
         assert_eq!(c.ibus.shutdown_delay_s, 0);
-        // The shipped coprocessor is the board's, with a CM4 or a CM5, at the
-        // address it has; without one, it is looked for at both.
+        // CarPlay is on as shipped. The coprocessor is the board's, with a CM4
+        // or a CM5, at the address it has; without one, it is looked for at
+        // both.
+        assert!(c.carplay.enabled);
         assert_eq!(c.carplay.mfi_bus, CarPlayConfig::default().mfi_bus);
         assert_eq!(c.carplay.mfi_addresses(), [0x10]);
-        assert!(!c.carplay.enabled);
         // No camera named: the first USB grabber, while Reverse is Camera.
         assert_eq!(c.camera, CameraConfig::default());
         assert_eq!(c.camera.device, None);

@@ -123,7 +123,8 @@ each one.
   way buffers 240 ms and plays once 80 ms is queued, as Bluetooth delivers call
   audio unevenly. The caller plays at the call volume, in dB over the codec's
   volume, which a call takes at once: a block that would clip is turned down
-  just enough, then comes back up by 0.25 dB a block. They stop when the call's
+  just enough, then comes back up by 0.25 dB a block. CarPlay's calls play at
+  the same volume (`calls::CallVolume`, shared). They stop when the call's
   audio does, and log how often each way ran dry (`late`) or overflowed.
 - On SIGTERM or SIGINT the core asks the phone to end the session and waits up to
   one second for its reply before exiting.
@@ -428,9 +429,13 @@ encrypted (`carplay::channel`: frames of at most 0x4000 bytes, ChaCha20-Poly1305
 with HKDF-SHA512 keys, `carplay::crypto`, all on OpenSSL). The session follows
 (`carplay::session`, binary property lists in `carplay::bplist`): auth-setup,
 which the coprocessor signs (SHA-256 of both X25519 keys for a 3.0 chip, the
-signature AES-128-CTR-encrypted), GET /info, SETUP's event channel and timing,
-then SETUP's streams (`carplay::streams`), each with a key from pair-verify's
-secret and its stream connection identifier. The car answers the event
+signature AES-128-CTR-encrypted). CarPlayStartSession does not offer the
+mutual authentication a 3.0 chip could give: offered, the iPhone asks for it
+at auth-setup (MFi4, `X-Apple-AT: 32`), which the receiver refuses, and the
+session ends before the screen shows. After auth-setup come GET /info,
+SETUP's event channel and timing, then SETUP's streams (`carplay::streams`),
+each with a key from pair-verify's secret and its stream connection
+identifier. The car answers the event
 channel's requests and sends its own there (forceKeyFrame). The main screen's
 H.264 (an avcC record, then frames whose NAL units are length-prefixed) becomes
 Annex B's and goes to a `VideoPipeline` of its own, which publishes into the
@@ -444,8 +449,17 @@ A session ends when the iPhone closes it, falls silent for 10 s (it asks POST
 /feedback every 2 s), or wireless mode ends. Each audio stream SETUP takes
 plays through core.toml's playback device, which dmix mixes with the rest
 (`carplay::audio`: RTP sealed with ChaCha20-Poly1305, carrying PCM, AAC-LC or
-Opus, decoded by FFmpeg); an input stream, Siri's or a call's, sends the
-iPhone the car's microphone from the capture device, coded as SETUP asks
+Opus, decoded by FFmpeg). A call's stream (telephony) plays at the call volume,
+as the hands-free calls do, and the two share the setting. Media (the main
+high audio stream, or audioType media) plays at the level the iPhone's
+POST /command duckAudio asks for while it speaks, Siri or directions, its
+`volume` read in dB as LIVI reads it (-12 dB without one; an iPhone asked
+-14 dB over 500 ms for a Maps prompt), until unduckAudio
+brings it back; each fades over the command's `durationMs`, as the samples go
+to ALSA rather than as they come, so the buffered media is not heard late.
+The core logs `the iPhone turns its media down` and `brings its media back
+up`. An input stream, Siri's or a call's, sends the iPhone the car's
+microphone from the capture device, coded as SETUP asks
 (`carplay::microphone`). While an iPhone's iAP2 link is open no phone is
 called, and wireless mode's end closes it. Every step and every other message
 from the iPhone is logged with the "CarPlay:" prefix. `usb` can put a wired

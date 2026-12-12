@@ -7,7 +7,7 @@ Use 64-bit Raspberry Pi OS Lite on Pi 5 / CM5 with a working KMS display.
 | `install_build_deps.sh` | Native build tools, Rust, runtime libraries and USB udev rules. |
 | `build_kms.sh` | Build KMS binaries and assemble a publishable release archive. |
 | `run_kms.sh` | Run the locally built core and UI with temporary config and process cleanup. |
-| `install_systemd.sh` | Install prebuilt binaries, runtime dependencies, udev rules, two services and the boot splash. Never compiles. |
+| `install_systemd.sh` | Install prebuilt binaries, runtime dependencies, udev rules, two services and the boot splash, which start at the next boot (`--start`: now). Never compiles. |
 | `install_runtime_deps.sh` | Runtime libraries, GPSD and udev rules only; no compiler or Rust. On a Pi, also chrony, which sets the clock from the GNSS receiver. |
 
 ## Build and run from source
@@ -58,7 +58,7 @@ cd navbridge
 ./scripts/install_systemd.sh
 ```
 
-Run from SSH to start immediately. The installer takes binaries from `bin/` in a release, or `target/release/` in a checkout. Override with `--binary-dir /path/to/binaries` when needed. It never builds or downloads the application binaries. It installs runtime apt packages from the OS repositories; shared system libraries remain in the OS library directories.
+The installer enables the services for the next boot and does not start them, so an SSH session stays up: reboot when ready (`sudo reboot`). A NavBridge already running keeps its old binaries until then; `--start` stops and starts the services at once instead. Wireless mode is on as shipped, so once the core starts the Pi's Wi-Fi becomes the NavBridge-XXXX hotspot, and the home Wi-Fi is gone: join the hotspot and reach the Pi at 10.42.0.1, or set `wireless_android_auto = false` in `config/settings.toml` before the first install to keep the home Wi-Fi. The installer takes binaries from `bin/` in a release, or `target/release/` in a checkout. Override with `--binary-dir /path/to/binaries` when needed. It never builds or downloads the application binaries. It installs runtime apt packages from the OS repositories; shared system libraries remain in the OS library directories.
 
 Installed layout:
 
@@ -79,7 +79,7 @@ The installer also adds `/etc/polkit-1/rules.d/50-navbridge-wifi.rules`, which l
 
 Existing config under `/opt/navbridge/config` is preserved. For upgrades from the previous layout, existing `/etc/navbridge/*.toml` files are copied into the new directory if it has no corresponding file. Future edits belong under `/opt/navbridge/config`. Both core and frontend socket paths must be `/run/navbridge/core.sock`. Previous installed binaries and units are saved under `/var/backups/navbridge/`.
 
-The UI reserves tty1 and disables its login console. SSH and other terminals remain available. Installation from tty1 automatically defers app startup until reboot. Panel overlays, timings and boot configuration are not modified (the boot splash, below, draws through the framebuffer).
+The UI reserves tty1 and disables its login console. SSH and other terminals remain available. From tty1, `--start` is ignored: the app starts at the next boot. Panel overlays, timings and boot configuration are not modified (the boot splash, below, draws through the framebuffer).
 
 ## Boot splash
 
@@ -87,11 +87,11 @@ The installer also shows `packaging/splash.png` (400x240) on the panel from the 
 
 Use another image with `./scripts/install_systemd.sh --splash-image my-splash.png`; make it the panel's size (320x240 for a 4:3 panel) so that it is not stretched. To see it without rebooting, over SSH: `sudo systemctl stop navbridge-ui`, `sudo systemctl start navbridge-splash`, then `sudo systemctl start navbridge-ui`. `./scripts/install_systemd.sh --no-splash` installs without it, and removes an installed one, so the text console draws on the panel again.
 
-## Preview, defer startup, and manage services
+## Preview, start at once, and manage services
 
 ```bash
 ./scripts/install_systemd.sh --dry-run
-./scripts/install_systemd.sh --no-start
+./scripts/install_systemd.sh --start
 ./scripts/install_runtime_deps.sh --dry-run
 sudo systemctl restart navbridge-core navbridge-ui
 sudo systemctl stop navbridge-ui navbridge-core
@@ -99,7 +99,7 @@ systemctl status navbridge-core navbridge-ui
 journalctl -u navbridge-core -u navbridge-ui -f
 ```
 
-For a 320x240 panel, set `width = 320` in `/opt/navbridge/config/frontend.toml` or `aspect_ratio = "4:3"` in settings.toml. Dry runs do not install or activate anything. `--no-start` enables the app for next boot without restarting existing app processes; GPSD's socket is still enabled immediately. Stop manually launched apps before starting services. Optional Slint display settings belong in `/opt/navbridge/config/display.env`.
+For a 320x240 panel, set `width = 320` in `/opt/navbridge/config/frontend.toml` or `aspect_ratio = "4:3"` in settings.toml. Dry runs do not install or activate anything. Without `--start` the app is enabled for the next boot, and processes already running keep their old binaries until then; GPSD's socket is still enabled immediately. `--start` stops and starts the services at once, over SSH too: with wireless mode on, a session over the home Wi-Fi then drops. Stop manually launched apps before starting services. `--no-start`, the former option, is still taken and changes nothing. Optional Slint display settings belong in `/opt/navbridge/config/display.env`.
 
 To restore the tty1 login console:
 
@@ -113,11 +113,11 @@ Package installation requires internet access. A full clean-OS install and reboo
 ## Android Auto
 
 Connect the Android phone directly to the Pi USB host port using a data cable.
-iPhone CarPlay is not present in this release. Turn on the CD changer menu's
-Wireless, Enable, or set `wireless_android_auto = true` in
-`/var/lib/navbridge/settings.toml`, for paired phones to reconnect through
-the hotspot. Pair new phones with the menu's Pair phone, or from a terminal
-with `bluetoothctl`.
+Wireless mode is on as shipped (`wireless_android_auto = true` in
+`/var/lib/navbridge/settings.toml`), so paired phones reconnect through the
+hotspot, and so is wireless CarPlay (`[carplay]` in core.toml). The CD changer
+menu's Wireless, Enable turns wireless mode off and on. Pair new phones with
+the menu's Pair phone, or from a terminal with `bluetoothctl`.
 Set `reverse_view` to `"camera"`, `"pdc"` or `"none"` in the same file.
 Restart the services after editing configuration. Configure `[projection]` and `[android_auto]`
 in core.toml; unknown settings stop

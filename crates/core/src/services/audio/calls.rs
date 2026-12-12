@@ -4,7 +4,7 @@
 //! to the phone. bluez-alsa is asked four times a second whether a call's
 //! audio runs, as its D-Bus service only announces its devices, not calls.
 //! The caller plays at the call volume, set in settings.toml or the CD
-//! changer menu, over the codec's.
+//! changer menu, over the codec's; CarPlay's calls play at it too.
 use super::{open_buffered_pcm, AudioFormat};
 use crate::config::AudioConfig;
 use alsa::Direction;
@@ -54,22 +54,42 @@ struct Call {
     codec: String,
 }
 
+/// The call volume, in dB over the codec's volume, within CALL_VOLUME_DB:
+/// shared by the hands-free calls and CarPlay's, which take a change at once.
+#[derive(Clone, Debug, Default)]
+pub struct CallVolume(Arc<AtomicI8>);
+
+impl CallVolume {
+    pub fn new(db: i8) -> Self {
+        let volume = Self::default();
+        volume.set(db);
+        volume
+    }
+
+    pub fn db(&self) -> i8 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Sets it, within CALL_VOLUME_DB, and returns it as set.
+    pub fn set(&self, db: i8) -> i8 {
+        let db = db.clamp(*CALL_VOLUME_DB.start(), *CALL_VOLUME_DB.end());
+        self.0.store(db, Ordering::Relaxed);
+        db
+    }
+}
+
 pub struct CallService {
     /// Dropped to stop the thread, which then wakes from its wait at once.
     stop: Option<Sender<()>>,
-    /// The call volume, in dB over the codec's volume.
-    volume: Arc<AtomicI8>,
+    volume: CallVolume,
     worker: Option<JoinHandle<()>>,
 }
 
 impl CallService {
     /// Calls play on `audio`'s devices: the caller on its playback device at
-    /// `volume_db` over its volume, and its capture device to the caller.
-    pub fn start(audio: AudioConfig, volume_db: i8) -> Self {
+    /// `volume` over its volume, and its capture device to the caller.
+    pub fn start(audio: AudioConfig, volume: CallVolume) -> Self {
         let (stop, stopped) = mpsc::channel();
-        let volume = Arc::new(AtomicI8::new(
-            volume_db.clamp(*CALL_VOLUME_DB.start(), *CALL_VOLUME_DB.end()),
-        ));
         let level = volume.clone();
         let worker = thread::Builder::new()
             .name("calls".into())
@@ -83,15 +103,13 @@ impl CallService {
     }
 
     pub fn volume(&self) -> i8 {
-        self.volume.load(Ordering::Relaxed)
+        self.volume.db()
     }
 
     /// Sets the call volume, which a call already playing takes at once, and
     /// returns it as set, within CALL_VOLUME_DB.
     pub fn set_volume(&self, db: i8) -> i8 {
-        let db = db.clamp(*CALL_VOLUME_DB.start(), *CALL_VOLUME_DB.end());
-        self.volume.store(db, Ordering::Relaxed);
-        db
+        self.volume.set(db)
     }
 }
 
@@ -105,7 +123,7 @@ impl Drop for CallService {
 }
 
 /// Runs until `stopped`'s sender is dropped.
-fn run(audio: &AudioConfig, volume: &Arc<AtomicI8>, stopped: &Receiver<()>) {
+fn run(audio: &AudioConfig, volume: &CallVolume, stopped: &Receiver<()>) {
     // Where bluez-alsa lists its devices, on the system bus: made once.
     let mut devices = None;
     // Whether bluez-alsa answered last time, so that only changes are logged.
@@ -132,7 +150,7 @@ fn run(audio: &AudioConfig, volume: &Arc<AtomicI8>, stopped: &Receiver<()>) {
                     phone = %call.phone,
                     rate = call.rate,
                     codec = %call.codec,
-                    volume_db = volume.load(Ordering::Relaxed),
+                    volume_db = volume.db(),
                     "a call's audio plays in the car"
                 );
                 let relay = Relay::start(audio, &call, volume);
@@ -207,7 +225,7 @@ struct Relay {
 }
 
 impl Relay {
-    fn start(audio: &AudioConfig, call: &Call, volume: &Arc<AtomicI8>) -> Self {
+    fn start(audio: &AudioConfig, call: &Call, volume: &CallVolume) -> Self {
         let sco = format!("bluealsa:DEV={},PROFILE=sco", call.phone);
         let format = AudioFormat {
             rate: call.rate,
@@ -232,7 +250,7 @@ impl Relay {
                 thread::Builder::new()
                     .name(name.into())
                     .spawn(
-                        move || match relay(&from, &to, format, volume.as_deref(), &stop) {
+                        move || match relay(&from, &to, format, volume.as_ref(), &stop) {
                             Ok(gaps) => info!(
                                 from,
                                 to,
@@ -275,7 +293,7 @@ fn relay(
     from: &str,
     to: &str,
     format: AudioFormat,
-    volume: Option<&AtomicI8>,
+    volume: Option<&CallVolume>,
     stop: &AtomicBool,
 ) -> Result<Gaps, alsa::Error> {
     let input = open_buffered_pcm(from, Direction::Capture, format, BUFFER, START)?;
@@ -298,7 +316,7 @@ fn relay(
             }
         };
         if let Some(volume) = volume {
-            level.apply(volume.load(Ordering::Relaxed), &mut block[..read]);
+            level.apply(volume.db(), &mut block[..read]);
         }
         // The playback device does not block: when it has no room, the block
         // waits for some, unless the call ends first.
@@ -321,15 +339,16 @@ fn relay(
 
 /// A call's audio at the call volume. Turned up, a block that would clip is
 /// turned down just enough at once, then comes back up by RECOVERY_DB a block;
-/// a rise is spread over the block, so that it does not click.
+/// a rise is spread over the block, so that it does not click. CarPlay's
+/// calls come in blocks of their own size, about as long.
 #[derive(Default)]
-struct Level {
+pub struct Level {
     /// The last block's gain, once one has played.
     gain: Option<f32>,
 }
 
 impl Level {
-    fn apply(&mut self, db: i8, block: &mut [i16]) {
+    pub fn apply(&mut self, db: i8, block: &mut [i16]) {
         let target = 10f32.powf(f32::from(db) / 20.0);
         let peak = block.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
         // The most this block takes without clipping.
@@ -423,7 +442,7 @@ mod tests {
     fn the_call_volume_stays_within_its_range() {
         let calls = CallService {
             stop: None,
-            volume: Arc::new(AtomicI8::new(0)),
+            volume: CallVolume::new(0),
             worker: None,
         };
         assert_eq!(calls.set_volume(40), *CALL_VOLUME_DB.end());

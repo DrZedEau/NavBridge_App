@@ -7,9 +7,9 @@ directly with a USB data cable, unlock it, and accept Android Auto setup prompts
 Wireless Android Auto works over NavBridge's own 5 GHz hotspot once the phone
 is paired over Bluetooth, and a paired phone's calls play on the car's speakers
 and microphone over Bluetooth hands-free (see Calls). Wireless CarPlay works
-too, with core.toml's `[carplay] enabled = true`: a paired iPhone starts it
-over Bluetooth, joins the hotspot and shows its screen, with its sound and
-the car's microphone.
+too, on as shipped (core.toml's `[carplay] enabled = true`): a paired iPhone
+starts it over Bluetooth, joins the hotspot and shows its screen, with its
+sound and the car's microphone.
 At launch the display shows the connected phone's projection as soon as its
 first frame is available. Until then it shows the boot splash, with the phone
 link's state under it: `Waiting for a phone`, `Connecting to Pixel 10`, or
@@ -119,7 +119,7 @@ display manager unless given `--force`, for a dedicated kiosk PC.
 | `build_kms.sh` | Build binaries and a complete release archive. |
 | `run_kms.sh` | Run the local build on the display (KMS); clean up both processes together. `--detach` runs it in the background. |
 | `run_desktop.sh` | Run the local build in a window on a desktop PC. |
-| `install_systemd.sh` | Deploy existing binaries, runtime packages, udev rules, two services and the boot splash. Never builds. `--no-splash` leaves the splash out. |
+| `install_systemd.sh` | Deploy existing binaries, runtime packages, udev rules, two services and the boot splash. Never builds. The services start at the next boot, so an SSH session over Wi-Fi stays up; `--start` starts them now. `--no-splash` leaves the splash out. |
 | `install_runtime_deps.sh` | Runtime packages, GPSD and udev rules only; on a Pi, also the clock from GNSS (chrony). |
 
 See [installation guide](docs/installation-lite.md) for releases and systemd.
@@ -570,8 +570,9 @@ the Pi powered until it is off.
 
 The phone needs Android 11 or later with 5 GHz Wi-Fi; on some phones
 "Wireless Android Auto" must also be enabled in the Android Auto settings.
-Turn wireless mode on with the CD changer menu's **Wireless**, **Enable**, or
-set `wireless_android_auto = true` in settings.toml and restart the core.
+Wireless mode is on as shipped (`wireless_android_auto = true` in
+settings.toml). The CD changer menu's **Wireless**, **Enable** turns it off
+and on, or set it in settings.toml and restart the core.
 The Pi creates a 5 GHz WPA2 hotspot named NavBridge-XXXX.
 
 To pair a new phone, press **Pair phone** in the CD changer menu, whether
@@ -684,6 +685,8 @@ rate, and `the call's audio ended`.
   0 dB at first. Turned up, a word that would clip is turned down just
   enough, and comes back up over about half a second. The core logs `call
   volume` with each change, and the volume with each call (`volume_db`).
+  CarPlay's calls play at the same volume, and log `CarPlay: the call plays
+  at the call volume`.
 - The phone cancels the echo itself. If the caller hears themselves, or the car
   is hard to hear, adjust `microphone` in settings.toml.
 - Without bluez-alsa, calls stay on the phone, and the core logs `bluez-alsa

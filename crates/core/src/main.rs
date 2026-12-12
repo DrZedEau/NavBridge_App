@@ -20,7 +20,7 @@ use navbridge_common::{
     ProjectionEvent, ReverseView, ServerEvent,
 };
 use services::android_auto::{CarBluetooth, ProjectionService};
-use services::audio::calls::CallService;
+use services::audio::calls::{CallService, CallVolume};
 use services::audio::Input;
 use services::bluetooth::BluetoothService;
 use services::camera::{CameraConfig, CameraService};
@@ -67,6 +67,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Wireless CarPlay starts over Bluetooth, which sends the iPhone to the
     // car's receiver on the hotspot. The car's long-term key is kept beside
     // settings.toml.
+    // The call volume last chosen, which the hands-free calls and CarPlay's
+    // play at.
+    let call_volume = CallVolume::new(saved.call_volume_db);
     let carplay = config.carplay.enabled.then(|| {
         let settings_path = args.settings.clone();
         let key = settings_path
@@ -77,6 +80,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let sound = config.audio.enabled.then(|| Devices {
             playback: config.audio.playback_device.clone(),
             capture: config.audio.capture_device.clone(),
+            call_volume: call_volume.clone(),
         });
         Arc::new(Accessory::new(
             config.carplay.clone(),
@@ -120,7 +124,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let calls = config
         .audio
         .enabled
-        .then(|| CallService::start(config.audio.clone(), saved.call_volume_db));
+        .then(|| CallService::start(config.audio.clone(), call_volume));
     let mut core = Core {
         camera: None,
         calls,

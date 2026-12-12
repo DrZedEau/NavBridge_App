@@ -157,6 +157,8 @@ mod tests {
     #[test]
     fn shipped_preferences_load_and_leave_projection_geometry_to_its_config_files() {
         let saved: Saved = toml::from_str(include_str!("../../../config/settings.toml")).unwrap();
+        // Wireless mode is on as shipped.
+        assert!(saved.wireless_android_auto);
         assert_eq!(saved.reverse_view, ReverseView::Pdc);
         assert!(saved.auto_switch);
         assert_eq!(

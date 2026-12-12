@@ -24,7 +24,9 @@
 //!   both become Annex B's for the projection's decoder (`AnnexB`), and the
 //!   main screen shows in the projection's view.
 //! - Audio: UDP data and control ports. The data port's packets play on the
-//!   car's speakers (`audio`); the control port's are counted.
+//!   car's speakers (`audio`); the control port's are counted. The media
+//!   streams follow the level the iPhone's duckAudio and unduckAudio ask
+//!   for, on either channel.
 
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -35,7 +37,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tracing::{debug, info, warn};
 
-use super::audio::{follow_audio, Devices};
+use super::audio::{follow_audio, Devices, Ducking};
 use super::bplist::{self, dict, Value};
 use super::channel::{Opener, Sealer};
 use super::crypto::{counter_nonce, open, TAG};
@@ -45,7 +47,7 @@ use super::mfi::{Coprocessor, I2cRegisters};
 use super::microphone::send_microphone;
 use super::receiver::{read_request, response, shown_body, Request};
 use super::session::{
-    asks_for_car_screen, AudioStream, Outside, MAIN_SCREEN, PLIST_TYPE, SCREEN_UUID,
+    command, AudioStream, Command, Outside, MAIN_SCREEN, PLIST_TYPE, SCREEN_UUID,
 };
 use super::CarPlayConfig;
 use crate::services::android_auto::{LentScreen, ProjectionScreen};
@@ -103,6 +105,7 @@ impl Streams {
                 screen,
                 phone: phone.into(),
                 events: EventChannel::default(),
+                ducking: Ducking::default(),
             },
             sound,
             running: Vec::new(),
@@ -189,10 +192,10 @@ impl Outside for Streams {
                 send_microphone(&stream, key, to, &device, on);
             })?;
         }
-        let playback = self.sound.as_ref().map(|sound| sound.playback.clone());
+        let (sound, ducking) = (self.sound.clone(), self.show.ducking.clone());
         let stream = stream.clone();
         self.spawn("carplay-audio", Some(kind), move |on| {
-            follow_audio(&data, &stream, key, playback.as_deref(), on);
+            follow_audio(&data, &stream, key, sound.as_ref(), &ducking, on);
         })?;
         self.spawn("carplay-audio", Some(kind), move |on| {
             count_datagrams(&control, kind, "control", on)
@@ -214,8 +217,8 @@ impl Outside for Streams {
         });
     }
 
-    fn car_screen(&mut self) {
-        self.show.car_screen();
+    fn command(&mut self, command: Command) {
+        self.show.command(command);
     }
 }
 
@@ -428,8 +431,8 @@ fn follow_events(stream: TcpStream, keys: [[u8; 32]; 2], show: &Show, on: &Atomi
             body = %shown_body(&request),
             "CarPlay: event from the iPhone"
         );
-        if asks_for_car_screen(&request) {
-            show.car_screen();
+        if let Some(command) = command(&request) {
+            show.command(command);
         }
         if let Err(e) = channel.answer(&request) {
             warn!(%e, "CarPlay: the event channel could not be answered");
@@ -771,17 +774,37 @@ pub fn nal_types(frame: &[u8], hevc: bool) -> Option<Vec<u8>> {
     Some(types)
 }
 
-/// Where the main screen shows, for the iPhone `phone`, and the event
-/// channel, to ask it for keyframes.
+/// Where the main screen shows, for the iPhone `phone`, the event channel,
+/// to ask it for keyframes, and the level its media plays at.
 #[derive(Clone)]
 struct Show {
     /// None where there is no projection, as in tests.
     screen: Option<ProjectionScreen>,
     phone: String,
     events: EventChannel,
+    ducking: Ducking,
 }
 
 impl Show {
+    /// Carries out the iPhone's `command`, from either channel.
+    fn command(&self, command: Command) {
+        match command {
+            Command::CarScreen => self.car_screen(),
+            Command::Duck(duck) => {
+                let ramp_ms = duck.ramp.as_millis() as u64;
+                if duck.level() < 1.0 {
+                    info!(
+                        volume_db = duck.db,
+                        ramp_ms, "CarPlay: the iPhone turns its media down"
+                    );
+                } else {
+                    info!(ramp_ms, "CarPlay: the iPhone brings its media back up");
+                }
+                self.ducking.ask(duck);
+            }
+        }
+    }
+
     /// The iPhone asks for the car's own screen: CarPlay keeps its screen,
     /// and the car shows the navigation's picture.
     fn car_screen(&self) {

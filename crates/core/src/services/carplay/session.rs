@@ -11,9 +11,11 @@
 //!   each on a port of the car's. Then with streams: the screen (110, 111)
 //!   and audio (100 to 102), each on ports of the car's and sealed with a
 //!   key of the stream's own.
-//! - TEARDOWN ends streams. POST /command with requestUI is the iPhone asking
-//!   for the car's own screen, as its button with the car maker's logo does:
-//!   the car keeps CarPlay's screen and switches to the navigation's picture.
+//! - TEARDOWN ends streams. POST /command carries the iPhone's commands
+//!   ([`Command`]): requestUI asks for the car's own screen, as its button
+//!   with the car maker's logo does, and the car keeps CarPlay's screen and
+//!   switches to the navigation's picture; duckAudio turns the iPhone's media
+//!   down while it speaks (Siri, directions), and unduckAudio brings it back.
 //!   RECORD and the rest are acknowledged, as LIVI acknowledges what it does
 //!   not handle.
 //!
@@ -23,6 +25,7 @@
 
 use std::fmt;
 use std::io;
+use std::time::Duration;
 
 use tracing::info;
 
@@ -47,6 +50,8 @@ pub const ALT_SCREEN: i128 = 111;
 
 /// auth-setup's first byte, before the iPhone's key.
 pub const AUTH_VERSION: u8 = 0x01;
+/// auth-setup's X-Apple-AT for MFi4's mutual authentication.
+const MUTUAL_AUTHENTICATION: &str = "32";
 
 /// The screen CarPlay draws: Android Auto's size, on the car's 6.5-inch
 /// display.
@@ -268,17 +273,68 @@ pub trait Outside {
     /// Ends the streams of these types; with None, all the session's.
     fn teardown(&mut self, kinds: Option<Vec<i128>>);
 
-    /// The iPhone asks for the car's own screen.
-    fn car_screen(&mut self);
+    /// Carries out the iPhone's `command`.
+    fn command(&mut self, command: Command);
 }
 
-/// Whether `request` is the iPhone's requestUI, which asks for the car's own
-/// screen: POST /command, on the control or the event channel.
-pub fn asks_for_car_screen(request: &Request) -> bool {
-    request.method == "POST"
-        && request.path.ends_with("/command")
-        && bplist::decode(&request.body)
-            .is_ok_and(|command| command.get("type").and_then(Value::text) == Some("requestUI"))
+/// What the iPhone asks of the car with POST /command, on the control or the
+/// event channel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    /// requestUI: the car's own screen.
+    CarScreen,
+    /// duckAudio or unduckAudio: the level its media plays at.
+    Duck(Duck),
+}
+
+/// The level the iPhone's media is to play at, `db` from its full level,
+/// reached over `ramp`: duckAudio's volume while the iPhone speaks, in dB as
+/// LIVI reads it, then unduckAudio's full level.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Duck {
+    pub db: f32,
+    pub ramp: Duration,
+}
+
+/// duckAudio's level when it gives none: about Android Auto's ducking, a
+/// quarter.
+pub const DUCK_DB: f32 = -12.0;
+/// The longest fade the car takes from the iPhone.
+const LONGEST_RAMP_MS: f64 = 10_000.0;
+
+impl Duck {
+    /// What the media's samples are multiplied by: never louder than they
+    /// come.
+    pub fn level(&self) -> f32 {
+        10f32.powf(self.db / 20.0).clamp(0.0, 1.0)
+    }
+}
+
+/// The command `request` carries, if it is POST /command with one the car
+/// takes.
+pub fn command(request: &Request) -> Option<Command> {
+    if request.method != "POST" || !request.path.ends_with("/command") {
+        return None;
+    }
+    let body = bplist::decode(&request.body).ok()?;
+    let number = |key: &str| {
+        body.get("params")
+            .and_then(|params| params.get(key))
+            .and_then(Value::number)
+            .filter(|number| number.is_finite())
+    };
+    let ramp = number("durationMs").map_or(Duration::ZERO, |ms| {
+        Duration::from_millis(ms.clamp(0.0, LONGEST_RAMP_MS) as u64)
+    });
+    match body.get("type").and_then(Value::text)? {
+        "requestUI" => Some(Command::CarScreen),
+        "duckAudio" => Some(Command::Duck(Duck {
+            db: number("volume").map_or(DUCK_DB, |db| db as f32),
+            ramp,
+        })),
+        "unduckAudio" => Some(Command::Duck(Duck { db: 0.0, ramp })),
+        _ => None,
+    }
 }
 
 pub struct Session<O> {
@@ -304,17 +360,25 @@ impl<O: Outside> Session<O> {
         match request.method.as_str() {
             "SETUP" => self.setup(&request.body),
             "TEARDOWN" => self.teardown(&request.body),
-            _ if path.ends_with("/auth-setup") => self.auth_setup(&request.body),
+            _ if path.ends_with("/auth-setup") => self.auth_setup(request),
             _ if path.ends_with("/info") => Reply::ok(Body::Plist(self.info.clone())),
-            _ if asks_for_car_screen(request) => {
-                self.outside.car_screen();
+            _ => {
+                if let Some(command) = command(request) {
+                    self.outside.command(command);
+                }
                 Reply::ok(Body::Empty)
             }
-            _ => Reply::ok(Body::Empty),
         }
     }
 
-    fn auth_setup(&mut self, body: &[u8]) -> Reply {
+    fn auth_setup(&mut self, request: &Request) -> Reply {
+        // The mutual authentication (MFi4), which CarPlayStartSession does
+        // not offer.
+        if request.header("X-Apple-AT") == Some(MUTUAL_AUTHENTICATION) {
+            let what = "MFi4's mutual authentication (X-Apple-AT: 32), which the car does not take";
+            return Reply::refused(BAD_REQUEST, what.into());
+        }
+        let body = request.body.as_slice();
         let iphone = match body {
             [AUTH_VERSION, iphone @ ..] if iphone.len() == 32 => iphone,
             _ => {

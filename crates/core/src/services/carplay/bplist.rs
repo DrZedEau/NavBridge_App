@@ -49,6 +49,15 @@ impl Value {
         }
     }
 
+    /// An integer or a real, as a real.
+    pub fn number(&self) -> Option<f64> {
+        match self {
+            Value::Integer(n) => Some(*n as f64),
+            Value::Real(x) => Some(*x),
+            _ => None,
+        }
+    }
+
     pub fn text(&self) -> Option<&str> {
         match self {
             Value::String(text) => Some(text),

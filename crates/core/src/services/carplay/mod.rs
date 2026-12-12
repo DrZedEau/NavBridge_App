@@ -26,9 +26,10 @@
 //!    projection's view, through a decoder of its own, and the car's keys and
 //!    touches go back as HID reports (`input`). The iPhone's sound, PCM,
 //!    AAC-LC or Opus, plays on core.toml's [audio] playback device
-//!    (`audio`), and Siri and calls hear the car's microphone, from its
-//!    capture device (`microphone`). A session ends when the iPhone closes
-//!    it, falls silent, or wireless mode ends.
+//!    (`audio`): a call at the call volume, and media turned down while the
+//!    iPhone speaks, as its duckAudio asks. Siri and calls hear the car's
+//!    microphone, from its capture device (`microphone`). A session ends
+//!    when the iPhone closes it, falls silent, or wireless mode ends.
 //!
 //! The iPhone's video and the projection share the UI's projection view, and
 //! the session keeps the same rules as Android Auto's: one phone at a time,

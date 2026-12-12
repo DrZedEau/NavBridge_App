@@ -36,9 +36,13 @@ const START_PUBLIC_KEY: u16 = 4;
 const START_SOURCE_VERSION: u16 = 5;
 const START_SUPPORTS_MUTUAL_AUTHENTICATION: u16 = 8;
 
-/// The coprocessor version that also proves the car to the iPhone in
-/// pairing, which CarPlayStartSession then says.
+/// The coprocessor version that can also prove the car to the iPhone in
+/// pairing, which CarPlayStartSession would then say.
 const MUTUAL_AUTHENTICATION_PROTOCOL: u8 = 3;
+/// Whether CarPlayStartSession offers that mutual authentication: not yet.
+/// Offered, the iPhone asks for it (MFi4) at the receiver's auth-setup,
+/// which takes only the classic authentication, and the session ends there.
+const OFFERS_MUTUAL_AUTHENTICATION: bool = false;
 
 // Its wireless attributes. The security type is left out for WPA2: it names
 // only WPA3's kinds.
@@ -231,8 +235,8 @@ impl<R: Registers> Controller<R> {
                             address: start.address.clone(),
                             port: start.port,
                         };
-                        let mutual =
-                            self.coprocessor.protocol_major == MUTUAL_AUTHENTICATION_PROTOCOL;
+                        let mutual = OFFERS_MUTUAL_AUTHENTICATION
+                            && self.coprocessor.protocol_major == MUTUAL_AUTHENTICATION_PROTOCOL;
                         (Some(carplay_start_session(&start, mutual)), note)
                     }
                     Err(e) => (None, Note::SessionUnavailable(e)),

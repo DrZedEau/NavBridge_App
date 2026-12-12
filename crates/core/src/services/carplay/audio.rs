@@ -15,11 +15,18 @@
 //! The samples go to ALSA's playback device, as Android Auto's do (dmix
 //! mixes them), through a queue: playback starts once a little waits, and
 //! again after it runs dry, so Wi-Fi's uneven delivery does not break it up.
+//!
+//! A call (telephony) plays at the call volume, as the hands-free calls do
+//! (`audio::calls`). Media (the main high audio stream, or audioType media)
+//! plays at the level the iPhone asks for while it speaks (duckAudio, then
+//! unduckAudio): the fade is made as the samples go to ALSA, not as they
+//! come, so it is heard at once rather than after the media waiting to play.
 
 use std::collections::VecDeque;
 use std::net::UdpSocket;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TrySendError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -30,17 +37,19 @@ use tracing::{debug, info, warn};
 
 use super::crypto::{counter_nonce, open, TAG};
 use super::keys::hex;
-use super::session::{AudioStream, MAIN_HIGH_AUDIO};
+use super::session::{AudioStream, Duck, MAIN_HIGH_AUDIO};
+use crate::services::audio::calls::{CallVolume, Level};
 use crate::services::audio::{open_buffered_pcm, AudioFormat};
 
 pub const RTP_HEADER: usize = 12;
 
 /// ALSA's devices: the iPhone's sound plays on the first, and the car's
-/// microphone is captured from the second.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// microphone is captured from the second. Calls play at the call volume.
+#[derive(Clone, Debug)]
 pub struct Devices {
     pub playback: String,
     pub capture: String,
+    pub call_volume: CallVolume,
 }
 /// The nonce, after the tag.
 const NONCE: usize = 8;
@@ -75,6 +84,8 @@ const RETRY: Duration = Duration::from_secs(2);
 const DECODED_QUEUE: usize = 256;
 /// How often a stream's counts are logged.
 const TALLY_EVERY: Duration = Duration::from_secs(10);
+/// The shortest fade of the media's level, so that a step does not click.
+const SHORTEST_FADE: Duration = Duration::from_millis(10);
 
 /// An audio packet, opened.
 #[derive(Debug, PartialEq, Eq)]
@@ -305,6 +316,101 @@ fn interleave(
     Ok(())
 }
 
+/// Whether `stream` is a call's: it plays at the call volume.
+pub fn is_call(stream: &AudioStream) -> bool {
+    stream.audio_type == "telephony"
+}
+
+/// Whether `stream` is media: the iPhone ducks it while it speaks.
+pub fn is_media(stream: &AudioStream) -> bool {
+    stream.kind == MAIN_HIGH_AUDIO || stream.audio_type == "media"
+}
+
+/// The level the iPhone last asked its media to play at: the session sets
+/// it, from duckAudio and unduckAudio, and its media streams follow it.
+#[derive(Clone, Debug, Default)]
+pub struct Ducking(Arc<Mutex<(u64, Duck)>>);
+
+impl Ducking {
+    pub fn ask(&self, duck: Duck) {
+        let mut asked = self.0.lock().unwrap();
+        *asked = (asked.0 + 1, duck);
+    }
+
+    /// How many levels the iPhone has asked for, and the last: before any,
+    /// the full level.
+    pub fn latest(&self) -> (u64, Duck) {
+        *self.0.lock().unwrap()
+    }
+}
+
+/// A media stream's level, as the iPhone ducks it: it moves to the level
+/// last asked for at an even pace, counted in the frames ALSA takes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fader {
+    gain: f32,
+    target: f32,
+    /// How far the gain moves a frame.
+    step: f32,
+}
+
+impl Fader {
+    /// At `level`, from 0 to 1.
+    pub fn at(level: f32) -> Self {
+        Self {
+            gain: level,
+            target: level,
+            step: 0.0,
+        }
+    }
+
+    pub fn gain(&self) -> f32 {
+        self.gain
+    }
+
+    /// Moves to `level` over `frames`; with none, at once.
+    pub fn fade(&mut self, level: f32, frames: usize) {
+        self.target = level;
+        if frames == 0 {
+            self.gain = level;
+        }
+        self.step = (level - self.gain).abs() / frames.max(1) as f32;
+    }
+
+    /// Whether the sound plays as it comes.
+    pub fn is_full(&self) -> bool {
+        self.gain >= 1.0 && self.target >= 1.0
+    }
+
+    /// Moves the gain on by `frames`.
+    pub fn advance(&mut self, frames: usize) {
+        let moved = self.step * frames as f32;
+        self.gain = if self.gain < self.target {
+            (self.gain + moved).min(self.target)
+        } else {
+            (self.gain - moved).max(self.target)
+        };
+    }
+
+    /// `samples`, frames of `channels` samples, each frame at the gain it
+    /// will have: the fader itself moves on only by [`Self::advance`], as
+    /// ALSA takes them.
+    pub fn applied(&self, samples: &[i16], channels: usize) -> Vec<i16> {
+        let mut fader = *self;
+        let mut faded = Vec::with_capacity(samples.len());
+        for frame in samples.chunks(channels) {
+            fader.advance(1);
+            let gain = fader.gain;
+            faded.extend(
+                frame
+                    .iter()
+                    .map(|&sample| (f32::from(sample) * gain).round() as i16),
+            );
+        }
+        faded
+    }
+}
+
 /// What became of a stream's packets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tally {
@@ -320,17 +426,31 @@ pub struct Tally {
     pub dropped: u64,
 }
 
-/// Plays `stream`'s sound from `socket`, opened with `key`, on ALSA's
-/// `device` until `on` clears. Without a device, or in a format the car
-/// does not play, the packets are opened and counted.
+/// Plays `stream`'s sound from `socket`, opened with `key`, on `sound`'s
+/// playback device until `on` clears: a call at the call volume, media at
+/// the level `ducking` has. Without devices, or in a format the car does not
+/// play, the packets are opened and counted.
 pub fn follow_audio(
     socket: &UdpSocket,
     stream: &AudioStream,
     key: [u8; 32],
-    device: Option<&str>,
+    sound: Option<&Devices>,
+    ducking: &Ducking,
     on: &AtomicBool,
 ) -> Tally {
     let (kind, audio_type) = (stream.kind, stream.audio_type.as_str());
+    let device = sound.map(|sound| sound.playback.as_str());
+    let mut call = sound
+        .filter(|_| is_call(stream))
+        .map(|sound| (sound.call_volume.clone(), Level::default()));
+    if let Some((volume, _)) = &call {
+        info!(
+            kind,
+            volume_db = volume.db(),
+            "CarPlay: the call plays at the call volume"
+        );
+    }
+    let ducked = is_media(stream).then(|| ducking.clone());
     let format = format(stream.format);
     let mut decoder = None;
     match format {
@@ -361,7 +481,16 @@ pub fn follow_audio(
             };
             thread::Builder::new()
                 .name("carplay-sound".into())
-                .spawn(move || play(&device, format, prefill, blocks, kind, &audio_type))
+                .spawn(move || {
+                    play(
+                        &device,
+                        format,
+                        prefill,
+                        blocks,
+                        ducked,
+                        (kind, &audio_type),
+                    )
+                })
                 .map_err(|e| warn!(%e, "CarPlay: no thread to play the iPhone's sound"))
                 .ok()
         }
@@ -424,7 +553,7 @@ pub fn follow_audio(
             tally.lost += gap as u64;
         }
         next_sequence = Some(packet.sequence.wrapping_add(1));
-        let samples = match (format, decoder.as_mut()) {
+        let mut samples = match (format, decoder.as_mut()) {
             (
                 Some(Format {
                     coding: Coding::Pcm,
@@ -446,6 +575,9 @@ pub fn follow_audio(
         };
         if samples.is_empty() || player.is_none() {
             continue;
+        }
+        if let Some((volume, level)) = call.as_mut() {
+            level.apply(volume.db(), &mut samples);
         }
         match to_player.try_send(samples) {
             Ok(()) | Err(TrySendError::Disconnected(_)) => {}
@@ -488,19 +620,26 @@ enum Wrote {
 }
 
 /// Plays the decoded `blocks` on `device` until they end, on a PCM of the
-/// stream's own, which dmix mixes with the rest.
+/// stream's own, which dmix mixes with the rest; at the level `ducking`
+/// has, for media. `stream` is its type and audioType, for the log.
 fn play(
     device: &str,
     format: Format,
     prefill: Duration,
     blocks: Receiver<Vec<i16>>,
-    kind: i128,
-    audio_type: &str,
+    ducking: Option<Ducking>,
+    (kind, audio_type): (i128, &str),
 ) {
     let channels = format.channels as usize;
     let per_second = format.rate as usize * channels;
     let samples_in = |time: Duration| per_second * time.as_millis() as usize / 1000;
     let (prefill, most) = (samples_in(prefill), samples_in(MOST_QUEUED));
+    let at_once = samples_in(ALSA_BUFFER);
+    // The media's level: the one asked for last, from the stream's start.
+    let mut faded = ducking.map(|ducking| {
+        let (seen, duck) = ducking.latest();
+        (ducking, seen, Fader::at(duck.level()))
+    });
     let mut queued: VecDeque<i16> = VecDeque::new();
     let mut pcm: Option<PCM> = None;
     let mut retry = Instant::now();
@@ -522,6 +661,19 @@ fn play(
             Err(RecvTimeoutError::Disconnected) => break,
         }
         queued.extend(blocks.try_iter().flatten());
+        if let Some((ducking, seen, fader)) = faded.as_mut() {
+            let (asked, duck) = ducking.latest();
+            if asked != *seen {
+                *seen = asked;
+                // With nothing waiting to play, the level is reached at once.
+                let frames = if queued.is_empty() {
+                    0
+                } else {
+                    samples_in(duck.ramp.max(SHORTEST_FADE)) / channels
+                };
+                fader.fade(duck.level(), frames);
+            }
+        }
         if queued.len() > most {
             let extra = (queued.len() - most).next_multiple_of(channels);
             queued.drain(..extra.min(queued.len()));
@@ -565,7 +717,8 @@ fn play(
         let Some(output) = pcm.as_ref() else {
             continue;
         };
-        match write(output, &mut queued, channels) {
+        let fader = faded.as_mut().map(|(_, _, fader)| fader);
+        match write(output, &mut queued, channels, at_once, fader) {
             Ok(Wrote::Some) => {}
             Ok(Wrote::Full) => {
                 let _ = output.wait(Some(ALSA_WAIT_MS));
@@ -588,18 +741,37 @@ fn play(
     );
 }
 
-/// Writes what ALSA takes of `queued` now.
-fn write(pcm: &PCM, queued: &mut VecDeque<i16>, channels: usize) -> Result<Wrote, alsa::Error> {
+/// Writes what ALSA takes of `queued` now, at most `at_once` samples, at
+/// `fader`'s level if it has one.
+fn write(
+    pcm: &PCM,
+    queued: &mut VecDeque<i16>,
+    channels: usize,
+    at_once: usize,
+    mut fader: Option<&mut Fader>,
+) -> Result<Wrote, alsa::Error> {
     let io = pcm.io_i16()?;
     let samples = queued.make_contiguous();
-    let whole = samples.len() - samples.len() % channels;
+    let whole = samples.len().min(at_once.max(channels));
+    let whole = whole - whole % channels;
     if whole == 0 {
         return Ok(Wrote::Some);
     }
-    match io.writei(&samples[..whole]) {
+    let faded;
+    let data = match fader.as_deref() {
+        Some(fader) if !fader.is_full() => {
+            faded = fader.applied(&samples[..whole], channels);
+            &faded[..]
+        }
+        _ => &samples[..whole],
+    };
+    match io.writei(data) {
         Ok(0) => Ok(Wrote::Full),
         Ok(frames) => {
             queued.drain(..frames * channels);
+            if let Some(fader) = fader.as_mut() {
+                fader.advance(frames);
+            }
             Ok(Wrote::Some)
         }
         Err(e) if e.errno() == libc::EAGAIN => Ok(Wrote::Full),

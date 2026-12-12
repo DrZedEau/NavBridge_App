@@ -155,7 +155,8 @@ capture_device = 'plug:SLAVE="dsnoop:CARD=CODEC,DEV=0"'
 # its sound and the car's microphone. The car's long-term key, and the iPhones
 # paired with it, are kept in carplay-key.json beside settings.toml.
 [carplay]
-# enabled = true
+# On as shipped; false turns it off.
+enabled = true
 # Its I2C bus. On the NavBridge CM4 board it is on the module's SDA0/SCL0
 # (pins 82 and 80): /dev/i2c-10 with a CM4 (dtparam=i2c_vc=on) and with a
 # CM5 (dtparam=i2c_csi_dsi0=on), once i2c-dev is loaded.

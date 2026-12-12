@@ -12,10 +12,11 @@ theme = "amber"
 # Ask the carrier board to select the Pi display when its port opens.
 auto_switch = true
 
-# Wireless Android Auto: the Wi-Fi becomes NavBridge's hotspot. The CD changer
-# menu's Wireless page switches it too. Phones pair with the menu's Pair phone,
-# or from bluetoothctl on the Pi (see the README).
-wireless_android_auto = false
+# Wireless mode, for Android Auto and CarPlay: the Wi-Fi becomes NavBridge's
+# hotspot. On as shipped; the CD changer menu's Wireless page switches it too.
+# Phones pair with the menu's Pair phone, or from bluetoothctl on the Pi (see
+# the README).
+wireless_android_auto = true
 # With wireless enabled, optionally call only this paired Bluetooth address.
 # default_phone = "00:11:22:33:44:55"
 

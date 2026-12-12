@@ -888,8 +888,8 @@ fn wireless_availability_sends_the_iphone_to_the_receiver_once() {
             (3, b"88:A2:9E:53:85:17\0".to_vec()),
             (4, format!("{}\0", "ab".repeat(32)).into_bytes()),
             (5, b"320.17\0".to_vec()),
-            // The fake chip is a 3.0 one, which also proves the car.
-            (8, vec![1])
+            // No mutual authentication, though the fake chip is a 3.0 one:
+            // the receiver takes only the classic auth-setup.
         ]
     );
     // The iPhone tells again: the session is not started twice.
@@ -1400,7 +1400,7 @@ mod session_and_streams {
         screens: Vec<(i128, [u8; 32])>,
         audio: Vec<(AudioStream, [u8; 32])>,
         teardowns: Vec<Option<Vec<i128>>>,
-        car_screens: usize,
+        commands: Vec<Command>,
     }
 
     /// Ports of its own, and what the session asked.
@@ -1437,28 +1437,108 @@ mod session_and_streams {
             self.0.borrow_mut().teardowns.push(kinds);
         }
 
-        fn car_screen(&mut self) {
-            self.0.borrow_mut().car_screens += 1;
+        fn command(&mut self, command: Command) {
+            self.0.borrow_mut().commands.push(command);
         }
     }
 
+    /// POST /command with the command `kind` and its `params`.
+    fn post_command(kind: &str, params: Vec<(&str, Value)>) -> Request {
+        let mut entries = vec![("type", kind.into())];
+        if !params.is_empty() {
+            entries.push(("params", dict(params)));
+        }
+        request("POST", "/command", bplist::encode(&dict(entries)))
+    }
+
     #[test]
-    fn the_iphones_request_for_the_cars_screen_is_passed_on() {
+    fn mfi4s_mutual_authentication_is_refused_by_name() {
+        let calls = Rc::new(RefCell::new(Calls::default()));
+        let mut session = Session::new(FakeOutside(calls), Value::Bool(true), Vec::new());
+        let mut asked = request("POST", "/auth-setup", vec![0; 36]);
+        asked.headers.push(("X-Apple-AT".into(), "32".into()));
+        let reply = session.handle(&asked);
+        assert_eq!(reply.status, BAD_REQUEST);
+        assert!(reply.error.is_some_and(|e| e.contains("MFi4")));
+    }
+
+    #[test]
+    fn the_iphones_commands_are_passed_on() {
         let calls = Rc::new(RefCell::new(Calls::default()));
         let mut session = Session::new(FakeOutside(calls.clone()), Value::Bool(true), Vec::new());
-        let command = |kind: &str| {
-            let body = bplist::encode(&bplist::dict([("type", kind.into())]));
-            request("POST", "/command", body)
-        };
         // Answered as any other request, and passed on.
-        let reply = session.handle(&command("requestUI"));
+        let reply = session.handle(&post_command("requestUI", Vec::new()));
         assert_eq!(reply.status, OK);
-        assert_eq!(calls.borrow().car_screens, 1);
+        session.handle(&post_command("unduckAudio", Vec::new()));
+        assert_eq!(
+            calls.borrow().commands,
+            [Command::CarScreen, Command::Duck(Duck::default())]
+        );
         // Another command, or no command at all, is not.
-        session.handle(&command("modesChanged"));
+        session.handle(&post_command("modesChanged", Vec::new()));
         session.handle(&request("POST", "/command", b"not a plist".to_vec()));
         session.handle(&request("GET", "/command", Vec::new()));
-        assert_eq!(calls.borrow().car_screens, 1);
+        assert_eq!(calls.borrow().commands.len(), 2);
+    }
+
+    #[test]
+    fn duck_audio_gives_the_medias_level_and_its_fade() {
+        let duck = |db: f32, ms: u64| {
+            Some(Command::Duck(Duck {
+                db,
+                ramp: Duration::from_millis(ms),
+            }))
+        };
+        // The volume in dB, as an integer or a real, and the fade's time.
+        let asked = [("volume", (-20).into()), ("durationMs", 300.into())];
+        assert_eq!(
+            command(&post_command("duckAudio", asked.to_vec())),
+            duck(-20.0, 300)
+        );
+        let asked = [
+            ("volume", Value::Real(-6.5)),
+            ("durationMs", Value::Real(1.5)),
+        ];
+        assert_eq!(
+            command(&post_command("duckAudio", asked.to_vec())),
+            duck(-6.5, 1)
+        );
+        // Without them: about Android Auto's ducking, at once.
+        assert_eq!(
+            command(&post_command("duckAudio", Vec::new())),
+            duck(DUCK_DB, 0)
+        );
+        // Back to the full level; a fade's time within bounds.
+        let asked = [("durationMs", 500.into())];
+        assert_eq!(
+            command(&post_command("unduckAudio", asked.to_vec())),
+            duck(0.0, 500)
+        );
+        let asked = [("durationMs", (-5).into())];
+        assert_eq!(
+            command(&post_command("unduckAudio", asked.to_vec())),
+            duck(0.0, 0)
+        );
+        let asked = [("durationMs", 3_600_000.into())];
+        assert_eq!(
+            command(&post_command("unduckAudio", asked.to_vec())),
+            duck(0.0, 10_000)
+        );
+        // Levels: -20 dB a tenth, never louder than the media comes.
+        let level = |db| {
+            Duck {
+                db,
+                ..Duck::default()
+            }
+            .level()
+        };
+        assert!((level(-20.0) - 0.1).abs() < 1e-6);
+        assert!((level(DUCK_DB) - 0.25).abs() < 0.01);
+        assert_eq!((level(0.0), level(6.0)), (1.0, 1.0));
+        assert_eq!(
+            command(&post_command("requestUI", Vec::new())),
+            Some(Command::CarScreen)
+        );
     }
 
     fn request(method: &str, path: &str, body: Vec<u8>) -> Request {
@@ -2111,7 +2191,7 @@ mod sound {
 
     use crate::services::carplay::audio::*;
     use crate::services::carplay::crypto::{counter_nonce, seal};
-    use crate::services::carplay::session::{AudioStream, Outside};
+    use crate::services::carplay::session::{AudioStream, Duck, Outside, MAIN_HIGH_AUDIO};
     use crate::services::carplay::streams::Streams;
     use crate::services::carplay::CarPlayConfig;
 
@@ -2210,6 +2290,65 @@ mod sound {
     }
 
     #[test]
+    fn calls_and_media_are_told_apart() {
+        let stream = |kind, audio_type: &str| AudioStream {
+            kind,
+            audio_type: audio_type.into(),
+            format: 0x10,
+            microphone: None,
+        };
+        assert!(is_call(&stream(100, "telephony")));
+        assert!(!is_call(&stream(100, "speechRecognition")));
+        assert!(is_media(&stream(MAIN_HIGH_AUDIO, "default")));
+        assert!(is_media(&stream(100, "media")));
+        for (kind, audio_type) in [(100, "telephony"), (100, "default"), (101, "default")] {
+            assert!(!is_media(&stream(kind, audio_type)), "{kind} {audio_type}");
+        }
+    }
+
+    #[test]
+    fn the_media_fades_with_the_frames_alsa_takes() {
+        // Full: as it comes.
+        let mut fader = Fader::at(1.0);
+        assert!(fader.is_full());
+        // Down to a quarter over four frames of two channels, each frame a
+        // step lower.
+        fader.fade(0.25, 4);
+        assert!(!fader.is_full());
+        let samples = [1000i16; 10];
+        assert_eq!(
+            fader.applied(&samples, 2),
+            [813, 813, 625, 625, 438, 438, 250, 250, 250, 250]
+        );
+        // The fader moves only as far as ALSA took: two frames.
+        assert_eq!(fader.gain(), 1.0);
+        fader.advance(2);
+        assert_eq!(fader.gain(), 0.625);
+        fader.advance(100);
+        assert_eq!(fader.gain(), 0.25);
+        // Back up, and at once.
+        fader.fade(1.0, 3);
+        fader.advance(3);
+        assert!(fader.is_full());
+        fader.fade(0.1, 0);
+        assert_eq!(fader.applied(&[-1000, 30000], 1), [-100, 3000]);
+    }
+
+    #[test]
+    fn media_streams_follow_the_last_level_asked_for() {
+        let ducking = Ducking::default();
+        assert_eq!(ducking.latest(), (0, Duck::default()));
+        let shared = ducking.clone();
+        let duck = Duck {
+            db: -20.0,
+            ramp: Duration::from_millis(300),
+        };
+        shared.ask(Duck::default());
+        shared.ask(duck);
+        assert_eq!(ducking.latest(), (2, duck));
+    }
+
+    #[test]
     fn a_streams_packets_are_opened_and_counted() {
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         socket
@@ -2225,7 +2364,9 @@ mod sound {
         let on = Arc::new(AtomicBool::new(true));
         let following = {
             let on = on.clone();
-            thread::spawn(move || follow_audio(&socket, &stream, KEY, None, &on))
+            thread::spawn(move || {
+                follow_audio(&socket, &stream, KEY, None, &Ducking::default(), &on)
+            })
         };
         let iphone = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let to = SocketAddr::from((Ipv4Addr::LOCALHOST, port));

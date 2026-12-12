@@ -81,11 +81,12 @@ can pair, so open it only when you need it.
 
 ### iPhone (CarPlay)
 
-CarPlay is off by default. Turn it on once in NavBridge's configuration: set
-`enabled = true` under `[carplay]` in `/opt/navbridge/config/core.toml`, then
-run `sudo systemctl restart navbridge-core`. After that, pair the iPhone as
-above: **Wireless** **On**, then **Pair phone**, then `NavBridge-XXXX` in the
-iPhone's Bluetooth settings. If the iPhone asks whether to use CarPlay, accept.
+CarPlay is on as shipped: `enabled = true` under `[carplay]` in
+`/opt/navbridge/config/core.toml`. Set it to `false` and run `sudo systemctl
+restart navbridge-core` to turn it off; an installation from before keeps its
+own core.toml, where it may still be off. Pair the iPhone as above:
+**Wireless** **On** if it is off, then **Pair phone**, then `NavBridge-XXXX`
+in the iPhone's Bluetooth settings. If the iPhone asks whether to use CarPlay, accept.
 It then joins the hotspot and shows CarPlay.
 
 > [!NOTE]

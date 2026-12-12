@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Deploy a release bundle or existing build, with the boot splash. No source
-# code or Rust required.
+# code or Rust required. The services start at the next boot, not now: with
+# wireless mode on, the core turns the Wi-Fi into the hotspot, and an SSH
+# session over the home Wi-Fi would drop mid-install. --start starts them now.
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-START=1
+START=0
 DRY_RUN=0
 FORCE=0
 SPLASH=1
@@ -14,6 +16,8 @@ BIN_DIR="$ROOT/bin"
 ARGS=("$@")
 while (( $# )); do
   case "$1" in
+    --start) START=1; shift ;;
+    # The default; still taken.
     --no-start) START=0; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --force) FORCE=1; shift ;;
@@ -21,8 +25,11 @@ while (( $# )); do
     --splash-image) [[ $# -ge 2 ]] || { echo 'Missing image file' >&2; exit 2; }; SPLASH_IMAGE=$(realpath -m -- "$2"); shift 2 ;;
     --binary-dir) [[ $# -ge 2 ]] || { echo 'Missing binary directory' >&2; exit 2; }; BIN_DIR=$(realpath -m -- "$2"); shift 2 ;;
     --help|-h)
-      echo "Usage: $0 [--binary-dir DIR] [--splash-image FILE.png | --no-splash] [--no-start] [--dry-run] [--force]"
+      echo "Usage: $0 [--binary-dir DIR] [--splash-image FILE.png | --no-splash] [--start] [--dry-run] [--force]"
       echo "Install prebuilt binaries and runtime dependencies, never build the application."
+      echo "The services start at the next boot, so that an SSH session over Wi-Fi stays up."
+      echo "--start: stop and start them now instead; with wireless mode on, the Wi-Fi becomes"
+      echo "  the hotspot, and an SSH session over the home Wi-Fi drops."
       echo "--splash-image: show FILE.png while the Pi boots (default: packaging/splash.png, 400x240),"
       echo "  stretched to the panel's size if it differs."
       echo "--no-splash: install without the boot splash, and remove an installed one."
@@ -81,7 +88,12 @@ if (( DRY_RUN )); then
   else
     echo "Will not install the boot splash, and will remove ${SPLASH_FILES[*]} if there."
   fi
-  echo "Will disable getty@tty1 so NavBridge owns the dedicated display. Start now: $START"
+  echo "Will disable getty@tty1 so NavBridge owns the dedicated display."
+  if (( START )); then
+    echo "Will stop and start both services now."
+  else
+    echo "Will start both services at the next boot; a running NavBridge keeps its old binaries until then."
+  fi
   if (( DESKTOP )); then
     echo "This machine runs a desktop: the install stops unless --force is given."
   fi
@@ -107,7 +119,7 @@ if (( DESKTOP && ! FORCE )); then
   exit 1
 fi
 
-if [[ $(tty 2>/dev/null || true) == /dev/tty1 ]]; then
+if (( START )) && [[ $(tty 2>/dev/null || true) == /dev/tty1 ]]; then
   START=0
   echo "Installing from tty1: services will start on next boot to keep this installation session alive."
 fi
@@ -159,7 +171,7 @@ for unit in navbridge-core navbridge-ui; do
     cp -a "/etc/systemd/system/$unit.service" "$BACKUP/"
   fi
   if [[ -f /opt/navbridge/bin/$unit ]]; then cp -a "/opt/navbridge/bin/$unit" "$BACKUP/"; fi
-  # Atomic replacement works even if --no-start leaves the old process running.
+  # Atomic replacement works while the old process runs on until the reboot.
   install -m 0755 "$BIN_DIR/$unit" "/opt/navbridge/bin/$unit.new"
   mv -f "/opt/navbridge/bin/$unit.new" "/opt/navbridge/bin/$unit"
 done
@@ -259,4 +271,7 @@ if (( SPLASH )); then
 else
   echo "No boot splash: the text console draws on the panel while the Pi boots."
 fi
-if (( ! START )); then echo "Services enabled for the next boot. Reboot when ready."; fi
+if (( ! START )); then
+  echo "Services enabled for the next boot; a running NavBridge keeps its old binaries until then."
+  echo "Reboot when ready: sudo reboot. With wireless mode on, the Pi then comes up as its hotspot (10.42.0.1)."
+fi
