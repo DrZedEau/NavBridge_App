@@ -225,3 +225,25 @@ pub(super) fn from_hardware(frame: &ffmpeg::frame::Video) -> Result<ffmpeg::fram
     }
     Ok(copy)
 }
+
+/// Copies a frame out of the V4L2 decoder's buffers, which the scaler reads
+/// slowly: on a CM4, scaling 800x480 to 400x240 took 19 ms from them, and
+/// 1.5 ms for the copy and 3.4 ms from it.
+pub(super) fn to_memory(frame: &ffmpeg::frame::Video) -> Result<ffmpeg::frame::Video, String> {
+    let mut copy = ffmpeg::frame::Video::new(frame.format(), frame.width(), frame.height());
+    // SAFETY: both frames are valid, of one format and size, and the copy's
+    // buffers are its own.
+    let result = unsafe {
+        match ffmpeg::ffi::av_frame_copy(copy.as_mut_ptr(), frame.as_ptr()) {
+            0.. => ffmpeg::ffi::av_frame_copy_props(copy.as_mut_ptr(), frame.as_ptr()),
+            error => error,
+        }
+    };
+    if result < 0 {
+        return Err(format!(
+            "copy the decoded frame: {}",
+            ffmpeg::Error::from(result)
+        ));
+    }
+    Ok(copy)
+}

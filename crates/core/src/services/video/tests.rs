@@ -5,7 +5,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use std::{fs, thread};
 
-use super::decoders::{decoder_text, has_drm_hwaccel, show_decoder, Hardware};
+use super::decoders::{decoder_text, has_drm_hwaccel, show_decoder, to_memory, Hardware};
 use super::engine::DecoderEngine;
 use super::nal::{contains_keyframe, contains_picture, nal_type};
 use super::*;
@@ -107,6 +107,39 @@ fn config_and_first_picture_of(codec: VideoCodec) -> (&'static [u8], &'static [u
 
 fn codec_config_and_first_picture() -> (&'static [u8], &'static [u8]) {
     config_and_first_picture_of(VideoCodec::H264)
+}
+
+#[test]
+fn a_frame_copied_out_of_the_decoder_keeps_its_pictures_and_colours() {
+    ffmpeg::init().unwrap();
+    let mut frame = ffmpeg::frame::Video::new(Pixel::YUV420P, 800, 480);
+    frame.set_color_range(Range::MPEG);
+    frame.set_color_space(Space::BT709);
+    for plane in 0..3 {
+        for (i, byte) in frame.data_mut(plane).iter_mut().enumerate() {
+            *byte = (i * 7 + plane) as u8;
+        }
+    }
+    let copy = to_memory(&frame).unwrap();
+    assert_eq!(
+        (copy.format(), copy.width(), copy.height()),
+        (Pixel::YUV420P, 800, 480)
+    );
+    assert_eq!(
+        (copy.color_range(), copy.color_space()),
+        (Range::MPEG, Space::BT709)
+    );
+    for (plane, (width, height)) in [(800, 480), (400, 240), (400, 240)].into_iter().enumerate() {
+        let rows = |f: &ffmpeg::frame::Video| -> Vec<u8> {
+            f.data(plane)
+                .chunks(f.stride(plane))
+                .take(height)
+                .flat_map(|row| &row[..width])
+                .copied()
+                .collect()
+        };
+        assert_eq!(rows(&copy), rows(&frame), "plane {plane}");
+    }
 }
 
 #[test]

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::decoders::{from_hardware, open_decoder, show_decoder, Hardware};
+use super::decoders::{from_hardware, open_decoder, show_decoder, to_memory, Hardware};
 use super::nal::contains_picture;
 use super::DecoderInfo;
 use crate::services::frames::{
@@ -188,6 +188,8 @@ impl DecoderEngine {
         };
         if decoded.format() == Pixel::DRM_PRIME {
             decoded = from_hardware(&decoded)?;
+        } else if matches!(self.on_hardware, Some(Hardware::Decoder(_))) {
+            decoded = to_memory(&decoded)?;
         }
         normalize_full_range(&mut decoded);
         let (width, height) = self.size.get();

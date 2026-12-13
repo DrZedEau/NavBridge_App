@@ -65,7 +65,10 @@ in it, and the phone's session starts again with its margins.
   (`rpi-hevc-dec`, through Raspberry Pi FFmpeg's DRM hwaccel), else in
   software. On a CM5, decoding, scaling and publishing 800x480 at 60 fps
   takes about 14% of one core with H.265 in hardware, against about 25% for
-  H.264 and 34% for H.265 in software.
+  H.264 and 34% for H.265 in software. On a CM4, each picture from the V4L2
+  H.264 decoder is copied out of its buffers before scaling, which reads them
+  slowly: 19 ms a picture from them, against 1.5 ms for the copy and 3.4 ms
+  from it, about 39% of one core at 60 fps in all.
 - A dedicated USB reader uses 16 KB transfers and a bounded queue. The session
   worker handles replies without interrupting reads. USB unplug/error clears
   decoder, playback and capture state; a new connection negotiates fresh TLS
@@ -211,8 +214,8 @@ The core always asks the phone for 60 fps; an `fps` line left in an older
 core.toml is ignored. Android Auto's frame-rate wire value for 60 fps is 1 (30
 fps is 2), verified on the Pixel/CM5 during live comparison. Older AASDK
 definitions reverse these values. CarPlay is asked through `maxFPS`: on the
-car's CM4, an iPhone's map shows about 49 fps while dragged (29 when asked for
-30), with the video thread near a whole core. The frontend loads each frame as soon as the core
+car's CM4, an iPhone's map shows about 56 fps while dragged (29 when asked for
+30). The frontend loads each frame as soon as the core
 publishes it (inotify on `/run/navbridge`) and shows it at the panel's next refresh.
 Measured animation rates can be below the requested maximum, especially when
 the phone reduces updates for static screens. For a frontend update-rate log
