@@ -5,11 +5,13 @@
 //! its languages, and its transport components. For wireless CarPlay those are
 //! the Bluetooth link iAP2 starts on, with the adapter's address, and the
 //! wireless CarPlay transport. A location component offers the car's position
-//! as NMEA sentences, fix data (GGA) and the recommended minimum (RMC), as
-//! LIVI offers it. The iPhone accepts it, or rejects it naming the parameters
+//! as NMEA sentences: with a receiver, fix data (GGA) and the recommended
+//! minimum (RMC), as LIVI offers them; with the I-Bus, the car's speed
+//! (Apple's PASCD). The iPhone accepts it, or rejects it naming the parameters
 //! it refuses: refused, the location component is left out of the next one.
 
 use super::control::*;
+use crate::services::carplay::location::Offer;
 
 // IdentificationInformation's parameters.
 pub const NAME: u16 = 0;
@@ -38,6 +40,7 @@ const SUPPORTS_CARPLAY: u16 = 4;
 // The location component's sentences, besides its identifier and name.
 pub const GLOBAL_POSITIONING_SYSTEM_FIX_DATA: u16 = 17;
 pub const RECOMMENDED_MINIMUM_SPECIFIC_GPS_TRANSIT_DATA: u16 = 18;
+pub const VEHICLE_SPEED_DATA: u16 = 20;
 
 /// The components' identifiers, unique within the accessory.
 pub const BLUETOOTH_COMPONENT: u16 = 1;
@@ -96,15 +99,15 @@ pub struct Identity {
 
 /// IdentificationInformation for an iPhone on the Bluetooth adapter at
 /// `bluetooth`, as written: 2C:CF:67:E1:98:4D is `[0x2C, 0xCF, ...]`. With
-/// `location`, the location component and its messages.
-pub fn information(identity: &Identity, bluetooth: [u8; 6], location: bool) -> Message {
+/// anything on `offer`, the location component and its messages.
+pub fn information(identity: &Identity, bluetooth: [u8; 6], offer: Offer) -> Message {
     let ids = |ids: &[&[u16]]| -> Vec<u8> {
         ids.iter()
             .flat_map(|ids| ids.iter())
             .flat_map(|id| id.to_be_bytes())
             .collect()
     };
-    let (sent, received): (&[u16], &[u16]) = if location {
+    let (sent, received): (&[u16], &[u16]) = if offer.any() {
         (&LOCATION_SENT, &LOCATION_RECEIVED)
     } else {
         (&[], &[])
@@ -132,16 +135,21 @@ pub fn information(identity: &Identity, bluetooth: [u8; 6], location: bool) -> M
             ],
         ),
     ];
-    if location {
-        parameters.push(Parameter::group(
-            LOCATION_INFORMATION_COMPONENT,
-            &[
-                Parameter::u16(COMPONENT_IDENTIFIER, LOCATION_COMPONENT),
-                Parameter::string(COMPONENT_NAME, &identity.name),
-                Parameter::flag(GLOBAL_POSITIONING_SYSTEM_FIX_DATA),
-                Parameter::flag(RECOMMENDED_MINIMUM_SPECIFIC_GPS_TRANSIT_DATA),
-            ],
-        ));
+    if offer.any() {
+        let mut location = vec![
+            Parameter::u16(COMPONENT_IDENTIFIER, LOCATION_COMPONENT),
+            Parameter::string(COMPONENT_NAME, &identity.name),
+        ];
+        if offer.fixes {
+            location.push(Parameter::flag(GLOBAL_POSITIONING_SYSTEM_FIX_DATA));
+            location.push(Parameter::flag(
+                RECOMMENDED_MINIMUM_SPECIFIC_GPS_TRANSIT_DATA,
+            ));
+        }
+        if offer.speed {
+            location.push(Parameter::flag(VEHICLE_SPEED_DATA));
+        }
+        parameters.push(Parameter::group(LOCATION_INFORMATION_COMPONENT, &location));
     }
     parameters.push(Parameter::group(
         WIRELESS_CARPLAY_TRANSPORT_COMPONENT,

@@ -43,6 +43,7 @@ const START_SUPPORTS_MUTUAL_AUTHENTICATION: u16 = 8;
 // StartLocationInformation's parameters: the sentence types asked for.
 const LOCATION_FIX_DATA: u16 = 1;
 const LOCATION_RECOMMENDED_MINIMUM: u16 = 2;
+const LOCATION_VEHICLE_SPEED: u16 = 4;
 // LocationInformation's parameter.
 const LOCATION_NMEA_SENTENCE: u16 = 0;
 
@@ -199,20 +200,20 @@ pub struct Controller<R> {
     /// The iPhone said wireless CarPlay is available while a session still
     /// ran at the receiver: it starts once that has ended.
     waiting: bool,
-    /// Identification offers the location: given at the start, as a
-    /// receiver is connected then; false once the iPhone refused it.
-    offers_location: bool,
+    /// What identification offers of the location: given at the start, as
+    /// the car can give it then; nothing once the iPhone refused it.
+    offer: location::Offer,
     /// The sentence types the iPhone asked for, while it wants them.
     location: Vec<&'static str>,
 }
 
 impl<R: Registers> Controller<R> {
-    /// With `location`, identification offers the car's position.
+    /// Identification offers the car's position as `offer` says.
     pub fn new(
         coprocessor: Coprocessor<R>,
         identity: Identity,
         bluetooth: [u8; 6],
-        location: bool,
+        offer: location::Offer,
     ) -> Self {
         Self {
             coprocessor,
@@ -220,7 +221,7 @@ impl<R: Registers> Controller<R> {
             bluetooth,
             starts: 0,
             waiting: false,
-            offers_location: location,
+            offer,
             location: Vec::new(),
         }
     }
@@ -268,7 +269,7 @@ impl<R: Registers> Controller<R> {
                 Some(identification::information(
                     &self.identity,
                     self.bluetooth,
-                    self.offers_location,
+                    self.offer,
                 )),
                 Note::IdentificationSent,
             ),
@@ -276,14 +277,14 @@ impl<R: Registers> Controller<R> {
             // As LIVI does: without the location, which the car can do
             // without, rather than no CarPlay.
             IDENTIFICATION_REJECTED
-                if self.offers_location && identification::refuses_location(message) =>
+                if self.offer.any() && identification::refuses_location(message) =>
             {
-                self.offers_location = false;
+                self.offer = location::Offer::default();
                 (
                     Some(identification::information(
                         &self.identity,
                         self.bluetooth,
-                        false,
+                        self.offer,
                     )),
                     Note::IdentificationResent(identification::rejected(message)),
                 )
@@ -296,6 +297,7 @@ impl<R: Registers> Controller<R> {
                 self.location = [
                     (LOCATION_FIX_DATA, "GGA"),
                     (LOCATION_RECOMMENDED_MINIMUM, "RMC"),
+                    (LOCATION_VEHICLE_SPEED, location::VEHICLE_SPEED),
                 ]
                 .into_iter()
                 .filter(|(asked, _)| message.parameter(*asked).is_some())

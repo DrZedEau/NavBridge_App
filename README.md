@@ -336,6 +336,12 @@ under 2 seconds old gives one, as without a fix or a receiver. The core logs
 `Android Auto uses the car's speed` when the phone takes it, then `Android
 Auto's speed comes from GNSS fixes` or `from the I-Bus` at each change.
 
+CarPlay gets it the same way: an iPhone connecting while the I-Bus is read is
+offered the car's speed, and gets the I-Bus's readings, at each snapshot, while
+no fix under 2 seconds old gives one; with a fix, the iPhone has the
+receiver's speed in its sentences. The core logs `CarPlay: the iPhone gets the
+I-Bus's speed` with the first one.
+
 The driving restrictions lift only while the car stands still with the
 handbrake on (see Keyboard). Standing still is the I-Bus's 0 km/h, not the
 fixes' speed, which wanders while the car stands. The cluster reports the

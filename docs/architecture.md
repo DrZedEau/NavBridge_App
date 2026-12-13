@@ -109,7 +109,10 @@ each one.
   GPSD for NMEA, which GPSD makes from the receiver's own protocol, with its
   time, and keeps the GGA and RMC sentences for the iPhones' iAP2 links
   (`carplay::location`). GPSD's NMEA lines do not name their device: the board
-  has one receiver at a time, so they are the selected receiver's.
+  has one receiver at a time, so they are the selected receiver's. The core's
+  I-Bus snapshots go there too: while no fix under 2 seconds old carries a
+  speed, as for Android Auto, each snapshot's speed becomes Apple's PASCD
+  sentence.
 - The service discovery's video channel names H.265 (codec 7, in its video
   configuration's field 10) when configured, and no codec for H.264. The
   phone's setup request names the codec it chose, H.264 by a phone without
@@ -419,11 +422,17 @@ over it with the coprocessor and answers the iPhone's
 RequestAccessoryWiFiConfigurationInformation with the hotspot's name,
 password, WPA2 and channel. As for Android Auto, if a GNSS receiver is
 connected when the iPhone connects, identification offers a location
-component, fix data (GGA) and the recommended minimum (RMC), as LIVI does; an
-iPhone that refuses it gets identification again without it. Once the iPhone
-sends StartLocationInformation, each GPSD sentence of the types it asked for
-goes as LocationInformation, until StopLocationInformation; the core logs `the
-iPhone asks for the car's position` and its first sentence. Once the iPhone's
+component, fix data (GGA) and the recommended minimum (RMC), as LIVI does,
+and if the I-Bus is read then, the vehicle speed data (its flag 20,
+StartLocationInformation's 4). That is Apple's PASCD sentence: the time in
+seconds, `C`, the gear (R in reverse, else D: the I-Bus tells no other), `0`,
+the number of samples, then each sample's offset in seconds and speed in m/s,
+as DiPlay-MG4 sends it, copied from a CarPlay head unit; Apple does not
+publish it. An iPhone that refuses the location gets identification again
+without it. Once the iPhone sends StartLocationInformation, each sentence of
+the types it asked for goes as LocationInformation, until
+StopLocationInformation; the core logs `the iPhone asks for the car's
+position` and its first sentence, and the first I-Bus speed. Once the iPhone's
 CarPlayAvailability says wireless CarPlay is available, CarPlayStartSession
 sends it to the car's receiver: the
 hotspot's network, its IPv6 link-local address (the hotspot profile has

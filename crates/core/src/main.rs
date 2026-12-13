@@ -25,6 +25,7 @@ use services::audio::Input;
 use services::bluetooth::BluetoothService;
 use services::camera::{CameraConfig, CameraService};
 use services::carplay::audio::Devices;
+use services::carplay::location::Location;
 use services::carplay::Accessory;
 use services::gnss::GnssService;
 use services::ibus::IbusService;
@@ -112,8 +113,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Android Auto's as fixes, an iPhone as the receiver's NMEA sentences.
     let to_projection = projection.gnss_input();
     let location = carplay.as_ref().map(|carplay| carplay.location.clone());
+    let to_carplay = location.clone();
     let gnss = GnssService::start(location.is_some(), move |update| {
-        if let Some(location) = &location {
+        if let Some(location) = &to_carplay {
             location.update(&update);
         }
         to_projection(update)
@@ -148,6 +150,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         call_volume: Unsaved::default(),
         car_clock: config.ibus.enabled && config.ibus.set_car_clock,
         powering_off: false,
+        location,
     };
     core.camera = core.start_camera(saved.reverse_view);
 
@@ -270,6 +273,9 @@ struct Core {
     car_clock: bool,
     /// The ignition is off: the Pi is shutting down.
     powering_off: bool,
+    /// The car's position for CarPlay's iPhones, with CarPlay on: it takes
+    /// the I-Bus's speed too.
+    location: Option<Location>,
 }
 
 impl Core {
@@ -329,6 +335,9 @@ impl Core {
             .update(wireless.enabled, wireless.hotspot, session);
         let vehicle = self.ibus.snapshot();
         self.projection.set_vehicle(&vehicle);
+        if let Some(location) = &self.location {
+            location.set_vehicle(&vehicle);
+        }
         // A change of gear makes a snapshot at once, so the camera starts
         // within a picture or two.
         if let Some(camera) = &self.camera {

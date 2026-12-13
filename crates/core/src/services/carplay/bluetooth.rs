@@ -17,6 +17,7 @@ use super::iap2::control::Reassembler;
 use super::iap2::delivery::{Event, Link};
 use super::iap2::link::Synchronization;
 use super::iap2::CONTROL_SESSION;
+use super::location;
 use super::mfi::{Coprocessor, I2cRegisters};
 use super::Accessory;
 use tracing::{debug, info, warn};
@@ -40,12 +41,12 @@ pub fn serve(
         .and_then(|(registers, _)| Coprocessor::new(registers))
         .map_err(|e| format!("MFi coprocessor: {e}"))?;
     // As for Android Auto: the position is offered if a receiver is connected
-    // when the iPhone connects.
+    // when the iPhone connects, and the speed if the I-Bus is read then.
     let mut controller = Controller::new(
         coprocessor,
         accessory.identity.clone(),
         bluetooth,
-        accessory.location.receiver(),
+        accessory.location.offer(),
     );
     stream
         .set_read_timeout(Some(POLL))
@@ -56,6 +57,8 @@ pub fn serve(
     // The last sentence of the car's position looked at, and how many went
     // since the iPhone last asked for them.
     let (mut seen, mut sent) = (accessory.location.latest(), 0u64);
+    // Whether the I-Bus's speed went to the iPhone since it last asked.
+    let mut ibus_speed = false;
     loop {
         let output = link.output();
         if !output.is_empty() {
@@ -105,6 +108,7 @@ pub fn serve(
                                 info!(%phone, sentences = sent, "CarPlay: the car's position went to the iPhone");
                             }
                             sent = 0;
+                            ibus_speed = false;
                         }
                         log(phone, note);
                         if let Some(reply) = reply {
@@ -127,6 +131,10 @@ pub fn serve(
                 if let Some(message) = controller.location(&sentence) {
                     if sent == 0 {
                         info!(%phone, %sentence, "CarPlay: the iPhone gets the car's position");
+                    }
+                    if !ibus_speed && location::kind(&sentence) == Some(location::VEHICLE_SPEED) {
+                        ibus_speed = true;
+                        info!(%phone, %sentence, "CarPlay: the iPhone gets the I-Bus's speed, without the receiver's");
                     }
                     sent += 1;
                     link.send(CONTROL_SESSION, message.encode(), now);

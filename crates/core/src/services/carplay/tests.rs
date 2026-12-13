@@ -12,6 +12,7 @@ use super::iap2::identification::*;
 use super::iap2::link::*;
 use super::iap2::{CONTROL_SESSION, EXTERNAL_ACCESSORY_SESSION, FILE_TRANSFER_SESSION};
 use super::keys::LongTermKey;
+use super::location::Offer;
 use super::mfi::*;
 use super::receiver::{read_request, Announcement};
 use super::usb::*;
@@ -635,7 +636,11 @@ fn identity() -> Identity {
 #[test]
 fn identification_names_the_car_and_its_wireless_transports() {
     let bluetooth = [0x2C, 0xCF, 0x67, 0xE1, 0x98, 0x4D];
-    let message = Message::decode(&information(&identity(), bluetooth, true).encode()).unwrap();
+    let both = Offer {
+        fixes: true,
+        speed: true,
+    };
+    let message = Message::decode(&information(&identity(), bluetooth, both).encode()).unwrap();
     assert_eq!(message.id, IDENTIFICATION_INFORMATION);
     assert_eq!(
         message.parameter(NAME).and_then(Parameter::text),
@@ -675,8 +680,8 @@ fn identification_names_the_car_and_its_wireless_transports() {
         [&RECEIVED[..], &LOCATION_RECEIVED].concat()
     );
     let members = |id: u16| message.parameter(id).unwrap().members().unwrap();
-    // The car's position, as LIVI offers it: fix data and the recommended
-    // minimum, before the wireless CarPlay transport.
+    // The car's position, before the wireless CarPlay transport: fix data
+    // and the recommended minimum, as LIVI offers them, and the car's speed.
     let location: Vec<_> = members(LOCATION_INFORMATION_COMPONENT)
         .iter()
         .map(|p| (p.id, p.data.clone()))
@@ -687,9 +692,25 @@ fn identification_names_the_car_and_its_wireless_transports() {
             (0, LOCATION_COMPONENT.to_be_bytes().to_vec()),
             (1, b"NavBridge-984B\0".to_vec()),
             (17, vec![]),
-            (18, vec![])
+            (18, vec![]),
+            (20, vec![])
         ]
     );
+    // The I-Bus without a receiver: the speed only.
+    let speed = Offer {
+        fixes: false,
+        speed: true,
+    };
+    let speed = Message::decode(&information(&identity(), bluetooth, speed).encode()).unwrap();
+    let flags: Vec<u16> = speed
+        .parameter(LOCATION_INFORMATION_COMPONENT)
+        .unwrap()
+        .members()
+        .unwrap()
+        .iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(flags, [0, 1, 20]);
     let order: Vec<u16> = message.parameters.iter().map(|p| p.id).collect();
     assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
     let bluetooth_component = members(BLUETOOTH_TRANSPORT_COMPONENT);
@@ -705,7 +726,8 @@ fn identification_names_the_car_and_its_wireless_transports() {
     assert_eq!(wireless, [(0, 2), (1, 17), (2, 0), (4, 0)]);
 
     // Without the location: neither its component nor its messages.
-    let without = Message::decode(&information(&identity(), bluetooth, false).encode()).unwrap();
+    let without =
+        Message::decode(&information(&identity(), bluetooth, Offer::default()).encode()).unwrap();
     assert!(without.parameter(LOCATION_INFORMATION_COMPONENT).is_none());
     let ids = |id: u16| without.parameter(id).unwrap().data.clone();
     assert_eq!(ids(MESSAGES_SENT_BY_ACCESSORY).len(), SENT.len() * 2);
@@ -715,7 +737,11 @@ fn identification_names_the_car_and_its_wireless_transports() {
 #[test]
 fn a_refused_location_is_left_out_of_the_identification_sent_again() {
     let chip = Coprocessor::new(FakeChip::new(b"certificate")).unwrap();
-    let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6], true);
+    let offer = Offer {
+        fixes: true,
+        speed: true,
+    };
+    let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6], offer);
     let down = FakeHotspot::down();
     let mut handle = |id: u16, parameters: Vec<Parameter>| {
         controller
@@ -760,11 +786,16 @@ fn a_refused_location_is_left_out_of_the_identification_sent_again() {
 #[test]
 fn the_iphone_gets_the_sentences_it_asks_for() {
     let chip = Coprocessor::new(FakeChip::new(b"certificate")).unwrap();
-    let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6], true);
+    let offer = Offer {
+        fixes: true,
+        speed: true,
+    };
+    let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6], offer);
     let up = FakeHotspot::up();
     let gga = "$GPGGA,123519.00,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*69";
     let rmc = "$GNRMC,123519.00,A,4807.038,N,01131.000,E,022.4,084.4,230326,,,A*45";
     let gsv = "$GPGSV,1,1,00,1*64";
+    let speed = "$PASCD,17877.092,C,P,0,2,0.00,0.000,0.16,0.000*54";
     // Not asked for: nothing goes.
     assert!(!controller.wants_location());
     assert_eq!(controller.location(gga), None);
@@ -785,12 +816,16 @@ fn the_iphone_gets_the_sentences_it_asks_for() {
     assert_eq!(sent.parameter(0).and_then(Parameter::text), Some(gga));
     assert_eq!(Message::decode(&sent.encode()).unwrap(), sent);
     assert_eq!(controller.location(rmc), None);
-    // Both, whatever the talker; the satellites in view are not offered.
+    assert_eq!(controller.location(speed), None);
+    // Both, whatever the talker, and the car's speed; the satellites in view
+    // are not offered.
     assert_eq!(
         controller.handle(&start(&[1, 2, 3, 4]), &up).unwrap(),
-        (None, Note::LocationStarted(vec!["GGA", "RMC"]))
+        (None, Note::LocationStarted(vec!["GGA", "RMC", "PASCD"]))
     );
     assert!(controller.location(rmc).is_some());
+    let sent = controller.location(speed).unwrap();
+    assert_eq!(sent.parameter(0).and_then(Parameter::text), Some(speed));
     assert_eq!(controller.location(gsv), None);
     // Stopped.
     let stop = Message::new(STOP_LOCATION_INFORMATION, vec![]);
@@ -811,6 +846,8 @@ fn the_receivers_sentences_are_kept_for_the_links() {
     assert_eq!(kind("$GNRMC,1*00"), Some("RMC"));
     assert_eq!(kind("$GPGSV,1*00"), None);
     assert_eq!(kind("GPGGA"), None);
+    assert_eq!(kind("$PASCD,1.000,C,D,0,1,0.00,0.000*00"), Some("PASCD"));
+    assert_eq!(kind("$PGRMZ,1*00"), None);
     let location = Location::default();
     assert_eq!(location.since(0), (vec![], 0));
     // Only the types offered.
@@ -840,19 +877,100 @@ fn the_receivers_sentences_are_kept_for_the_links() {
     // The GNSS service's updates: whether a receiver is connected, which
     // decides whether an iPhone connecting is offered the position, and its
     // sentences.
-    assert!(!location.receiver());
+    assert_eq!(location.offer(), Offer::default());
     location.update(&GnssUpdate::Receiver(true));
-    assert!(location.receiver());
+    assert!(location.offer().fixes);
     location.update(&GnssUpdate::Nmea("$GNGGA,4*00".into()));
     assert_eq!(location.since(103), (vec!["$GNGGA,4*00".to_string()], 104));
     location.update(&GnssUpdate::Receiver(false));
-    assert!(!location.receiver());
+    assert!(!location.offer().fixes);
+}
+
+#[test]
+fn the_iphone_gets_the_ibus_speed_while_no_fresh_fix_carries_one() {
+    use crate::services::carplay::location::{vehicle_speed, Location};
+    use crate::services::gnss::{Fix, GnssUpdate};
+    use navbridge_common::VehicleSnapshot;
+
+    // Apple's sentence, as a CarPlay head unit sends it.
+    assert_eq!(
+        vehicle_speed(17877.092, 'P', &[(0.0, 0.0), (0.16, 0.0)]),
+        "$PASCD,17877.092,C,P,0,2,0.00,0.000,0.16,0.000*54"
+    );
+    let location = Location::default();
+    let start = Instant::now();
+    let at = |seconds: f64| start + Duration::from_secs_f64(seconds);
+    let car = |kmh: Option<u16>, reverse: bool| VehicleSnapshot {
+        interface: true,
+        speed_kmh: kmh,
+        reverse: Some(reverse),
+        ..Default::default()
+    };
+    let fix = |speed: Option<f64>| {
+        GnssUpdate::Fix(Fix {
+            latitude: 48.1173,
+            longitude: 11.516_667,
+            accuracy: None,
+            altitude: None,
+            speed,
+            bearing: None,
+        })
+    };
+    // The new sentences' gear, sample count, offset and speed in m/s; their
+    // time is the feed's own.
+    let mut seen = 0;
+    let mut new = || {
+        let (sentences, latest) = location.since(seen);
+        seen = latest;
+        sentences
+            .iter()
+            .map(|sentence| {
+                let fields: Vec<&str> = sentence.split(['*', ',']).collect();
+                assert_eq!((fields[0], fields[2], fields[4]), ("$PASCD", "C", "0"));
+                fields[3..8]
+                    .iter()
+                    .filter(|field| **field != "0")
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // The I-Bus not read: nothing offered, nothing sent.
+    location.set_vehicle_at(
+        &VehicleSnapshot {
+            speed_kmh: Some(50),
+            ..Default::default()
+        },
+        at(0.5),
+    );
+    assert!(!location.offer().speed);
+    assert!(new().is_empty());
+    // Read, without a receiver: offered, and each snapshot's speed goes.
+    location.set_vehicle_at(&car(Some(50), false), at(1.0));
+    assert!(location.offer().speed);
+    assert_eq!(new(), ["D,1,0.00,13.889"]);
+    // A fix with a speed: the receiver's speed stands for the car's while it
+    // is under 2 seconds old.
+    location.update_at(&fix(Some(13.0)), at(2.0));
+    location.set_vehicle_at(&car(Some(50), false), at(3.5));
+    assert!(new().is_empty());
+    location.set_vehicle_at(&car(Some(50), false), at(4.0));
+    assert_eq!(new(), ["D,1,0.00,13.889"]);
+    // A fix without one does not.
+    location.update_at(&fix(None), at(4.5));
+    location.set_vehicle_at(&car(Some(4), true), at(5.0));
+    assert_eq!(new(), ["R,1,0.00,1.111"], "in reverse");
+    // The speed unknown: nothing goes.
+    location.set_vehicle_at(&car(None, false), at(5.5));
+    assert!(new().is_empty());
 }
 
 #[test]
 fn the_accessory_authenticates_identifies_and_gives_the_hotspot() {
     let chip = Coprocessor::new(FakeChip::new(b"certificate")).unwrap();
-    let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6], false);
+    let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6], Offer::default());
     let down = FakeHotspot::down();
     let mut handle = |id: u16, parameters: Vec<Parameter>| {
         controller
@@ -876,8 +994,8 @@ fn the_accessory_authenticates_identifies_and_gives_the_hotspot() {
     assert_eq!(note, Note::IdentificationSent);
     let reply = reply.unwrap();
     assert_eq!(reply.id, IDENTIFICATION_INFORMATION);
-    // No receiver when the iPhone connected: no position, as for Android
-    // Auto.
+    // Neither a receiver nor the I-Bus when the iPhone connected: no
+    // position, as for Android Auto.
     assert!(reply.parameter(LOCATION_INFORMATION_COMPONENT).is_none());
     assert_eq!(
         handle(
@@ -995,7 +1113,7 @@ fn start_session() -> StartSession {
 #[test]
 fn wireless_availability_sends_the_iphone_to_the_receiver_each_time_it_has_no_session() {
     let chip = Coprocessor::new(FakeChip::new(b"certificate")).unwrap();
-    let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6], false);
+    let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6], Offer::default());
     // As an iPhone sends it: wired, then wireless, each available or not,
     // with the transport's identifier.
     let availability = |wireless: u8| {
