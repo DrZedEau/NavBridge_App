@@ -2371,8 +2371,8 @@ mod input_and_connections {
             (NavigationKey::Back, [KNOB_BACK, 0, 0, 0]),
             (NavigationKey::Left, [0, 0, 0, 0xFF]),
             (NavigationKey::Right, [0, 0, 0, 1]),
-            (NavigationKey::Up, [0, 0, 0xFF, 0]),
-            (NavigationKey::Down, [0, 0, 1, 0]),
+            (NavigationKey::Up, [0, 0, 0x81, 0]),
+            (NavigationKey::Down, [0, 0, 0x7F, 0]),
         ] {
             // Tapped on press, the knob then at rest; nothing on release.
             assert_eq!(
@@ -2398,6 +2398,12 @@ mod input_and_connections {
         let back = at(&[0x0A, 0x24, 0x02]).unwrap();
         assert!(select < home && home < back);
         assert_eq!((KNOB_SELECT, KNOB_HOME, KNOB_BACK), (1, 2, 4));
+        // X and Y a pointer's, from -127 to 127: from -1 to 1, an iPhone
+        // moved the focus for a turn only at the next report.
+        let pointer = at(&[
+            0x09, 0x01, 0xA1, 0x00, 0x09, 0x30, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7F,
+        ]);
+        assert!(back < pointer.unwrap());
         // The media keys: the key, then none.
         for (action, key) in [
             (PhoneAction::PlayPause, MEDIA_PLAY_PAUSE),

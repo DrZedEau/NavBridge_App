@@ -75,12 +75,13 @@ pub const TELEPHONY_UID: u32 = 0x4e42_0004;
 /// Fingers the touch screen reports at once.
 pub const TOUCH_CONTACTS: usize = 2;
 
-/// A knob: select (button 1), home and back (AC Home, AC Back: an iPhone
-/// takes any other button for select), five bits of padding, then X and Y,
-/// a nudge each (-1, 0 or 1), and the wheel's steps, each a signed byte: a
-/// report of four bytes.
+/// A knob, as LIVI's: select (button 1), home and back (AC Home, AC Back: an
+/// iPhone takes any other button for select), five bits of padding, then a
+/// pointer's X and Y, a nudge each (-127 to 127), and the wheel's steps, each
+/// a signed byte: a report of four bytes. With X and Y from -1 to 1 and no
+/// pointer, an iPhone moved the focus for a turn only at the next report.
 #[rustfmt::skip]
-pub const KNOB_DESCRIPTOR: [u8; 65] = [
+pub const KNOB_DESCRIPTOR: [u8; 70] = [
     0x05, 0x01, // Usage Page (Generic Desktop)
     0x09, 0x08, // Usage (Multi-axis Controller)
     0xA1, 0x01, // Collection (Application)
@@ -96,20 +97,23 @@ pub const KNOB_DESCRIPTOR: [u8; 65] = [
     0x0A, 0x24, 0x02, //   Usage (AC Back)
     0x95, 0x02, //   Report Count (2)
     0x81, 0x02, //   Input (Data, Variable, Absolute)
-    0x75, 0x05, //   Report Size (5)
-    0x95, 0x01, //   Report Count (1)
-    0x81, 0x03, //   Input (Constant)
+    0x95, 0x05, //   Report Count (5)
+    0x81, 0x01, //   Input (Constant)
     0x05, 0x01, //   Usage Page (Generic Desktop)
-    0x09, 0x30, //   Usage (X)
-    0x09, 0x31, //   Usage (Y)
-    0x15, 0xFF, //   Logical Minimum (-1)
-    0x25, 0x01, //   Logical Maximum (1)
-    0x75, 0x08, //   Report Size (8)
-    0x95, 0x02, //   Report Count (2)
-    0x81, 0x02, //   Input (Data, Variable, Absolute)
+    0x09, 0x01, //   Usage (Pointer)
+    0xA1, 0x00, //   Collection (Physical)
+    0x09, 0x30, //     Usage (X)
+    0x09, 0x31, //     Usage (Y)
+    0x15, 0x81, //     Logical Minimum (-127)
+    0x25, 0x7F, //     Logical Maximum (127)
+    0x75, 0x08, //     Report Size (8)
+    0x95, 0x02, //     Report Count (2)
+    0x81, 0x02, //     Input (Data, Variable, Absolute)
+    0xC0, //   End Collection
     0x09, 0x38, //   Usage (Wheel)
     0x15, 0x81, //   Logical Minimum (-127)
     0x25, 0x7F, //   Logical Maximum (127)
+    0x75, 0x08, //   Report Size (8)
     0x95, 0x01, //   Report Count (1)
     0x81, 0x06, //   Input (Data, Variable, Relative)
     0xC0, // End Collection

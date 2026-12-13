@@ -39,6 +39,8 @@ use tracing::{debug, info, warn};
 pub const KNOB_SELECT: u8 = 1;
 pub const KNOB_HOME: u8 = 1 << 1;
 pub const KNOB_BACK: u8 = 1 << 2;
+/// A nudge: the axis at its end, as LIVI's.
+pub const KNOB_NUDGE: i8 = 127;
 
 /// The media keys, by their place in the media device's list.
 pub const MEDIA_PLAY_PAUSE: u8 = 1;
@@ -96,8 +98,8 @@ pub fn reports(input: LentInput, margin: u32) -> Vec<(u32, Vec<u8>)> {
             NavigationKey::Back => knob(KNOB_BACK, 0, 0, 0),
             NavigationKey::Left => knob(0, 0, 0, -1),
             NavigationKey::Right => knob(0, 0, 0, 1),
-            NavigationKey::Up => knob(0, 0, -1, 0),
-            NavigationKey::Down => knob(0, 0, 1, 0),
+            NavigationKey::Up => knob(0, 0, -KNOB_NUDGE, 0),
+            NavigationKey::Down => knob(0, 0, KNOB_NUDGE, 0),
         }),
         LentInput::Key(_, false) => Vec::new(),
         LentInput::Phone(PhoneAction::PhoneHome) => tap(knob(KNOB_HOME, 0, 0, 0)),

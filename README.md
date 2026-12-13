@@ -555,17 +555,20 @@ launcher, the dashboard, Google Maps and Spotify, then taken out of NavBridge;
 The same, with an iPhone on wireless CarPlay, Spotify, Google Maps and Apple
 Maps, on 13 December 2026. The knob first had home and back as its buttons 2
 and 3, which the iPhone took for select, and up and down as relative steps,
-which it ignored: they are now AC Home, AC Back and nudges, as below. Touches
+which it ignored: they are now AC Home, AC Back and nudges, as below. With
+nudges from −1 to 1, the iPhone moved the focus for a turn only at the next
+key, so a press opened the item after the one highlighted: the knob now has
+LIVI's form, its nudges from −127 to 127 in a pointer. Touches
 on the picture worked throughout. The Car tile among CarPlay's apps, which
 gives the car its own screen, has a car icon NavBridge draws: without one,
 the iPhone drew a blank tile that the knob passed by.
 
 | Command | What the core sends | What the iPhone does |
 | --- | --- | --- |
-| `up`, `down` | The knob's Y nudge, −1 or +1 | The focus moves to the item above or below |
+| `up`, `down` | The knob's Y nudge, −127 or +127 | The focus moves to the item above or below |
 | `left`, `right` | The knob's wheel, −1 or +1 | The focus moves to the previous or next item |
 | `select` | The knob's button 1 | Presses the focused item |
-| `back` | The knob's AC Back | Back a screen; from an app's first screen, CarPlay's apps; from CarPlay's dashboard or apps, the car's own screen, as the Car tile |
+| `back` | The knob's AC Back | Back a screen; from an app's first screen, CarPlay's apps; from its apps, its dashboard; from its dashboard, the car's own screen, as the Car tile |
 | `home`, `phone_home` | The knob's AC Home | CarPlay's dashboard; again, its apps, and so on |
 | `open_maps` | requestUI `maps:` | The navigation app (Google Maps here) |
 | `open_media` | requestUI `nowplaying:` | The playing app's now-playing screen |
