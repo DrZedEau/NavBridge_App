@@ -156,9 +156,9 @@ With the phone's screen showing, the car's buttons control it:
 | Steering wheel **R/T** | Answer a call |
 
 To go back to the factory navigation, use the **Telephone** button, or the
-phone's own exit: Android Auto's **Exit**, or CarPlay's icon with the car
-maker's logo, or Preset 2 (Back) on CarPlay's home screen. The phone keeps
-running in the background. The **Telephone** button, or the menu's
+phone's own exit: Android Auto's **Exit**, or CarPlay's **Car** tile (the
+last of its apps), or Preset 2 (Back) on CarPlay's home screen. The phone
+keeps running in the background. The **Telephone** button, or the menu's
 **AA - CarPlay**, brings it back.
 
 `[ibus.buttons]` in core.toml can give the buttons other actions (see

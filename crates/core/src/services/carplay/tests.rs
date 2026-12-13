@@ -2534,6 +2534,42 @@ mod input_and_connections {
     }
 
     #[test]
+    fn the_cars_tile_has_its_icons() {
+        use crate::services::carplay::receiver::Announcement;
+        use crate::services::carplay::session::{info, CAR_ICONS, CAR_ICON_LABEL};
+
+        let car = Announcement {
+            name: "NavBridge-984B".into(),
+            interface: "wlan0".into(),
+            device_id: "88:A2:9E:53:85:17".into(),
+            public_key: "ab".repeat(32),
+            pairing_id: "6F1E0C2A-0000-4000-8000-000000000000".into(),
+            bluetooth: None,
+        };
+        let info = bplist::decode(&bplist::encode(&info(&car, 0))).unwrap();
+        assert_eq!(info.get("oemIconVisible"), Some(&Value::Bool(true)));
+        assert_eq!(
+            info.get("oemIconLabel").and_then(Value::text),
+            Some(CAR_ICON_LABEL)
+        );
+        let icons = info.get("oemIcons").and_then(Value::array).unwrap();
+        assert_eq!(icons.len(), CAR_ICONS.len());
+        for (icon, &(size, png)) in icons.iter().zip(&CAR_ICONS) {
+            // Each a square PNG of the size it is said to be (its IHDR).
+            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+            let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+            assert_eq!((side(16), side(20)), (size, size));
+            let number = |key| icon.get(key).and_then(Value::integer);
+            assert_eq!(
+                (number("widthPixels"), number("heightPixels")),
+                (Some(size.into()), Some(size.into()))
+            );
+            assert_eq!(icon.get("imageData"), Some(&Value::Data(png.to_vec())));
+            assert_eq!(icon.get("prerendered"), Some(&Value::Bool(true)));
+        }
+    }
+
+    #[test]
     fn touches_are_the_touch_screens_reports() {
         // Six bytes a finger: its index, touching, X and Y little-endian.
         let down = reports(LentInput::Touch(TouchKind::Down, 0x123, 0x45), 0);

@@ -153,6 +153,16 @@ pub const TELEPHONY_DESCRIPTOR: [u8; 27] = [
     0xC0, // End Collection
 ];
 
+/// The car's tile among CarPlay's apps, which gives the car its own screen:
+/// a car at 120, 180 and 256 pixels, as LIVI gives its icon. Without one,
+/// the iPhone draws a blank tile that the knob passes by.
+pub const CAR_ICONS: [(u32, &[u8]); 3] = [
+    (120, include_bytes!("car-icon-120.png")),
+    (180, include_bytes!("car-icon-180.png")),
+    (256, include_bytes!("car-icon-256.png")),
+];
+pub const CAR_ICON_LABEL: &str = "Car";
+
 // Audio formats, a bit each, as /info's audioFormats and SETUP's audioFormat
 // name them (LIVI's table). 16-bit PCM at 8, 16, 24 and 32 kHz, mono and
 // stereo; the same, mono only; then 48 kHz.
@@ -563,9 +573,9 @@ pub fn auth_setup<R: Registers>(
     Ok(answer)
 }
 
-/// GET /info's answer for `car`, with LIVI's keys: the car, its screen and
-/// input devices, the audio it takes, and what CarPlay may ask of the
-/// screen and audio (modes). The iPhone leaves `margin` columns of its
+/// GET /info's answer for `car`, with LIVI's keys: the car and its tile,
+/// its screen and input devices, the audio it takes, and what CarPlay may
+/// ask of the screen and audio (modes). The iPhone leaves `margin` columns of its
 /// screen black, half on each side, as Android Auto's margins: 160 on a 4:3
 /// panel, so that it draws in the middle 640x480.
 pub fn info(car: &Announcement, margin: u32) -> Value {
@@ -579,6 +589,9 @@ pub fn info(car: &Announcement, margin: u32) -> Value {
         ("deviceID", car.device_id.as_str().into()),
         ("nightMode", false.into()),
         ("rightHandDrive", false.into()),
+        ("oemIconVisible", true.into()),
+        ("oemIconLabel", CAR_ICON_LABEL.into()),
+        ("oemIcons", car_icons()),
         ("modes", modes()),
         ("audioLatencies", audio_latencies()),
         ("audioFormats", audio_formats()),
@@ -610,6 +623,22 @@ pub fn info(car: &Announcement, margin: u32) -> Value {
         entries.push(("bluetoothIDs", vec![bluetooth.as_str().into()].into()));
     }
     dict(entries)
+}
+
+/// The car's tile's icons, drawn as they are.
+fn car_icons() -> Value {
+    CAR_ICONS
+        .iter()
+        .map(|&(size, png)| {
+            dict([
+                ("imageData", Value::Data(png.to_vec())),
+                ("widthPixels", size.into()),
+                ("heightPixels", size.into()),
+                ("prerendered", true.into()),
+            ])
+        })
+        .collect::<Vec<_>>()
+        .into()
 }
 
 /// The screen (resource 1) and audio (2), which CarPlay and the car take

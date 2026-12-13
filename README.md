@@ -485,8 +485,8 @@ gets nothing. Its firmware types no keys, so a USB keyboard acts alongside the
 car's buttons without any of them acting twice.
 
 The phone's own way back to the car's screen, Android Auto's exit or
-CarPlay's button with the car maker's logo, switches to the navigation's
-picture: the core logs `the phone asks for the car's own screen` and sends
+CarPlay's Car tile (or back on CarPlay's home screen), switches to the
+navigation's picture: the core logs `the phone asks for the car's own screen` and sends
 the board `RGB NAV`, whatever `auto_switch` says. The phone keeps running:
 Android Auto gets its screen back at once and restarts its launcher, and
 CarPlay keeps its own, so the telephone button or the CD changer menu's AA -
@@ -551,14 +551,16 @@ The same, with an iPhone on wireless CarPlay, Spotify, Google Maps and Apple
 Maps, on 13 December 2026. The knob first had home and back as its buttons 2
 and 3, which the iPhone took for select, and up and down as relative steps,
 which it ignored: they are now AC Home, AC Back and nudges, as below. Touches
-on the picture worked throughout.
+on the picture worked throughout. The Car tile among CarPlay's apps, which
+gives the car its own screen, has a car icon NavBridge draws: without one,
+the iPhone drew a blank tile that the knob passed by.
 
 | Command | What the core sends | What the iPhone does |
 | --- | --- | --- |
 | `up`, `down` | The knob's Y nudge, −1 or +1 | The focus moves to the item above or below |
 | `left`, `right` | The knob's wheel, −1 or +1 | The focus moves to the previous or next item |
 | `select` | The knob's button 1 | Presses the focused item |
-| `back` | The knob's AC Back | Back a screen; from an app's first screen, CarPlay's apps; from CarPlay's dashboard or apps, the car's own screen, as CarPlay's car-maker icon |
+| `back` | The knob's AC Back | Back a screen; from an app's first screen, CarPlay's apps; from CarPlay's dashboard or apps, the car's own screen, as the Car tile |
 | `home`, `phone_home` | The knob's AC Home | CarPlay's dashboard; again, its apps, and so on |
 | `open_maps` | requestUI `maps:` | The navigation app (Google Maps here) |
 | `open_media` | requestUI `nowplaying:` | The playing app's now-playing screen |
