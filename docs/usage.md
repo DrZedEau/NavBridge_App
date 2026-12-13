@@ -213,6 +213,17 @@ navigation on the screen, press the **Telephone** button to see the page.
   restrictions: the keyboard, long lists and settings work. Moving, or with the
   handbrake off, they come back.
 
+## The car's clock
+
+Each time NavBridge starts, it sets the car's clock and date to the Pi's, once
+the Pi has the exact time: from the GPS receiver once it has a fix, or from the
+network when the Pi has one. The car's clock changes at the next full minute,
+and again at the next start, after a change to or from summer time for
+example. The clock shows the Pi's local time, so set the Pi's time zone once,
+for example `sudo timedatectl set-timezone Europe/Paris`. To leave the car's
+clock alone, set `set_car_clock = false` under `[ibus]` in
+`/opt/navbridge/config/core.toml`.
+
 ## A car with its own CD changer
 
 With a real CD changer, the radio's CD mode plays that one, so the board's menu
