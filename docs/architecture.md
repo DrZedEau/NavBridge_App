@@ -62,7 +62,8 @@ temporary directory in tmpfs instead.
   from the phone's host UI request until its AA - CarPlay, for which the core
   does not switch the picture. Its choices go to the core as `choose` commands,
   applied as the CD changer menu's, and `list_phones` as its phones' page opens.
-- The core sends geometry in its hello, projection lifecycle and I-Bus input
+- The core sends geometry in its hello (and again at once when the menu
+  chooses another shape), projection lifecycle and I-Bus input
   events, and snapshots at startup, on request, on vehicle changes and periodically.
   Reverse gear and the configured reverse view determine display priority. The
   shared projection frame file supplies the picture once a session is streaming.
@@ -96,6 +97,18 @@ each one.
   phone's head unit server (Android Auto developer settings, through
   `adb forward`) when `head_unit_server` is set. USB comes first, then the
   hotspot, then the head unit server; one phone at a time.
+- One phone has the projection and its sound, Android or iPhone: the last
+  that connected (`android_auto::turns`, kept in the projection's state). A
+  CarPlay session that starts at the receiver while Android Auto runs asks it
+  to end (ByeBye) and waits up to 3 s for it, and that Android phone (its
+  hotspot address, or USB) is turned away while CarPlay runs. An Android
+  phone that connects while CarPlay runs ends the receiver's connections and
+  waits for CarPlay's view to come back; the iPhones whose iAP2 link was open
+  then are held: their CarPlayAvailability waits, logged as `took the
+  projection`, until Android Auto ends. A link that opens later is not held,
+  so that iPhone takes the projection back. A phone that waits goes on
+  waiting 10 s after the other's session ends, for one that starts again, as
+  a new UI shape asks.
 - The session exchanges versions, runs TLS 1.2 (the phone's certificate chain is
   checked against the Google Automotive Link CA), answers service discovery and
   opens the input, sensor (night mode, parking brake and driving status;

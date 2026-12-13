@@ -224,6 +224,10 @@ fn log(phone: &str, note: Note) {
             %phone,
             "CarPlay: the iPhone asks for a session while one still runs at the receiver; it starts once that ends"
         ),
+        Note::SessionHeld => info!(
+            %phone,
+            "CarPlay: an Android phone took the projection; the iPhone's session starts once it leaves"
+        ),
         Note::Other(message) => info!(%phone, %message, "CarPlay: message from the iPhone"),
     }
 }

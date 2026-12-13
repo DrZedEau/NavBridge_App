@@ -38,7 +38,9 @@ changes starts that session again, to get the margins. On the 400x240 panel, 4:3
 draws the layout on the left, with black on the right. CarPlay's iPhone is
 told the same: it draws in a view area, the 640x480 between the margins, and
 touches land there. Its session, if it started with another shape, ends for
-the iPhone to start it again.
+the iPhone to start it again. A shape chosen in the menu (`FORMAT`, or the
+NavBridge page's **Display**) applies at once: the running UI lays itself out
+in it, and the phone's session starts again with its margins.
 
 ## Architecture
 
@@ -535,7 +537,7 @@ sends `value=Next`, and the core picks the next of its own choices:
 
 Choosing NavBridge in the menu (`EVT MENU_OPEN`) switches the screen to the
 Pi's picture, and the core brings the phone's projection back to the front.
-`FORMAT` applies at the UI's next start.
+`FORMAT` applies at once, to the running UI and the phone's session.
 
 The NavBridge page's **Pair phone** opens Bluetooth pairing for 2 minutes, and
 shows the seconds left; a second press closes it (see

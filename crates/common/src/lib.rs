@@ -660,6 +660,12 @@ pub enum ServerEvent {
         /// without one, frontend.toml's.
         aspect_ratio: Option<AspectRatio>,
     },
+    /// The UI's shape, as the CD changer menu just chose it: the UI lays
+    /// itself out in it at once and says its new size, which starts the
+    /// phone's session again with the margins that shape needs.
+    AspectRatio {
+        aspect_ratio: AspectRatio,
+    },
     /// Boxed: a snapshot is far larger than the other events.
     Snapshot {
         snapshot: Box<AppSnapshot>,

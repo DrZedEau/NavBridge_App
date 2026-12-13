@@ -17,7 +17,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
-use crate::actions::{apply_snapshot, core_hello, handle_key_event, release_navigation};
+use crate::actions::{
+    apply_snapshot, core_aspect_ratio, core_hello, handle_key_event, release_navigation,
+};
 use crate::config::{KeyboardConfig, UiConfig};
 use crate::input::{KeyAction, KeyMap};
 use crate::ipc::IpcEvent;
@@ -186,6 +188,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             core_hello(&mut state, aspect_ratio, &commands);
                         }
+                    }
+                    IpcEvent::Server(ServerEvent::AspectRatio { aspect_ratio }) => {
+                        core_aspect_ratio(&mut state, aspect_ratio, &commands);
                     }
                     IpcEvent::Server(ServerEvent::Snapshot { snapshot }) => {
                         apply_snapshot(&mut state, *snapshot, &commands);

@@ -167,6 +167,20 @@ impl Receiver {
             sound,
             connections: Connections::default(),
         });
+        // An Android phone that takes the projection ends the iPhones'
+        // sessions.
+        if let Some(screen) = &context.screen {
+            let ending = Arc::downgrade(&context);
+            screen.when_taken_from_carplay(move || {
+                if let Some(context) = ending.upgrade() {
+                    let ended = context.connections.end();
+                    info!(
+                        connections = ended,
+                        "CarPlay: the receiver's connections ended, for an Android phone"
+                    );
+                }
+            });
+        }
         let accepting = context.clone();
         thread::Builder::new()
             .name("carplay-receiver".into())
@@ -337,6 +351,12 @@ fn follow_encrypted(
         warn!(%e, %peer, "CarPlay: the session waits for the iPhone however long it is silent");
     }
     let mut sealer = Sealer::new(keys.write);
+    // The last phone connected has the projection and the sound: an Android
+    // Auto session that runs ends first.
+    let _turn = context
+        .screen
+        .as_ref()
+        .map(|screen| screen.carplay_turn(phone));
     // As for Android Auto: on a 4:3 panel, the iPhone draws in the middle of
     // its screen, between margins.
     let margin = screen_margin(context.screen.as_ref());

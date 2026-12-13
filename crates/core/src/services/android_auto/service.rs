@@ -75,6 +75,7 @@ impl ProjectionService {
             speed: None,
             low_beam: None,
             failure: None,
+            turns: Default::default(),
         }));
         let (tx, commands) = mpsc::sync_channel(128);
         // One pending wakeup covers everything queued before the thread runs.
@@ -101,7 +102,9 @@ impl ProjectionService {
             frame_size: frame_size.clone(),
             hardware: config.projection.decoder == DecoderChoice::Auto,
             input: Arc::default(),
+            carplay_end: Arc::default(),
         };
+        let carplay_end = screen.carplay_end.clone();
         let worker = thread::spawn(move || {
             let setup = Setup {
                 config,
@@ -109,6 +112,7 @@ impl ProjectionService {
                 frame_path,
                 frame_size: video_size,
                 bluetooth,
+                carplay_end,
             };
             if let Err(e) = runner(setup, s.clone(), inbox, event_tx, end) {
                 error!(%e, "Android Auto stopped");

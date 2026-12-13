@@ -101,6 +101,14 @@ one to connect is used. If CarPlay's screen drops while the iPhone stays
 connected over Bluetooth, the iPhone asks again and CarPlay comes back by
 itself.
 
+One phone at a time has the screen and the sound: the last one to connect.
+An iPhone whose CarPlay starts while Android Auto runs takes over, and the
+Android phone waits until CarPlay ends. An Android phone that connects while
+CarPlay runs takes over, and the iPhone waits until Android Auto ends; it
+then comes back by itself. To switch to the iPhone that waits sooner, turn its
+Bluetooth off and on again. A phone whose screen starts again, as a new
+**Display** shape asks, keeps its turn.
+
 Wireless mode stays on from one drive to the next until you turn it off. While
 it is on, the Pi uses its Wi-Fi for the hotspot, so it is off your home
 network.
@@ -169,7 +177,7 @@ saved at once.
 | Page | Row | What it does |
 | --- | --- | --- |
 | Settings | Reverse | The screen in reverse: **PDC** (the parking sensors), **Camera** (the reverse camera), or **None** (the screen stays as it is) |
-| Settings | Display | **16:9** or **4:3**, the screen's shape, from the next drive |
+| Settings | Display | **16:9** or **4:3**, the screen's shape, at once: the phone's screen starts again in it |
 | Settings | Auto RGB | **On** switches the screen to NavBridge when it starts, from the next drive |
 | Settings | Body | The car drawn on the PDC page: E85, E86, E46, E38, E39, E83, or a body type (Compact, SUV, Coupe, Sedan) |
 | Audio | Speakers | NavBridge's volume, in steps of 10% |

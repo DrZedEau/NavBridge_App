@@ -1060,6 +1060,8 @@ struct FakeHotspot {
     session: Result<StartSession, String>,
     /// The receiver's connections.
     connected: usize,
+    /// An Android phone took the projection since the link opened.
+    held: bool,
 }
 
 impl FakeHotspot {
@@ -1068,6 +1070,7 @@ impl FakeHotspot {
             network: Err("not asked".into()),
             session: Err("not listening".into()),
             connected: 0,
+            held: false,
         }
     }
 
@@ -1077,6 +1080,7 @@ impl FakeHotspot {
             network: Ok(start.network.clone()),
             session: Ok(start),
             connected: 0,
+            held: false,
         }
     }
 }
@@ -1092,6 +1096,10 @@ impl Hotspot for FakeHotspot {
 
     fn connected(&self) -> usize {
         self.connected
+    }
+
+    fn held(&self) -> bool {
+        self.held
     }
 }
 
@@ -1216,6 +1224,20 @@ fn wireless_availability_sends_the_iphone_to_the_receiver_each_time_it_has_no_se
     assert!(not_started(
         controller.handle(&availability(0), &up).unwrap()
     ));
+    // An Android phone took the projection: the iPhone's session waits for
+    // it to leave, though no session runs at the receiver.
+    let held = FakeHotspot {
+        held: true,
+        ..FakeHotspot::up()
+    };
+    assert_eq!(
+        controller.handle(&availability(1), &held).unwrap(),
+        (None, Note::SessionHeld)
+    );
+    assert_eq!(controller.poll(&held), None);
+    let (reply, note) = controller.poll(&up).unwrap();
+    assert_eq!(reply.unwrap().id, CARPLAY_START_SESSION);
+    assert!(matches!(note, Note::SessionStarted { again: true, .. }));
 }
 
 #[test]

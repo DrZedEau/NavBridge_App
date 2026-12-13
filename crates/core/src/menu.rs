@@ -149,13 +149,13 @@ impl Core {
                     self.camera = self.start_camera(view);
                 }
             }
-            // Told to a UI that connects later: the one running keeps its
-            // shape until it starts again.
+            // At once: the UI lays itself out in it and says its new size,
+            // which starts the phone's session again with its margins.
             Choice::AspectRatio(aspect_ratio) => {
-                info!(?aspect_ratio, "UI aspect ratio, from the UI's next start");
+                info!(?aspect_ratio, "UI aspect ratio, at once");
                 self.settings
                     .update(|saved| saved.aspect_ratio = Some(aspect_ratio));
-                server.set_aspect_ratio(Some(aspect_ratio));
+                server.choose_aspect_ratio(aspect_ratio);
             }
             // For the next start: the picture shown now stays.
             Choice::AutoSwitch(enabled) => {

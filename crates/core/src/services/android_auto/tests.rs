@@ -54,6 +54,7 @@ fn the_view_is_lent_to_one_phone_at_a_time() {
         speed: None,
         low_beam: None,
         failure: None,
+        turns: Default::default(),
     }));
     let (sender, received) = events::channel().unwrap();
     let screen = ProjectionScreen {
@@ -64,6 +65,7 @@ fn the_view_is_lent_to_one_phone_at_a_time() {
         frame_size: FrameSize::default(),
         hardware: false,
         input: Arc::default(),
+        carplay_end: Arc::default(),
     };
     // Not lent: the input is Android Auto's.
     assert!(!screen.give(LentInput::Key(NavigationKey::Select, true)));

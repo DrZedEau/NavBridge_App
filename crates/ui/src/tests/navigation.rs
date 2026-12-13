@@ -209,6 +209,34 @@ fn core_hello_applies_the_configured_aspect_ratio() {
 }
 
 #[test]
+fn a_shape_the_menu_chooses_applies_at_once() {
+    use navbridge_common::AspectRatio::FourThree;
+    let (tx, rx) = mpsc::channel();
+    let mut state = UiState {
+        frame_size: (800, 480),
+        held_navigation: Some(NavigationKey::Select),
+        ..UiState::default()
+    };
+    core_aspect_ratio(&mut state, FourThree, &tx);
+    let commands: Vec<_> = rx.try_iter().collect();
+    assert!(matches!(
+        commands[..],
+        [
+            ClientCommand::NavigationInput {
+                key: NavigationKey::Select,
+                pressed: false
+            },
+            ClientCommand::SetFrameSize {
+                width: 640,
+                height: 480
+            }
+        ]
+    ));
+    assert_eq!(state.frame_size, (640, 480));
+    assert_eq!(state.held_navigation, None);
+}
+
+#[test]
 fn the_phones_further_keys_act_as_its_other_commands_do() {
     use navbridge_common::{InputAction as Input, PhoneAction as Phone};
     let shipped = include_str!("../../../../config/keyboard.toml");

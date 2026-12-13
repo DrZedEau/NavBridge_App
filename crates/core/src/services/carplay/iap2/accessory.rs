@@ -149,6 +149,9 @@ pub trait Hotspot {
     fn session(&self) -> Result<StartSession, String>;
     /// The connections the receiver has now: a session runs while one is open.
     fn connected(&self) -> usize;
+    /// An Android phone took the projection since the link opened, and has
+    /// it: the iPhone's session waits.
+    fn held(&self) -> bool;
 }
 
 /// What a message from the iPhone did, for the log.
@@ -186,6 +189,9 @@ pub enum Note {
     /// Wireless CarPlay is available again while a session still runs at the
     /// receiver: it starts once that ends.
     SessionWaits,
+    /// Wireless CarPlay is available while an Android phone that took the
+    /// projection has it: the session starts once it leaves.
+    SessionHeld,
     /// Anything else, described.
     Other(String),
 }
@@ -322,7 +328,10 @@ impl<R: Registers> Controller<R> {
             // The iPhone says so when it has no session: at first, and
             // again once one has ended, refused or lost, on the same link.
             CARPLAY_AVAILABILITY if wireless_available(message) => {
-                if hotspot.connected() > 0 {
+                if hotspot.held() {
+                    self.waiting = true;
+                    (None, Note::SessionHeld)
+                } else if hotspot.connected() > 0 {
                     self.waiting = true;
                     (None, Note::SessionWaits)
                 } else {
@@ -337,7 +346,7 @@ impl<R: Registers> Controller<R> {
     /// The start an iPhone waits for, once the session that still ran when
     /// it asked has ended; None, nothing to send. Called as the link idles.
     pub fn poll(&mut self, hotspot: &impl Hotspot) -> Option<(Option<Message>, Note)> {
-        if !self.waiting || hotspot.connected() > 0 {
+        if !self.waiting || hotspot.connected() > 0 || hotspot.held() {
             return None;
         }
         self.waiting = false;

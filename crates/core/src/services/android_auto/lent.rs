@@ -2,13 +2,16 @@
 //! CarPlay's iPhone does. Its video goes through a decoder of its own into
 //! the frames the UI shows, and the UI sees a phone that connects, streams and
 //! leaves, as for Android Auto, and the car's keys and the view's touches go
-//! to it. One phone at a time: while an Android phone is connected the view
-//! is not lent. While Android Auto's session thread waits for a phone it
-//! leaves the projection's state alone.
+//! to it. One phone at a time, the last that connected, as [`super::turns`]
+//! keeps it: while an Android phone is connected the view is not lent. While
+//! Android Auto's session thread waits for a phone it leaves the projection's
+//! state alone.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use super::{EventSender, State};
 use crate::services::frames::FrameSize;
@@ -17,7 +20,7 @@ use navbridge_common::{
     NavigationKey, PhoneAction, ProjectionEvent, ProjectionPhase, ProjectionSnapshot, TouchKind,
     VideoCodec,
 };
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 /// What the car gives the phone that has the view: the UI's input, and the
 /// car's state as Android Auto's sensors give it.
@@ -38,6 +41,26 @@ pub enum LentInput {
 /// Input waiting for the phone, at most: more is dropped.
 const INPUT_QUEUE: usize = 64;
 
+/// How long a phone that takes the projection waits for the other phone's
+/// session to end; its own then starts anyway.
+pub(super) const HANDOVER: Duration = Duration::from_secs(3);
+
+/// Ends CarPlay's sessions, for an Android phone that takes the projection:
+/// set once CarPlay's receiver listens.
+pub(super) type CarPlayEnd = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
+
+/// Waits until `done` holds or [`HANDOVER`] is up; returns whether it held.
+pub(super) fn hand_over(done: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + HANDOVER;
+    while !done() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
 /// Lends the view: the projection's state, its events for the UI, and where
 /// and at what size its frames go.
 #[derive(Clone)]
@@ -50,6 +73,7 @@ pub struct ProjectionScreen {
     pub(super) hardware: bool,
     /// Where the UI's input goes while the view is lent.
     pub(super) input: Arc<Mutex<Option<SyncSender<LentInput>>>>,
+    pub(super) carplay_end: CarPlayEnd,
 }
 
 impl ProjectionScreen {
@@ -70,6 +94,50 @@ impl ProjectionScreen {
     /// Android Auto's margins.
     pub fn margin_width(&self) -> u32 {
         self.frame_size.margin_width()
+    }
+
+    /// An iPhone's CarPlay session starts: the projection and the sound are
+    /// its own from now until the turn is dropped. An Android Auto session
+    /// that runs ends first.
+    pub fn carplay_turn(&self, phone: &str) -> CarPlayTurn {
+        if self.state.write().unwrap().turns.carplay_arrives() {
+            info!(
+                phone,
+                "CarPlay takes the projection: Android Auto's session ends"
+            );
+            if !hand_over(|| !self.state.read().unwrap().turns.android()) {
+                warn!(
+                    phone,
+                    "Android Auto's session has not ended; CarPlay's goes on anyway"
+                );
+            }
+        }
+        CarPlayTurn {
+            state: self.state.clone(),
+        }
+    }
+
+    /// `end` ends CarPlay's sessions, once an Android phone takes the
+    /// projection.
+    pub fn when_taken_from_carplay(&self, end: impl Fn() + Send + Sync + 'static) {
+        let _ = self.carplay_end.set(Box::new(end));
+    }
+
+    /// How many times CarPlay gave the projection to an Android phone: an
+    /// iPhone's iAP2 link notes it when it opens, for [`Self::iphone_waits`].
+    pub fn carplay_gave(&self) -> u64 {
+        self.state.read().unwrap().turns.carplay_gave()
+    }
+
+    /// Whether the iPhone whose iAP2 link opened when CarPlay had given the
+    /// projection `born` times waits for its session: an Android phone has
+    /// taken the projection since.
+    pub fn iphone_waits(&self, born: u64) -> bool {
+        self.state
+            .read()
+            .unwrap()
+            .turns
+            .iphone_waits(born, Instant::now())
     }
 
     /// The phone asks for the car's own screen, as Android Auto's exit does.
@@ -127,6 +195,21 @@ impl ProjectionScreen {
             shown: false,
             input: Some(input),
         })
+    }
+}
+
+/// An iPhone's CarPlay session has the projection; dropped, it has ended.
+pub struct CarPlayTurn {
+    state: Arc<RwLock<State>>,
+}
+
+impl Drop for CarPlayTurn {
+    fn drop(&mut self) {
+        self.state
+            .write()
+            .unwrap()
+            .turns
+            .carplay_left(Instant::now());
     }
 }
 

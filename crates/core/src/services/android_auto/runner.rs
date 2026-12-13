@@ -9,9 +9,11 @@ use std::sync::{Arc, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::lent::{hand_over, CarPlayEnd};
 use super::listen::{HeadUnitServer, WirelessListener};
 use super::service::CarBluetooth;
 use super::transport::Transport;
+use super::turns::{AndroidPhone, Arrival};
 use super::{session, usb, wireless, Command, EventSender, Inbox, State};
 use crate::config::{AndroidAutoConfig, AudioConfig, DecoderChoice};
 use crate::services::audio::AudioPipeline;
@@ -33,6 +35,17 @@ pub(super) struct Setup {
     pub(super) frame_path: PathBuf,
     pub(super) frame_size: FrameSize,
     pub(super) bluetooth: CarBluetooth,
+    /// Ends CarPlay's sessions, for a phone that takes the projection.
+    pub(super) carplay_end: CarPlayEnd,
+}
+
+/// The phone on `transport`, as the projection's turns know it.
+fn phone(transport: &Transport) -> AndroidPhone {
+    match transport {
+        Transport::Usb(_) => AndroidPhone::Usb,
+        Transport::Wifi(tcp) => AndroidPhone::Wifi(tcp.peer.ip()),
+        Transport::Tcp(_) => AndroidPhone::Server,
+    }
 }
 
 pub(super) fn clear(
@@ -101,6 +114,7 @@ pub(super) fn runner(
         frame_path,
         frame_size,
         bluetooth,
+        carplay_end,
     } = setup;
     let context = rusb::Context::new().map_err(|e| e.to_string())?;
     // A phone still in accessory mode was left by an earlier run that stopped
@@ -128,10 +142,23 @@ pub(super) fn runner(
         next_try: Instant::now(),
     };
     let mut hotspot = WirelessListener::new(SocketAddr::from((HOTSPOT_IP, wireless::PORT)));
+    // A phone that gave the projection to an iPhone was told it waits.
+    let mut told_waits = false;
     while !stop.load(Ordering::Relaxed) {
         // Without a phone, queued keys must not replay into the next session.
         while inbox.commands.try_recv().is_ok() {}
-        let (usb, pause) = match usb::Transport::discover(&context, &inbox.wake, &mut rejected) {
+        // A USB phone that gave the projection to an iPhone is left alone.
+        let usb_waits = state
+            .read()
+            .unwrap()
+            .turns
+            .android_waits(&AndroidPhone::Usb, Instant::now());
+        let discovered = if usb_waits {
+            Ok(None)
+        } else {
+            usb::Transport::discover(&context, &inbox.wake, &mut rejected)
+        };
+        let (usb, pause) = match discovered {
             Ok(found) => (found, Duration::from_millis(500)),
             Err(e) => {
                 warn!(%e,"Android USB discovery failed");
@@ -165,6 +192,44 @@ pub(super) fn runner(
             }
             Transport::Tcp(tcp) => {
                 info!(address = %tcp.peer, "Android Auto head unit server connected")
+            }
+        }
+        // The last phone connected has the projection, but one that gave it
+        // to an iPhone waits while CarPlay runs.
+        let arrival = state
+            .write()
+            .unwrap()
+            .turns
+            .android_arrives(phone(&transport), Instant::now());
+        match arrival {
+            Arrival::Start => told_waits = false,
+            Arrival::Wait => {
+                if !std::mem::replace(&mut told_waits, true) {
+                    info!(
+                        link = transport.kind(),
+                        "the Android phone waits: it gave the projection to an iPhone, whose CarPlay runs"
+                    );
+                }
+                drop(transport);
+                hotspot.wait(pause);
+                continue;
+            }
+            Arrival::TakeFromCarPlay => {
+                told_waits = false;
+                info!(
+                    link = transport.kind(),
+                    "the Android phone takes the projection: CarPlay's session ends"
+                );
+                if let Some(end) = carplay_end.get() {
+                    end();
+                }
+                let ended = hand_over(|| {
+                    let s = state.read().unwrap();
+                    !s.turns.carplay() && !s.projection.phone_connected
+                });
+                if !ended {
+                    warn!("CarPlay's session has not ended; Android Auto's starts anyway");
+                }
             }
         }
         video.reset();
@@ -255,6 +320,13 @@ pub(super) fn runner(
                 if video.stopped() {
                     return Err(DECODER_STOPPED.into());
                 }
+                // An iPhone that connected since takes the projection.
+                if state.read().unwrap().turns.android_must_yield() {
+                    info!(
+                        "ending Android Auto's session: an iPhone's CarPlay takes the projection"
+                    );
+                    return close_session(&mut session, &transport, &inbox.woken);
+                }
                 // A phone can connect before a 4:3 UI has said its size: it
                 // is asked again, with the margins that shape needs.
                 if frame_size.margin_width() != margin_width {
@@ -342,6 +414,7 @@ pub(super) fn runner(
             close_session(&mut session, &transport, &inbox.woken)
         })();
         clear(&state, &video, &audio, &events);
+        state.write().unwrap().turns.android_left(Instant::now());
         if let Err(e) = result {
             transport.reset();
             warn!(%e, link = transport.kind(), "Android Auto session ended");

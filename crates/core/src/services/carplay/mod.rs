@@ -170,6 +170,12 @@ impl Accessory {
         }
     }
 
+    /// How many times CarPlay gave the projection to an Android phone, for
+    /// an iPhone's iAP2 link that opens now.
+    pub fn carplay_gave(&self) -> u64 {
+        self.screen.get().map_or(0, ProjectionScreen::carplay_gave)
+    }
+
     /// How many connections the receiver has now; none before it listens.
     pub fn connected(&self) -> usize {
         self.receiver
@@ -208,6 +214,9 @@ pub struct OnHotspot<'a> {
     pub wait: Duration,
     /// The Bluetooth adapter's address, as written, which GET /info gives.
     pub bluetooth: Option<[u8; 6]>,
+    /// [`Accessory::carplay_gave`] when the link opened: an Android phone
+    /// that took the projection since holds the iPhone's session.
+    pub born: u64,
 }
 
 impl OnHotspot<'_> {
@@ -281,6 +290,13 @@ impl Hotspot for OnHotspot<'_> {
 
     fn connected(&self) -> usize {
         self.accessory.connected()
+    }
+
+    fn held(&self) -> bool {
+        self.accessory
+            .screen
+            .get()
+            .is_some_and(|screen| screen.iphone_waits(self.born))
     }
 }
 

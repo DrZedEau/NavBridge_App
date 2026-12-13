@@ -181,6 +181,9 @@ impl CarPlayProfile {
             self.shared.clone(),
             self.hotspot.clone(),
         );
+        // An Android phone that takes the projection from now on holds this
+        // iPhone's session; one that took it before does not.
+        let born = accessory.carplay_gave();
         let spawned = thread::Builder::new()
             .name("carplay-iap2".into())
             .spawn(move || {
@@ -189,6 +192,7 @@ impl CarPlayProfile {
                     watch: &watch,
                     wait: HOTSPOT_WAIT,
                     bluetooth,
+                    born,
                 };
                 let result = match bluetooth {
                     Some(bluetooth) => {

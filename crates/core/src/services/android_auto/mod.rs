@@ -17,6 +17,7 @@ mod runner;
 mod service;
 #[cfg(test)]
 mod tests;
+mod turns;
 
 pub use lent::{LentInput, LentScreen, ProjectionScreen};
 pub use service::{CarBluetooth, ProjectionService};
@@ -50,6 +51,8 @@ struct State {
     low_beam: Option<bool>,
     /// Why the worker stopped, if it could not go on.
     failure: Option<String>,
+    /// Which phone has the projection, Android or iPhone.
+    turns: turns::Turns,
 }
 
 enum Command {

@@ -29,6 +29,18 @@ pub(crate) fn core_hello(
     let _ = commands.send(ClientCommand::SetFrameSize { width, height });
 }
 
+/// The menu chose a shape: the UI takes it at once and says its new size,
+/// which starts the phone's session again in it. A key or a finger the phone
+/// still holds is let go first.
+pub(crate) fn core_aspect_ratio(
+    state: &mut UiState,
+    aspect_ratio: AspectRatio,
+    commands: &Commands,
+) {
+    release_navigation(state, commands);
+    core_hello(state, Some(aspect_ratio), commands);
+}
+
 /// Releases a key or a finger the phone still holds.
 pub(crate) fn release_navigation(state: &mut UiState, commands: &Commands) {
     if let Some(key) = state.held_navigation.take() {

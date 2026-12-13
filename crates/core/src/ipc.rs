@@ -72,6 +72,12 @@ impl IpcServer {
     pub fn set_aspect_ratio(&mut self, aspect_ratio: Option<AspectRatio>) {
         self.aspect_ratio = aspect_ratio;
     }
+    /// The shape the CD changer menu chose: in each hello from now on, and
+    /// to the UIs connected now, which take it at once.
+    pub fn choose_aspect_ratio(&mut self, aspect_ratio: AspectRatio) {
+        self.set_aspect_ratio(Some(aspect_ratio));
+        self.broadcast_event(ServerEvent::AspectRatio { aspect_ratio });
+    }
     pub fn accept_pending(&mut self) {
         for _ in 0..MAX_CLIENTS {
             match self.listener.accept() {
@@ -254,6 +260,32 @@ mod tests {
             Some(AspectRatio::FourThree),
             "a UI that restarts keeps the choice"
         );
+    }
+    #[test]
+    fn a_shape_chosen_reaches_the_connected_ui_at_once() {
+        use std::io::{BufRead, BufReader};
+        let path = format!("/tmp/navbridge-ipc-chosen-{}.sock", std::process::id());
+        let mut server = IpcServer::bind(&path, 160).unwrap();
+        let client = UnixStream::connect(&path).unwrap();
+        server.accept_pending();
+        server.choose_aspect_ratio(AspectRatio::FourThree);
+        server.flush_pending();
+        let mut lines = BufReader::new(client).lines();
+        let mut next = || serde_json::from_str::<ServerEvent>(&lines.next().unwrap().unwrap());
+        assert!(matches!(
+            next().unwrap(),
+            ServerEvent::Hello {
+                aspect_ratio: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            next().unwrap(),
+            ServerEvent::AspectRatio {
+                aspect_ratio: AspectRatio::FourThree
+            }
+        ));
+        assert_eq!(server.aspect_ratio, Some(AspectRatio::FourThree));
     }
     fn woke_early(server: &IpcServer, wake: &[BorrowedFd<'_>]) -> bool {
         let started = std::time::Instant::now();
