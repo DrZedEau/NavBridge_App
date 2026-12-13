@@ -189,6 +189,7 @@ impl Core {
             Choice::Pairing(false) => self.bluetooth.stop_pairing(),
             // The phone stays paired. Its wireless session, if it has one,
             // ends with its Bluetooth: the phone would only start it again.
+            // An iPhone's CarPlay session ends in the Bluetooth service.
             Choice::Disconnect(index) => match self.bluetooth.disconnect(index) {
                 Some(true) => self.projection.disconnect_wireless(),
                 Some(false) => {}

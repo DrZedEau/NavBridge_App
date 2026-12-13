@@ -119,8 +119,9 @@ network.
 order. Press one to open its page:
 
 - **Disconnect** ends its Bluetooth connections, calls included, and its
-  wireless Android Auto. The phone stays paired. NavBridge stops calling it
-  until wireless mode is next turned on, so another phone can connect.
+  wireless Android Auto or CarPlay. The phone stays paired. NavBridge stops
+  calling it, and an iPhone's CarPlay stays off, until wireless mode is next
+  turned on, so another phone can connect.
 - **Forget** unpairs it. To pair it again later, also remove `NavBridge-XXXX`
   from the phone's Bluetooth list first, then use **Pair phone**.
 

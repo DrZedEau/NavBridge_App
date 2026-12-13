@@ -135,7 +135,7 @@ fn calls_stop_once_a_phone_sets_up() {
     // wireless mode's end does, ends it for the iPhone too.
     let shared = Mutex::new(Shared::default());
     let (link, iphone) = std::os::unix::net::UnixStream::pair().unwrap();
-    shared.lock().unwrap().open_iap2(link);
+    shared.lock().unwrap().open_iap2(device("dev_A"), link);
     call_in_turn(&phones, &shared, &answered, setup_time, |_: &String| {
         panic!("a phone was called while an iPhone's iAP2 link was open")
     });
@@ -143,6 +143,27 @@ fn calls_stop_once_a_phone_sets_up() {
     assert!(!shared.lock().unwrap().is_joining());
     let mut byte = [0u8; 1];
     assert_eq!(std::io::Read::read(&mut &iphone, &mut byte).unwrap(), 0);
+}
+
+fn device(name: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(format!("/org/bluez/hci0/{name}")).unwrap()
+}
+
+#[test]
+fn disconnecting_an_iphone_closes_only_its_iap2_links() {
+    let mut shared = Shared::default();
+    let (first, first_iphone) = std::os::unix::net::UnixStream::pair().unwrap();
+    let (other, _other_iphone) = std::os::unix::net::UnixStream::pair().unwrap();
+    shared.open_iap2(device("dev_A"), first);
+    shared.open_iap2(device("dev_B"), other);
+    assert_eq!(shared.close_iap2_of(&device("dev_A")), 1);
+    assert_eq!(shared.close_iap2_of(&device("dev_A")), 0);
+    let mut byte = [0u8; 1];
+    assert_eq!(
+        std::io::Read::read(&mut &first_iphone, &mut byte).unwrap(),
+        0
+    );
+    assert!(shared.is_joining(), "the other iPhone's link is still open");
 }
 
 #[test]

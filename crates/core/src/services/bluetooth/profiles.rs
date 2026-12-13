@@ -170,7 +170,7 @@ impl CarPlayProfile {
         let link = UnixStream::from(socket);
         // Kept, so that wireless mode's end can close it.
         let number = match link.try_clone() {
-            Ok(kept) => Some(self.shared.lock().unwrap().open_iap2(kept)),
+            Ok(kept) => Some(self.shared.lock().unwrap().open_iap2(device.clone(), kept)),
             Err(e) => {
                 warn!(%e, phone = %name, "CarPlay: the iAP2 link cannot be closed with wireless mode");
                 None
@@ -193,6 +193,7 @@ impl CarPlayProfile {
                     wait: HOTSPOT_WAIT,
                     bluetooth,
                     born,
+                    iphone: device.to_string(),
                 };
                 let result = match bluetooth {
                     Some(bluetooth) => {

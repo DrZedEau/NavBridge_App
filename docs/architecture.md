@@ -268,7 +268,12 @@ Both services require a paired phone over an encrypted link. The menu's
 `Disconnect` on a phone calls BlueZ's `Device1.Disconnect`; until wireless mode
 is next turned on, that phone is not called and its Android Auto is turned away
 from the wireless service. If it set up the wireless session, the projection
-ends that session too.
+ends that session too. An iPhone's CarPlay runs over Wi-Fi, which its
+Bluetooth's end leaves up: its iAP2 links close, then, if it was the last
+iPhone told to start a session (`Accessory::end_session_of`), the receiver's
+connections end, logged as `the iPhone's session ended, for the menu`. Its
+iAP2 is turned away like Android Auto, so it cannot start one again. Forget
+ends them the same way.
 
 ## I-Bus
 

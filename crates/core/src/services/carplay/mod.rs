@@ -125,6 +125,9 @@ pub struct Accessory {
     /// The GNSS receiver's sentences, for the iPhones that ask for the car's
     /// position.
     pub location: Location,
+    /// The iPhone last told to start a session, by its Bluetooth device:
+    /// the session at the receiver is its own.
+    started: Mutex<Option<String>>,
 }
 
 impl Accessory {
@@ -144,6 +147,7 @@ impl Accessory {
             screen: OnceLock::new(),
             sound,
             location: Location::default(),
+            started: Mutex::new(None),
             identity: Identity {
                 serial_number: name.clone(),
                 name,
@@ -168,6 +172,27 @@ impl Accessory {
         if let Some(receiver) = self.receiver.lock().unwrap().as_ref() {
             receiver.end_sessions();
         }
+    }
+
+    /// The iPhone `iphone`, by its Bluetooth device, is told to start a
+    /// session.
+    fn starts(&self, iphone: &str) {
+        *self.started.lock().unwrap() = Some(iphone.into());
+    }
+
+    /// Ends the session at the receiver if the iPhone `iphone`, by its
+    /// Bluetooth device, was the last told to start one, as the menu's
+    /// Disconnect of it asks; returns whether it was.
+    pub fn end_session_of(&self, iphone: &str) -> bool {
+        let started = self
+            .started
+            .lock()
+            .unwrap()
+            .take_if(|started| started == iphone);
+        if started.is_some() {
+            self.end_sessions();
+        }
+        started.is_some()
     }
 
     /// How many times CarPlay gave the projection to an Android phone, for
@@ -217,6 +242,9 @@ pub struct OnHotspot<'a> {
     /// [`Accessory::carplay_gave`] when the link opened: an Android phone
     /// that took the projection since holds the iPhone's session.
     pub born: u64,
+    /// The iPhone's Bluetooth device, whose session the menu's Disconnect
+    /// ends.
+    pub iphone: String,
 }
 
 impl OnHotspot<'_> {
@@ -274,6 +302,7 @@ impl Hotspot for OnHotspot<'_> {
             },
             key.clone(),
         )?;
+        self.accessory.starts(&self.iphone);
         Ok(StartSession {
             network: WifiConfiguration {
                 ssid: hotspot.ssid,

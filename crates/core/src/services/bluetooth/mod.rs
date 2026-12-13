@@ -55,9 +55,10 @@ struct Shared {
     /// Phones disconnected from the menu: they are not called, and their
     /// Android Auto is turned away, until wireless mode is next turned on.
     turned_away: Vec<OwnedObjectPath>,
-    /// iPhones' open iAP2 links, by a number of their own: while one is open,
-    /// no phone is called, and wireless mode's end closes them.
-    iap2_links: HashMap<u64, UnixStream>,
+    /// iPhones' open iAP2 links, by a number of their own, with their
+    /// iPhone: while one is open, no phone is called, and wireless mode's
+    /// end, or the menu's Disconnect of their iPhone, closes them.
+    iap2_links: HashMap<u64, (OwnedObjectPath, UnixStream)>,
     next_iap2_link: u64,
 }
 
@@ -77,20 +78,34 @@ impl Shared {
                 .is_some_and(|(_, until)| Instant::now() < *until)
     }
 
-    /// Keeps an iPhone's iAP2 link; returns its number.
-    fn open_iap2(&mut self, link: UnixStream) -> u64 {
+    /// Keeps the iAP2 link of the iPhone `device`; returns its number.
+    fn open_iap2(&mut self, device: OwnedObjectPath, link: UnixStream) -> u64 {
         self.next_iap2_link += 1;
-        self.iap2_links.insert(self.next_iap2_link, link);
+        self.iap2_links.insert(self.next_iap2_link, (device, link));
         self.next_iap2_link
     }
 
     /// Closes the iPhones' iAP2 links; returns how many were open.
     fn close_iap2(&mut self) -> usize {
         let count = self.iap2_links.len();
-        for (_, link) in self.iap2_links.drain() {
+        for (_, (_, link)) in self.iap2_links.drain() {
             let _ = link.shutdown(Shutdown::Both);
         }
         count
+    }
+
+    /// Closes the iAP2 links of the iPhone `device`; returns how many were
+    /// open.
+    fn close_iap2_of(&mut self, device: &OwnedObjectPath) -> usize {
+        let before = self.iap2_links.len();
+        self.iap2_links.retain(|_, (iphone, link)| {
+            let closes = iphone == device;
+            if closes {
+                let _ = link.shutdown(Shutdown::Both);
+            }
+            !closes
+        });
+        before - self.iap2_links.len()
     }
 }
 

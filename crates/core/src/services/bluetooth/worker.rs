@@ -463,8 +463,8 @@ impl Worker {
         }
     }
 
-    /// Ends every connection with a phone: calls, audio, and wireless
-    /// Android Auto's.
+    /// Ends every connection with a phone: calls, audio, wireless Android
+    /// Auto's, and an iPhone's CarPlay.
     pub(super) fn disconnect(&mut self, device: &OwnedObjectPath) {
         let disconnected = self.connection().and_then(|connection| {
             Device1ProxyBlocking::builder(&connection)
@@ -476,7 +476,23 @@ impl Worker {
             Ok(()) => info!(%device, "phone disconnected over Bluetooth"),
             Err(e) => warn!(%e, %device, "could not disconnect the phone"),
         }
+        self.end_carplay(device);
         self.refresh_phones();
+    }
+
+    /// Ends what an iPhone runs over Wi-Fi, which its Bluetooth's end leaves
+    /// up: its iAP2 links, then the CarPlay session it started, so that it
+    /// cannot start one again.
+    fn end_carplay(&self, device: &OwnedObjectPath) {
+        let closed = self.shared.lock().unwrap().close_iap2_of(device);
+        if closed > 0 {
+            info!(%device, links = closed, "CarPlay: the iPhone's iAP2 links closed");
+        }
+        if let Some(accessory) = &self.carplay {
+            if accessory.end_session_of(device.as_str()) {
+                info!(%device, "CarPlay: the iPhone's session ended, for the menu");
+            }
+        }
     }
 
     /// Unpairs a phone through BlueZ, which ends its connections; it is then
@@ -489,6 +505,7 @@ impl Worker {
             Ok(()) => info!(%device, "phone forgotten: BlueZ unpaired it"),
             Err(e) => warn!(%e, %device, "could not forget the phone"),
         }
+        self.end_carplay(device);
         self.shared
             .lock()
             .unwrap()

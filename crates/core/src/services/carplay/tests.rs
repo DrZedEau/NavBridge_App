@@ -2930,3 +2930,26 @@ mod microphone {
         assert_eq!(sent.peak, 0);
     }
 }
+
+#[test]
+fn the_menu_ends_only_the_session_its_iphone_started() {
+    let dir =
+        std::env::temp_dir().join(format!("navbridge-carplay-started-{}", std::process::id()));
+    let accessory = super::Accessory::new(
+        super::CarPlayConfig::default(),
+        None,
+        "NavBridge-984B".into(),
+        &dir.join("carplay-key.json"),
+    );
+    let (first, other) = ("/org/bluez/hci0/dev_A", "/org/bluez/hci0/dev_B");
+    assert!(!accessory.end_session_of(first), "no session started");
+    accessory.starts(first);
+    assert!(!accessory.end_session_of(other));
+    assert!(accessory.end_session_of(first));
+    assert!(!accessory.end_session_of(first), "it has ended");
+    // Another iPhone started a session since: it is its own.
+    accessory.starts(first);
+    accessory.starts(other);
+    assert!(!accessory.end_session_of(first));
+    let _ = fs::remove_dir_all(&dir);
+}

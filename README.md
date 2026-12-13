@@ -545,10 +545,10 @@ shows the seconds left; a second press closes it (see
 first four paired phones by name, in alphabetical order. The core lists them
 again each time the board asks, so a phone paired from `bluetoothctl` shows up
 at the next request, 2 seconds later. Pressing a phone ends its Bluetooth
-connections, calls included, and its wireless Android Auto session if it has
-one; it stays paired. The core logs `disconnecting the phone`, then does not
-call it, and turns its wireless Android Auto away, until wireless mode is next
-turned on. **Wireless**'s **Enable** turns wireless mode on or off at once and
+connections, calls included, and its wireless Android Auto or CarPlay session
+if it has one; it stays paired. The core logs `disconnecting the phone`, then
+does not call it, and turns its wireless Android Auto and its iPhone's iAP2
+away, until wireless mode is next turned on. **Wireless**'s **Enable** turns wireless mode on or off at once and
 saves it to settings.toml, as `wireless_android_auto`. **Password** is the
 hotspot's, `-` until wireless mode has been on once.
 
