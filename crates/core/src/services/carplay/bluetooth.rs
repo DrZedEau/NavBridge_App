@@ -3,8 +3,8 @@
 //! The link comes up, the MFi coprocessor proves the accessory, the accessory
 //! identifies itself, the iPhone gets the hotspot's network, and, once it says
 //! wireless CarPlay is available, CarPlayStartSession sends it to the car's
-//! receiver. Every step is logged, and so is whatever the iPhone sends after
-//! them.
+//! receiver, and again each time it says so after a session has ended. Every
+//! step is logged, and so is whatever the iPhone sends after them.
 
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -102,6 +102,13 @@ pub fn serve(
                 ),
             }
         }
+        // The start the iPhone asked for while a session still ran.
+        if let Some((reply, note)) = controller.poll(hotspot) {
+            log(phone, note);
+            if let Some(reply) = reply {
+                link.send(CONTROL_SESSION, reply.encode(), now);
+            }
+        }
         link.poll(now)?;
     }
 }
@@ -129,16 +136,34 @@ fn log(phone: &str, note: Note) {
         Note::WifiUnavailable(e) => {
             warn!(%phone, %e, "CarPlay: the iPhone asked for the hotspot, which is not up")
         }
-        Note::SessionStarted { address, port } => info!(
+        Note::SessionStarted {
+            address,
+            port,
+            again: false,
+        } => info!(
             %phone,
             %address,
             port,
             "CarPlay: CarPlayStartSession sent the iPhone to the receiver"
         ),
+        Note::SessionStarted {
+            address,
+            port,
+            again: true,
+        } => info!(
+            %phone,
+            %address,
+            port,
+            "CarPlay: the last session ended; CarPlayStartSession sent the iPhone to the receiver again"
+        ),
         Note::SessionUnavailable(e) => warn!(
             %phone,
             %e,
             "CarPlay: wireless CarPlay is available, but the receiver is not"
+        ),
+        Note::SessionWaits => info!(
+            %phone,
+            "CarPlay: the iPhone asks for a session while one still runs at the receiver; it starts once that ends"
         ),
         Note::Other(message) => info!(%phone, %message, "CarPlay: message from the iPhone"),
     }

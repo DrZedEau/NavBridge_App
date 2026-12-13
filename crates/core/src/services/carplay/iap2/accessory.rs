@@ -2,7 +2,9 @@
 //! proves itself with the MFi coprocessor, identifies itself, gives the iPhone
 //! the hotspot's network when asked, and, once the iPhone says wireless
 //! CarPlay is available, starts the session: CarPlayStartSession tells it
-//! where the car's CarPlay receiver is on the hotspot. It does no I/O: each
+//! where the car's CarPlay receiver is on the hotspot. An iPhone whose
+//! session has ended, refused or lost, says so again on the same link: it is
+//! started again, once no session runs at the receiver. It does no I/O: each
 //! message from the iPhone gives the reply to send, if any, and a note for
 //! the log. The messages that come later are only noted, to learn what the
 //! iPhone asks.
@@ -136,6 +138,8 @@ pub trait Hotspot {
     fn network(&self) -> Result<WifiConfiguration, String>;
     /// Where the car's CarPlay receiver is on it, once it listens.
     fn session(&self) -> Result<StartSession, String>;
+    /// The connections the receiver has now: a session runs while one is open.
+    fn connected(&self) -> usize;
 }
 
 /// What a message from the iPhone did, for the log.
@@ -154,13 +158,18 @@ pub enum Note {
         channel: u8,
     },
     WifiUnavailable(String),
-    /// CarPlayStartSession went to the iPhone.
+    /// CarPlayStartSession went to the iPhone; `again`, after a session
+    /// that ended.
     SessionStarted {
         address: String,
         port: u16,
+        again: bool,
     },
     /// Wireless CarPlay is available, but the receiver is not.
     SessionUnavailable(String),
+    /// Wireless CarPlay is available again while a session still runs at the
+    /// receiver: it starts once that ends.
+    SessionWaits,
     /// Anything else, described.
     Other(String),
 }
@@ -170,9 +179,11 @@ pub struct Controller<R> {
     identity: Identity,
     /// The Bluetooth adapter's address, as written.
     bluetooth: [u8; 6],
-    /// CarPlayStartSession went: the iPhone tells again that CarPlay is
-    /// available, which does not start it twice.
-    started: bool,
+    /// How many times CarPlayStartSession went on this link.
+    starts: u32,
+    /// The iPhone said wireless CarPlay is available while a session still
+    /// ran at the receiver: it starts once that has ended.
+    waiting: bool,
 }
 
 impl<R: Registers> Controller<R> {
@@ -181,7 +192,8 @@ impl<R: Registers> Controller<R> {
             coprocessor,
             identity,
             bluetooth,
-            started: false,
+            starts: 0,
+            waiting: false,
         }
     }
 
@@ -227,22 +239,46 @@ impl<R: Registers> Controller<R> {
                 ),
                 Err(e) => (None, Note::WifiUnavailable(e)),
             },
-            CARPLAY_AVAILABILITY if !self.started && wireless_available(message) => {
-                match hotspot.session() {
-                    Ok(start) => {
-                        self.started = true;
-                        let note = Note::SessionStarted {
-                            address: start.address.clone(),
-                            port: start.port,
-                        };
-                        let mutual = OFFERS_MUTUAL_AUTHENTICATION
-                            && self.coprocessor.protocol_major == MUTUAL_AUTHENTICATION_PROTOCOL;
-                        (Some(carplay_start_session(&start, mutual)), note)
-                    }
-                    Err(e) => (None, Note::SessionUnavailable(e)),
+            // The iPhone says so when it has no session: at first, and
+            // again once one has ended, refused or lost, on the same link.
+            CARPLAY_AVAILABILITY if wireless_available(message) => {
+                if hotspot.connected() > 0 {
+                    self.waiting = true;
+                    (None, Note::SessionWaits)
+                } else {
+                    self.waiting = false;
+                    self.start(hotspot)
                 }
             }
             _ => (None, Note::Other(describe(message))),
         })
+    }
+
+    /// The start an iPhone waits for, once the session that still ran when
+    /// it asked has ended; None, nothing to send. Called as the link idles.
+    pub fn poll(&mut self, hotspot: &impl Hotspot) -> Option<(Option<Message>, Note)> {
+        if !self.waiting || hotspot.connected() > 0 {
+            return None;
+        }
+        self.waiting = false;
+        Some(self.start(hotspot))
+    }
+
+    /// CarPlayStartSession, to the receiver on the hotspot.
+    fn start(&mut self, hotspot: &impl Hotspot) -> (Option<Message>, Note) {
+        match hotspot.session() {
+            Ok(start) => {
+                let note = Note::SessionStarted {
+                    address: start.address.clone(),
+                    port: start.port,
+                    again: self.starts > 0,
+                };
+                self.starts += 1;
+                let mutual = OFFERS_MUTUAL_AUTHENTICATION
+                    && self.coprocessor.protocol_major == MUTUAL_AUTHENTICATION_PROTOCOL;
+                (Some(carplay_start_session(&start, mutual)), note)
+            }
+            Err(e) => (None, Note::SessionUnavailable(e)),
+        }
     }
 }

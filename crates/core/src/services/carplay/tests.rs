@@ -769,6 +769,8 @@ fn the_accessory_authenticates_identifies_and_gives_the_hotspot() {
 struct FakeHotspot {
     network: Result<WifiConfiguration, String>,
     session: Result<StartSession, String>,
+    /// The receiver's connections.
+    connected: usize,
 }
 
 impl FakeHotspot {
@@ -776,6 +778,7 @@ impl FakeHotspot {
         Self {
             network: Err("not asked".into()),
             session: Err("not listening".into()),
+            connected: 0,
         }
     }
 
@@ -784,6 +787,7 @@ impl FakeHotspot {
         Self {
             network: Ok(start.network.clone()),
             session: Ok(start),
+            connected: 0,
         }
     }
 }
@@ -795,6 +799,10 @@ impl Hotspot for FakeHotspot {
 
     fn session(&self) -> Result<StartSession, String> {
         self.session.clone()
+    }
+
+    fn connected(&self) -> usize {
+        self.connected
     }
 }
 
@@ -814,7 +822,7 @@ fn start_session() -> StartSession {
 }
 
 #[test]
-fn wireless_availability_sends_the_iphone_to_the_receiver_once() {
+fn wireless_availability_sends_the_iphone_to_the_receiver_each_time_it_has_no_session() {
     let chip = Coprocessor::new(FakeChip::new(b"certificate")).unwrap();
     let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6]);
     // As an iPhone sends it: wired, then wireless, each available or not,
@@ -860,7 +868,8 @@ fn wireless_availability_sends_the_iphone_to_the_receiver_once() {
         note,
         Note::SessionStarted {
             address: "fe80::8aa2:9eff:fe53:8517".into(),
-            port: 7000
+            port: 7000,
+            again: false
         }
     );
     let reply = reply.unwrap();
@@ -892,9 +901,31 @@ fn wireless_availability_sends_the_iphone_to_the_receiver_once() {
             // the receiver takes only the classic auth-setup.
         ]
     );
-    // The iPhone tells again: the session is not started twice.
+    // Nothing waits: the idle link sends nothing.
+    assert_eq!(controller.poll(&up), None);
+    // The iPhone says so again while a session still runs at the receiver,
+    // as a lost one waits out its silence: the start goes once it has ended.
+    let running = FakeHotspot {
+        connected: 1,
+        ..FakeHotspot::up()
+    };
+    assert_eq!(
+        controller.handle(&availability(1), &running).unwrap(),
+        (None, Note::SessionWaits)
+    );
+    assert_eq!(controller.poll(&running), None);
+    let (reply, note) = controller.poll(&up).unwrap();
+    assert_eq!(reply.unwrap().id, CARPLAY_START_SESSION);
+    assert!(matches!(note, Note::SessionStarted { again: true, .. }));
+    assert_eq!(controller.poll(&up), None);
+    // A session refused or lost with the link still up: the iPhone says so
+    // again, and is started again at once.
+    let (reply, note) = controller.handle(&availability(1), &up).unwrap();
+    assert_eq!(reply.unwrap().id, CARPLAY_START_SESSION);
+    assert!(matches!(note, Note::SessionStarted { again: true, .. }));
+    // Wired only, still nothing to start.
     assert!(not_started(
-        controller.handle(&availability(1), &up).unwrap()
+        controller.handle(&availability(0), &up).unwrap()
     ));
 }
 
@@ -2168,9 +2199,13 @@ mod input_and_connections {
         let _gone = TcpStream::connect(address).unwrap();
         let (stream, peer) = listener.accept().unwrap();
         connections.add(peer, &stream);
+        // Counted while open: the iAP2 link starts no session meanwhile.
+        assert_eq!(connections.count(), 3);
         connections.remove(peer);
+        assert_eq!(connections.count(), 2);
 
         assert_eq!(connections.end(), 2);
+        assert_eq!(connections.count(), 0);
         for mut iphone in iphones {
             assert_eq!(
                 iphone.read(&mut [0u8; 8]).unwrap(),

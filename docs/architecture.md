@@ -446,7 +446,13 @@ to the iPhone instead of Android Auto (`carplay::input`): hidSendReport on the
 event channel, from the knob and touch screen GET /info offers (left and right
 turn the knob, up and down nudge it, select, back and home tap its buttons).
 A session ends when the iPhone closes it, falls silent for 10 s (it asks POST
-/feedback every 2 s), or wireless mode ends. Each audio stream SETUP takes
+/feedback every 2 s), or wireless mode ends. With its iAP2 link still up, an
+iPhone whose session ended, refused or lost, says again that wireless CarPlay
+is available (CarPlayAvailability, seen within a second): CarPlayStartSession
+goes again, logged as `the last session ended`. While a connection is still
+open at the receiver, as a lost one waits out its silence, that start waits
+for it to close; one silent for 60 s before pair-verify closes too. Each
+audio stream SETUP takes
 plays through core.toml's playback device, which dmix mixes with the rest
 (`carplay::audio`: RTP sealed with ChaCha20-Poly1305, carrying PCM, AAC-LC or
 Opus, decoded by FFmpeg). A call's stream (telephony) plays at the call volume,

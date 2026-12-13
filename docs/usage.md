@@ -97,7 +97,9 @@ It then joins the hotspot and shows CarPlay.
 While wireless mode is on and no phone is connected, NavBridge calls the paired
 phones every 20 seconds. Get in with the phone's Bluetooth and Wi-Fi on, and
 Android Auto or CarPlay starts by itself. With several paired phones, the first
-one to connect is used.
+one to connect is used. If CarPlay's screen drops while the iPhone stays
+connected over Bluetooth, the iPhone asks again and CarPlay comes back by
+itself.
 
 Wireless mode stays on from one drive to the next until you turn it off. While
 it is on, the Pi uses its Wi-Fi for the hotspot, so it is off your home

@@ -85,6 +85,11 @@ impl Announcement {
 /// POST /feedback every 2 s while its session lasts.
 pub const SILENCE: Duration = Duration::from_secs(10);
 
+/// How long an iPhone may stay silent before pair-verify, which it
+/// otherwise does at once: a connection it left there would hold back the
+/// next start.
+pub const PAIRING_SILENCE: Duration = Duration::from_secs(60);
+
 pub struct Receiver {
     pub port: u16,
     /// Holds the mDNS record: avahi drops it once the connection closes.
@@ -106,6 +111,11 @@ impl Connections {
 
     pub fn remove(&self, peer: SocketAddr) {
         self.0.lock().unwrap().retain(|(open, _)| *open != peer);
+    }
+
+    /// How many are open.
+    pub fn count(&self) -> usize {
+        self.0.lock().unwrap().len()
     }
 
     /// Shuts each down, so that its session ends; returns how many.
@@ -180,6 +190,11 @@ impl Receiver {
         })
     }
 
+    /// How many iPhones' connections are open now.
+    pub fn connected(&self) -> usize {
+        self.context.connections.count()
+    }
+
     /// Ends the sessions of the iPhones connected now.
     pub fn end_sessions(&self) {
         let ended = self.context.connections.end();
@@ -228,6 +243,9 @@ fn follow(stream: TcpStream, peer: SocketAddr, context: &Context) {
         Ok(writer) => writer,
         Err(e) => return warn!(%e, %peer, "CarPlay: the receiver cannot answer"),
     };
+    if let Err(e) = stream.set_read_timeout(Some(PAIRING_SILENCE)) {
+        warn!(%e, %peer, "CarPlay: pairing waits for the iPhone however long it is silent");
+    }
     let mut reader = BufReader::new(stream);
     let (mut setup, mut verify) = (PairSetup::default(), PairVerify::default());
     // As the iPhone names itself in its requests.
@@ -236,6 +254,18 @@ fn follow(stream: TcpStream, peer: SocketAddr, context: &Context) {
         let request = match read_request(&mut reader) {
             Ok(Some(request)) => request,
             Ok(None) => return info!(%peer, "CarPlay: the connection to the receiver closed"),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                return info!(
+                    %peer,
+                    seconds = PAIRING_SILENCE.as_secs(),
+                    "CarPlay: the iPhone fell silent before pair-verify; its connection ends"
+                );
+            }
             Err(e) => return warn!(%e, %peer, "CarPlay: unreadable request to the receiver"),
         };
         info!(%peer, request = %request.describe(), "CarPlay: request to the receiver");

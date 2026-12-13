@@ -29,7 +29,9 @@
 //!    (`audio`): a call at the call volume, and media turned down while the
 //!    iPhone speaks, as its duckAudio asks. Siri and calls hear the car's
 //!    microphone, from its capture device (`microphone`). A session ends
-//!    when the iPhone closes it, falls silent, or wireless mode ends.
+//!    when the iPhone closes it, falls silent, or wireless mode ends. With
+//!    its iAP2 link still up, the iPhone then says again that CarPlay is
+//!    available, and is started again once no session runs at the receiver.
 //!
 //! The iPhone's video and the projection share the UI's projection view, and
 //! the session keeps the same rules as Android Auto's: one phone at a time,
@@ -160,6 +162,15 @@ impl Accessory {
         }
     }
 
+    /// How many connections the receiver has now; none before it listens.
+    pub fn connected(&self) -> usize {
+        self.receiver
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or(0, Receiver::connected)
+    }
+
     /// The receiver's port, once it listens and is announced; iPhones pair
     /// with `car`.
     fn listen(&self, announcement: Announcement, car: Arc<LongTermKey>) -> Result<u16, String> {
@@ -258,6 +269,10 @@ impl Hotspot for OnHotspot<'_> {
             public_key: key.public_hex(),
             source_version: receiver::SOURCE_VERSION.into(),
         })
+    }
+
+    fn connected(&self) -> usize {
+        self.accessory.connected()
     }
 }
 
