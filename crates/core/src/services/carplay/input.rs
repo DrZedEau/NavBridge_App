@@ -16,8 +16,8 @@
 //! with the hook switch and ended with drop, as LIVI does.
 //!
 //! The phone's other actions are commands of their own: the voice assistant
-//! is requestSiri, pressed (2) then let go (3), as LIVI asks it; the maps,
-//! media and calendar screens are requestUI with the app's URL. The car's
+//! is requestSiri, pressed (2) then let go (3), as LIVI asks it; the maps
+//! and media screens are requestUI with the app's URL. The car's
 //! state goes as LIVI sends it: night mode as setNightMode, and the driving
 //! restrictions as setLimitedUI.
 
@@ -53,11 +53,9 @@ const SIRI_DOWN: i32 = 2;
 const SIRI_UP: i32 = 3;
 
 /// The URLs requestUI opens an app with. maps: is CarPlay's own; the media
-/// screen's is a guess, as LIVI names none, and the calendar's is the iPhone
-/// Calendar's own scheme.
+/// screen's is a guess, as LIVI names none.
 pub const MAPS_URL: &str = "maps:";
 pub const MEDIA_URL: &str = "nowplaying:";
-pub const CALENDAR_URL: &str = "calshow:";
 
 /// The knob's report: its buttons, then its X, Y and wheel steps.
 pub fn knob_report(buttons: u8, x: i8, y: i8, wheel: i8) -> [u8; 4] {
@@ -139,7 +137,6 @@ pub fn commands(input: LentInput) -> Vec<Value> {
         LentInput::Phone(PhoneAction::VoiceAssistant) => vec![siri(SIRI_DOWN), siri(SIRI_UP)],
         LentInput::Phone(PhoneAction::OpenMaps) => vec![request_ui(MAPS_URL)],
         LentInput::Phone(PhoneAction::OpenMedia) => vec![request_ui(MEDIA_URL)],
-        LentInput::Phone(PhoneAction::PhoneCalendar) => vec![request_ui(CALENDAR_URL)],
         _ => Vec::new(),
     }
 }

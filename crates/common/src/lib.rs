@@ -622,16 +622,10 @@ pub enum PhoneAction {
     OpenMedia,
     /// Pauses or resumes, as the phone knows whether music is playing.
     PlayPause,
-    // Further keys, sent as they are: what the phone does with each is not
-    // documented, and may be nothing.
-    PhoneMenu,
+    // Android Auto's further keys, sent as they are; the README says what a
+    // Pixel did with each.
     PhoneMusic,
-    PhoneContacts,
-    PhoneCalendar,
-    PhoneSettings,
-    PhoneNotification,
     PhoneAppSwitch,
-    PhoneRadio,
     PhoneTel,
     /// Any key, by its Android or Android Auto code, sent as it is.
     Key(u32),
@@ -714,14 +708,8 @@ pub enum InputAction {
     OpenMaps,
     OpenMedia,
     PlayPause,
-    PhoneMenu,
     PhoneMusic,
-    PhoneContacts,
-    PhoneCalendar,
-    PhoneSettings,
-    PhoneNotification,
     PhoneAppSwitch,
-    PhoneRadio,
     PhoneTel,
     /// Any key, by its Android or Android Auto code, sent to the phone as it
     /// is: for trying the keys that have no name here.
@@ -827,7 +815,8 @@ mod tests {
     #[test]
     fn a_car_buttons_command_is_named_or_a_key_code() {
         let read = |name: &str| serde_json::from_str::<InputAction>(&format!("\"{name}\""));
-        assert_eq!(read("phone_menu").unwrap(), InputAction::PhoneMenu);
+        assert_eq!(read("phone_music").unwrap(), InputAction::PhoneMusic);
+        assert!(read("phone_menu").is_err());
         assert_eq!(read("phone_key_2").unwrap(), InputAction::PhoneKey(2));
         assert_eq!(
             read("phone_key_65544").unwrap(),

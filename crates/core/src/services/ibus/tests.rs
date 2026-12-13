@@ -712,7 +712,8 @@ fn buttons_reach_the_ui_through_core_tomls_bindings() {
     let (mut board, ibus) = start_on_board(IbusConfig::default(), "menu");
     assert_eq!(sent_to_board(&mut board, 1), ["MENU ON"]);
     // The knob pressed, held and let go; turned two detents to the left; a
-    // button NavBridge does not know, and one with nothing to do.
+    // button NavBridge does not know, and one with nothing to do, as CLOCK
+    // by default.
     board
         .write_all(
             b"OK MENU state=on\n\
@@ -720,6 +721,7 @@ fn buttons_reach_the_ui_through_core_tomls_bindings() {
               EVT BTN name=knob_press phase=hold steps=1\n\
               EVT BTN name=knob_press phase=release steps=1\n\
               EVT BTN name=telephone phase=press steps=1\n\
+              EVT BTN name=clock phase=press steps=1\n\
               EVT BTN name=knob_left phase=press steps=2\n",
         )
         .unwrap();

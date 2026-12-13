@@ -150,7 +150,7 @@ With the phone's screen showing, the car's buttons control it:
 | Preset 5, 6 | Move up or down between parts of the screen |
 | **>**, **<** | Next, previous track |
 | Tape direction | Pause, play |
-| MENU | The phone's home screen |
+| MENU | The phone's home screen: Android Auto's app list |
 | Steering wheel **+**, **−** | Next, previous track |
 | Steering wheel send/end | Voice assistant |
 | Steering wheel **R/T** | Answer a call |

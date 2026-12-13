@@ -443,8 +443,8 @@ frames the board decodes; each command does the same in CarPlay:
 | Preset 4 | `F0 .. .. 48 02` | `open_media` | The media screen |
 | Preset 5, 6 | `F0 .. .. 48 13`, `03` | `up`, `down` | Another region (NavBridge: previous, next) |
 | >, < | `F0 .. .. 48 00`, `10` | `next_track`, `previous_track` | Next, previous track |
-| MENU | `F0 .. .. 48 34` | `phone_home` | Its home screen |
-| CLOCK | `F0 .. .. 48 07` | `phone_calendar` | The calendar, not yet: see below |
+| MENU | `F0 .. .. 48 34` | `phone_home` | Android Auto's launcher, CarPlay's home screen |
+| CLOCK | `F0 .. .. 48 07` | None | Nothing, until `[ibus.buttons]` gives it a command |
 | Tape direction | `F0 .. .. 48 14` | `play_pause` | Pause or resume |
 | Knob press | `F0 .. .. 48 05` | `select` | Click (NavBridge: open) |
 | Knob turn | `F0 .. .. 49 xx` | `left`, `right` | The previous or next item, one per detent |
@@ -458,14 +458,12 @@ frames the board decodes; each command does the same in CarPlay:
 - Telephone, AM, FM, MODE, RADIO, TONE, SELECT and INFO switch the screen on
   the board, which keeps them: they have no name in `[ibus.buttons]` and
   cannot be bound.
-- `phone_calendar` sends Android Auto its CALENDAR key, and CarPlay
-  `requestUI` with `calshow:`, the iPhone Calendar's URL. It does not work
-  yet: Android Auto ignores the key (a Pixel 10, wireless, December 2026), and
-  CarPlay's URL is untried.
-- Eight commands send Android Auto further keys, and CarPlay nothing:
-  `phone_menu`, `phone_music`, `phone_contacts`, `phone_settings`,
-  `phone_notification`, `phone_app_switch`, `phone_radio` and `phone_tel`.
-  What the phone does with each is not documented, and may be nothing.
+- Three commands send Android Auto further keys, and CarPlay nothing:
+  `phone_music`, `phone_app_switch` and `phone_tel` (see Android Auto's
+  commands, as tested). Six more, which a Pixel ignored, were taken out:
+  `phone_menu`, `phone_contacts`, `phone_calendar`, `phone_settings`,
+  `phone_notification` and `phone_radio`. A core.toml that still names one
+  stops the core at start; `phone_key_<code>` sends any of their keys.
 - `phone_key_<code>` sends any key by its Android or Android Auto code, such
   as `phone_key_2` (SOFT_RIGHT) or `phone_key_65544` (TURN_CARD), and the car
   then also tells the phone it has that key, for trying the keys that have no
@@ -512,6 +510,40 @@ warning when the board's I-Bus queue was full (`result=busy`). With
 
 With `RUST_LOG=debug`, the core logs `I-Bus button` with each one, pressed,
 held or released.
+
+### Android Auto's commands, as tested
+
+Each command was sent to the core as the UI sends it, and the phone's picture
+compared before and after: a Pixel 10 on wireless Android Auto, with Spotify
+playing, on 13 December 2026. The commands that did nothing were tried on the
+launcher, the dashboard, Google Maps and Spotify, then taken out of NavBridge;
+`phone_key_<code>` still sends their keys.
+
+| Command | Key sent | What the phone does |
+| --- | --- | --- |
+| `up`, `down` | DPAD_UP, DPAD_DOWN (19, 20) | The focus moves to the region above or below |
+| `left`, `right` | ROTARY_CONTROLLER (65536), −1 or +1 | The focus moves to the previous or next item |
+| `select` | DPAD_CENTER (23) | Presses the focused item |
+| `back` | BACK (4) | Back a screen |
+| `home`, `phone_home` | HOME (3) | The launcher, the grid of apps (not the dashboard) |
+| `phone_app_switch` | APP_SWITCH (187) | The launcher, as `phone_home` |
+| `open_maps` | NAVIGATION (65538) | The navigation app |
+| `open_media` | MEDIA (65537) | The media app's now-playing screen |
+| `phone_music` | MUSIC (209) | The media app's now-playing screen, as `open_media` |
+| `phone_tel` | TEL (65540) | The phone app's recent calls, without calling |
+| `play_pause` | MEDIA_PLAY_PAUSE (85) | Pauses or resumes |
+| `next_track` | MEDIA_NEXT (87) | The next track |
+| `previous_track` | MEDIA_PREVIOUS (88) | Back to the track's start; again within a few seconds, the previous track |
+| `voice_assistant` | SEARCH (84) | The assistant (Gemini) |
+| `answer_call` | CALL (5) | Answers a ringing call; with none, the phone app's recent calls |
+| `end_call` | ENDCALL (6) | Declines a ringing call, or hangs up; with none, nothing |
+| `night_mode`, `normal_mode` | Night mode, not a key | Night or day colours |
+| `phone_menu`, taken out | MENU (82) | Nothing |
+| `phone_contacts`, taken out | CONTACTS (207) | Nothing |
+| `phone_calendar`, taken out | CALENDAR (208) | Nothing |
+| `phone_settings`, taken out | SETTINGS (176) | Nothing |
+| `phone_notification`, taken out | NOTIFICATION (83) | Nothing |
+| `phone_radio`, taken out | RADIO (65539) | Nothing but a note, "Android Auto not available" |
 
 ### CD changer menu
 

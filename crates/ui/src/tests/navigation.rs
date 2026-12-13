@@ -241,22 +241,12 @@ fn the_phones_further_keys_act_as_its_other_commands_do() {
     use navbridge_common::{InputAction as Input, PhoneAction as Phone};
     let shipped = include_str!("../../../../config/keyboard.toml");
     for (name, input, phone) in [
-        ("phone_menu", Input::PhoneMenu, Phone::PhoneMenu),
         ("phone_music", Input::PhoneMusic, Phone::PhoneMusic),
-        ("phone_contacts", Input::PhoneContacts, Phone::PhoneContacts),
-        ("phone_calendar", Input::PhoneCalendar, Phone::PhoneCalendar),
-        ("phone_settings", Input::PhoneSettings, Phone::PhoneSettings),
-        (
-            "phone_notification",
-            Input::PhoneNotification,
-            Phone::PhoneNotification,
-        ),
         (
             "phone_app_switch",
             Input::PhoneAppSwitch,
             Phone::PhoneAppSwitch,
         ),
-        ("phone_radio", Input::PhoneRadio, Phone::PhoneRadio),
         ("phone_tel", Input::PhoneTel, Phone::PhoneTel),
     ] {
         // No key until keyboard.toml gives one.
@@ -389,14 +379,8 @@ fn car_buttons_act_as_the_keyboard_bindings_of_the_same_name() {
         OpenMaps,
         OpenMedia,
         PlayPause,
-        PhoneMenu,
         PhoneMusic,
-        PhoneContacts,
-        PhoneCalendar,
-        PhoneSettings,
-        PhoneNotification,
         PhoneAppSwitch,
-        PhoneRadio,
         PhoneTel,
     ] {
         let name = serde_json::to_value(action).unwrap();

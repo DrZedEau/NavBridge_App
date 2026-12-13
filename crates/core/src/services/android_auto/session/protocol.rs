@@ -128,16 +128,11 @@ pub(super) mod keycode {
     pub const ROTARY_CONTROLLER: u32 = 65536;
     pub const MEDIA: u32 = 65537;
     pub const NAVIGATION: u32 = 65538;
-    // Further keys for core.toml's buttons, sent as they are: what the phone
-    // does with each is not documented, and may be nothing.
-    pub const MENU: u32 = 82;
-    pub const NOTIFICATION: u32 = 83;
-    pub const SETTINGS: u32 = 176;
+    // Further keys for core.toml's buttons, sent as they are. A Pixel ignored
+    // MENU, NOTIFICATION, SETTINGS, CONTACTS, CALENDAR and RADIO, which are
+    // left out: phone_key_<code> still sends any of them.
     pub const APP_SWITCH: u32 = 187;
-    pub const CONTACTS: u32 = 207;
-    pub const CALENDAR: u32 = 208;
     pub const MUSIC: u32 = 209;
-    pub const RADIO: u32 = 65539;
     pub const TEL: u32 = 65540;
 }
 
@@ -159,14 +154,8 @@ pub const KEYS: &[u32] = &[
     keycode::ROTARY_CONTROLLER,
     keycode::MEDIA,
     keycode::NAVIGATION,
-    keycode::MENU,
-    keycode::NOTIFICATION,
-    keycode::SETTINGS,
     keycode::APP_SWITCH,
-    keycode::CONTACTS,
-    keycode::CALENDAR,
     keycode::MUSIC,
-    keycode::RADIO,
     keycode::TEL,
 ];
 

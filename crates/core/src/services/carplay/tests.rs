@@ -2400,7 +2400,6 @@ mod input_and_connections {
         for (action, url) in [
             (PhoneAction::OpenMaps, MAPS_URL),
             (PhoneAction::OpenMedia, MEDIA_URL),
-            (PhoneAction::PhoneCalendar, CALENDAR_URL),
         ] {
             let [command] = &commands(LentInput::Phone(action))[..] else {
                 panic!("one request for {action:?}");

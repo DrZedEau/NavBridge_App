@@ -316,7 +316,6 @@ fn default_buttons() -> BTreeMap<Button, InputAction> {
         (Button::Next, InputAction::NextTrack),
         (Button::Previous, InputAction::PreviousTrack),
         (Button::Menu, InputAction::PhoneHome),
-        (Button::Clock, InputAction::PhoneCalendar),
         (Button::TapeDirection, InputAction::PlayPause),
         (Button::KnobPress, InputAction::Select),
         (Button::KnobLeft, InputAction::Left),
@@ -343,8 +342,9 @@ mod tests {
         assert_eq!(c.android_auto.projection, c.projection);
         assert!(c.ibus.enabled);
         assert_eq!(c.ibus.device, IbusConfig::default().device);
-        // The shipped table is the built-in one.
+        // The shipped table is the built-in one, where CLOCK does nothing.
         assert_eq!(c.ibus.buttons, default_buttons());
+        assert!(!c.ibus.buttons.contains_key(&Button::Clock));
         // No key codes: the car offers the phone its own keys alone.
         assert!(c.ibus.phone_keys().is_empty());
         assert!(c.ibus.shutdown);
@@ -379,14 +379,8 @@ mod tests {
         );
         // The phone's further keys can go on any button.
         for (name, action) in [
-            ("phone_menu", InputAction::PhoneMenu),
             ("phone_music", InputAction::PhoneMusic),
-            ("phone_contacts", InputAction::PhoneContacts),
-            ("phone_calendar", InputAction::PhoneCalendar),
-            ("phone_settings", InputAction::PhoneSettings),
-            ("phone_notification", InputAction::PhoneNotification),
             ("phone_app_switch", InputAction::PhoneAppSwitch),
-            ("phone_radio", InputAction::PhoneRadio),
             ("phone_tel", InputAction::PhoneTel),
         ] {
             let c: CoreConfig =
@@ -409,8 +403,9 @@ mod tests {
             Some(&InputAction::PhoneKey(2))
         );
         assert_eq!(c.ibus.phone_keys(), [2, 65544]);
-        // A wrong one is shown where core.toml has it.
-        for wrong in ["phone_key_x", "phone_soft_right"] {
+        // A wrong one, or one taken out as the phone ignored it, is shown where
+        // core.toml has it.
+        for wrong in ["phone_key_x", "phone_soft_right", "phone_calendar"] {
             let error =
                 toml::from_str::<CoreConfig>(&format!("[ibus.buttons]\nmenu = \"{wrong}\""))
                     .unwrap_err()
