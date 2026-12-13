@@ -69,7 +69,7 @@ fn layout(ui_width: u32) -> Layout {
 }
 
 /// Which drawing the page shows for Settings' Car, as the page numbers them:
-/// each model's own, `cars/<model>.svg`, in Settings' order from 0.
+/// each model's own, `cars/<model>.svg`, in `CarModel::ALL`'s order from 0.
 pub(crate) fn drawing(model: CarModel) -> i32 {
     CarModel::ALL.iter().position(|&m| m == model).unwrap_or(0) as i32
 }

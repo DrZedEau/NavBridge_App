@@ -178,7 +178,7 @@ saved at once.
 | Page | Row | What it does |
 | --- | --- | --- |
 | Settings | Reverse | The screen in reverse: **PDC** (the parking sensors), **Camera** (the reverse camera), or **None** (the screen stays as it is) |
-| Settings | Body | The car drawn on the PDC page: E85, E86, E46, E38, E39, E83, or a body type (Compact, SUV, Coupe, Sedan) |
+| Settings | Body | The car drawn on the PDC page, in alphabetical order: Compact, Coupe, E38, E39, E46, E83, E85, E86, Sedan, SUV. The E codes are BMW models, the others body types for any car |
 | Settings | Autoswitch | **On** switches the screen to NavBridge when it starts, from the next drive |
 | Settings | GNSS rate | The GPS receiver's positions per second: **1Hz**, **2Hz**, **5Hz** or **10Hz**, at once. Until you choose, the receiver's own rate |
 | Audio | Speakers | NavBridge's volume, in steps of 10% |

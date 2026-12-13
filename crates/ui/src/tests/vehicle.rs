@@ -98,7 +98,7 @@ fn the_pdcs_fields_show_only_while_it_answers_with_a_band_per_object() {
 #[test]
 fn each_car_model_has_its_drawing() {
     use navbridge_common::CarModel;
-    // The page's numbers: each model's cars/<model>.svg, in Settings' order,
+    // The page's numbers: each model's cars/<model>.svg, in CarModel::ALL's order,
     // as app.slint picks them; Sedan's, the last, also for any other number.
     assert_eq!(
         CarModel::ALL.map(pdc::drawing),

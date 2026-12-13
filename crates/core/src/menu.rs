@@ -334,7 +334,11 @@ const CODECS: [CodecChoice; 3] = [CodecChoice::H264, CodecChoice::H265, CodecCho
 fn next(key: &str, current: &str) -> Option<String> {
     let choices: Vec<String> = match key {
         "REVERSE" => ReverseView::ALL.iter().map(|v| v.name().into()).collect(),
-        "BODY_TYPE" => CarModel::ALL.iter().map(|m| m.name().into()).collect(),
+        "BODY_TYPE" => {
+            let mut names: Vec<String> = CarModel::ALL.iter().map(|m| m.name().into()).collect();
+            names.sort_by_key(|name| name.to_lowercase());
+            names
+        }
         "GNSS_RATE" => GNSS_RATES.iter().map(|&hz| hertz(hz.into())).collect(),
         "DPI" => DPI_CHOICES.iter().map(ToString::to_string).collect(),
         "CODEC" => CODECS.iter().map(|&c| codec(c).into()).collect(),
@@ -566,9 +570,19 @@ mod tests {
         let next = |key: &str, current: &str| next(key, current).unwrap();
         assert_eq!(next("REVERSE", "None"), "Camera");
         assert_eq!(next("REVERSE", "PDC"), "None");
-        assert_eq!(next("BODY_TYPE", "E83"), "Compact");
-        assert_eq!(next("BODY_TYPE", "Coupe"), "Sedan");
-        assert_eq!(next("BODY_TYPE", "Sedan"), "E85");
+        // In alphabetical order.
+        let mut body = String::new();
+        let order: Vec<String> = (0..10)
+            .map(|_| {
+                body = next("BODY_TYPE", &body);
+                body.clone()
+            })
+            .collect();
+        assert_eq!(
+            order,
+            ["Compact", "Coupe", "E38", "E39", "E46", "E83", "E85", "E86", "Sedan", "SUV"]
+        );
+        assert_eq!(next("BODY_TYPE", "SUV"), "Compact");
         assert_eq!(next("GNSS_RATE", "1Hz"), "2Hz");
         assert_eq!(next("GNSS_RATE", "10Hz"), "1Hz");
         // A rate of the receiver's own that the menu does not list.

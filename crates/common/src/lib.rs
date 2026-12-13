@@ -460,7 +460,8 @@ pub enum CarModel {
 }
 
 impl CarModel {
-    /// The CD changer menu's order.
+    /// The PDC page's drawings, numbered in this order; the CD changer menu
+    /// lists them alphabetically.
     pub const ALL: [CarModel; 10] = [
         CarModel::E85,
         CarModel::E86,
