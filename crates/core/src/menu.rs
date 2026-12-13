@@ -47,12 +47,9 @@ enum Choice {
 
 /// Each section's keys, in the board's order.
 const SECTIONS: [(&str, &[&str]); 7] = [
-    (
-        "SETTINGS",
-        &["REVERSE", "FORMAT", "AUTO_SWITCH", "BODY_TYPE"],
-    ),
+    ("SETTINGS", &["REVERSE", "AUTO_SWITCH", "BODY_TYPE"]),
     ("AUDIO", &["SPEAKERS", "MIC", "CALLS"]),
-    ("VIDEO", &["DPI", "CODEC"]),
+    ("VIDEO", &["DPI", "CODEC", "FORMAT"]),
     ("GNSS", &["FIX", "SATS", "LAT", "LON"]),
     ("SYSTEM", &["MODEL", "CPU", "TEMP", "RAM"]),
     (
@@ -569,6 +566,7 @@ mod tests {
             ["PAIRING", "PHONE1", "PHONE2", "PHONE3", "PHONE4"]
         );
         assert_eq!(keys("WIRELESS").unwrap(), ["WIRELESS", "PASSWORD"]);
+        assert_eq!(keys("VIDEO").unwrap(), ["DPI", "CODEC", "FORMAT"]);
         // Each phone key is a place in the list.
         for (index, key) in keys("PHONES").unwrap()[1..].iter().enumerate() {
             assert_eq!(phone_index(key), Some(index));

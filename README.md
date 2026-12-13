@@ -527,9 +527,9 @@ sends `value=Next`, and the core picks the next of its own choices:
 
 | Section | Keys |
 | --- | --- |
-| SETTINGS | `REVERSE` (`reverse_view`), `FORMAT` (`aspect_ratio`), `AUTO_SWITCH`, `BODY_TYPE` (`car_model`) |
+| SETTINGS | `REVERSE` (`reverse_view`), `AUTO_SWITCH`, `BODY_TYPE` (`car_model`) |
 | AUDIO | `SPEAKERS` and `MIC` (`volume`, `microphone`), `CALLS` (`call_volume_db`) |
-| VIDEO | `DPI`, `CODEC` (`H264`, `H265` or `AUTO`, for the next phone) |
+| VIDEO | `DPI`, `CODEC` (`H264`, `H265` or `AUTO`, for the next phone), `FORMAT` (`aspect_ratio`) |
 | GNSS | `FIX`, `SATS`, `LAT`, `LON` |
 | SYSTEM | `MODEL`, `CPU`, `TEMP`, `RAM` |
 | PHONES | `PAIRING` (seconds left, `On` opens pairing, `Off` closes it), `PHONE1` to `PHONE4` (paired phones, `Disconnect`, or `Forget` to unpair) |

@@ -43,9 +43,9 @@ the Pi is off. You can browse the menu while the Pi boots, but values show
 | Entry | What it has |
 | --- | --- |
 | NavBridge | **AA - CarPlay**, **Wireless**, **Pair phone** and **Paired phones** |
-| Settings | The reverse screen, the display's shape, the switch to NavBridge at start, the car's drawing |
+| Settings | The reverse screen, the switch to NavBridge at start, the car's drawing |
 | Audio | Speaker, microphone and call levels |
-| Video | The phone's picture: DPI and codec |
+| Video | The phone's picture: DPI, codec and the display's shape |
 | GNSS | The GPS receiver: fix, satellites, position |
 | System | The Pi: model, CPU, temperature, memory |
 
@@ -178,7 +178,6 @@ saved at once.
 | Page | Row | What it does |
 | --- | --- | --- |
 | Settings | Reverse | The screen in reverse: **PDC** (the parking sensors), **Camera** (the reverse camera), or **None** (the screen stays as it is) |
-| Settings | Display | **16:9** or **4:3**, the screen's shape, at once: the phone's screen starts again in it |
 | Settings | Auto RGB | **On** switches the screen to NavBridge when it starts, from the next drive |
 | Settings | Body | The car drawn on the PDC page: E85, E86, E46, E38, E39, E83, or a body type (Compact, SUV, Coupe, Sedan) |
 | Audio | Speakers | NavBridge's volume, in steps of 10% |
@@ -186,6 +185,7 @@ saved at once.
 | Audio | Calls | The caller's volume, from 0 to +10 dB, in steps of 1 dB |
 | Video | DPI | The size of the phone's text and icons, 140 or 160, from the phone's next connection |
 | Video | Codec | H264, H265 or AUTO, from the phone's next connection |
+| Video | Display | **16:9** or **4:3**, the screen's shape, at once: the phone's screen starts again in it |
 | GNSS | Fix, Sats, Lat, Lon | Whether the receiver has a fix (3D, 2D, No fix, No receiver…), satellites used/seen, and the position |
 | System | Pi, CPU, Temp, RAM | The Pi's model, CPU use, temperature and memory |
 
