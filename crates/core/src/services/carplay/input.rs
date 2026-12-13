@@ -9,7 +9,9 @@
 //! and select, back and home are tapped when pressed, each a report and then
 //! the one that lets go. The touch screen's report is six bytes a finger: its
 //! index, whether it touches, then X and Y in the screen's pixels, each two
-//! bytes little-endian. The media and telephony keys are their devices': a
+//! bytes little-endian; on a 4:3 panel, a touch on the UI lands in the
+//! 640x480 the iPhone draws in, between its margins, as Android Auto's
+//! touches do. The media and telephony keys are their devices': a
 //! byte, the key's place in its list, then 0 to let go. A call is answered
 //! with the hook switch and ended with drop, as LIVI does.
 //!
@@ -80,8 +82,10 @@ pub fn touch_report(touching: bool, x: u32, y: u32) -> Vec<u8> {
 }
 
 /// The reports that stand for `input`, each for its device; none for what
-/// CarPlay has no device for.
-pub fn reports(input: LentInput) -> Vec<(u32, Vec<u8>)> {
+/// CarPlay has no device for. A touch is at X and Y in the picture the UI
+/// shows: the screen's but for the `margin` columns the iPhone leaves black,
+/// half on each side.
+pub fn reports(input: LentInput, margin: u32) -> Vec<(u32, Vec<u8>)> {
     let knob = |buttons, x, y, wheel| (KNOB_UID, knob_report(buttons, x, y, wheel).to_vec());
     // A step or a button, then the knob at rest.
     let tap = |report| vec![report, knob(0, 0, 0, 0)];
@@ -105,6 +109,8 @@ pub fn reports(input: LentInput) -> Vec<(u32, Vec<u8>)> {
         LentInput::Phone(PhoneAction::EndCall) => telephony(TELEPHONY_DROP),
         LentInput::Phone(_) | LentInput::Night(_) | LentInput::Restricted(_) => Vec::new(),
         LentInput::Touch(kind, x, y) => {
+            let shown = u32::from(SCREEN_PIXELS.0).saturating_sub(margin);
+            let x = margin / 2 + x.min(shown.saturating_sub(1));
             vec![(TOUCH_UID, touch_report(kind != TouchKind::Up, x, y))]
         }
     }
@@ -147,13 +153,14 @@ pub fn hid_send_report(uid: u32, report: &[u8]) -> Value {
     ])
 }
 
-/// Sends the iPhone the UI's `input` on `events` until the view is back.
-pub fn follow_input(input: Receiver<LentInput>, events: EventChannel) {
+/// Sends the iPhone the UI's `input` on `events` until the view is back;
+/// the iPhone leaves `margin` columns black, half on each side.
+pub fn follow_input(input: Receiver<LentInput>, events: EventChannel, margin: u32) {
     let spawned = thread::Builder::new()
         .name("carplay-input".into())
         .spawn(move || {
             for input in input {
-                let mut sent: Vec<Value> = reports(input)
+                let mut sent: Vec<Value> = reports(input, margin)
                     .into_iter()
                     .map(|(uid, report)| {
                         let uid_hex = format!("{uid:x}");

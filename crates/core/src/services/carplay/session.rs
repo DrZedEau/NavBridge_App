@@ -556,8 +556,10 @@ pub fn auth_setup<R: Registers>(
 
 /// GET /info's answer for `car`, with LIVI's keys: the car, its screen and
 /// input devices, the audio it takes, and what CarPlay may ask of the
-/// screen and audio (modes).
-pub fn info(car: &Announcement) -> Value {
+/// screen and audio (modes). The iPhone leaves `margin` columns of its
+/// screen black, half on each side, as Android Auto's margins: 160 on a 4:3
+/// panel, so that it draws in the middle 640x480.
+pub fn info(car: &Announcement, margin: u32) -> Value {
     let mut entries = vec![
         ("sourceVersion", SOURCE_VERSION.into()),
         ("features", FEATURE_BITS.into()),
@@ -575,7 +577,7 @@ pub fn info(car: &Announcement) -> Value {
             "extendedFeatures",
             vec!["vocoderInfo".into(), "enhancedRequestCarUI".into()].into(),
         ),
-        ("displays", vec![screen()].into()),
+        ("displays", vec![screen(margin)].into()),
         (
             "hidDevices",
             vec![
@@ -696,10 +698,13 @@ fn audio_formats() -> Value {
     .into()
 }
 
-fn screen() -> Value {
+/// The screen; with a `margin`, the view area the iPhone draws in: the
+/// middle of the screen, between the margin's halves, as LIVI describes a
+/// view area.
+fn screen(margin: u32) -> Value {
     let (width, height) = SCREEN_PIXELS;
     let (width_mm, height_mm) = SCREEN_MILLIMETRES;
-    dict([
+    let mut entries = vec![
         ("uuid", SCREEN_UUID.into()),
         ("type", MAIN_SCREEN.into()),
         ("maxFPS", SCREEN_FPS.into()),
@@ -711,7 +716,23 @@ fn screen() -> Value {
         ("primaryInputDevice", PRIMARY_INPUT.into()),
         ("cornerMasks", false.into()),
         ("adjacentViewAreas", Vec::new().into()),
-    ])
+    ];
+    if margin > 0 {
+        let view = dict([
+            (
+                "widthPixels",
+                u32::from(width).saturating_sub(margin).into(),
+            ),
+            ("heightPixels", height.into()),
+            ("originXPixels", (margin / 2).into()),
+            ("originYPixels", 0u32.into()),
+            ("viewAreaTransitionControl", false.into()),
+            ("viewAreaSupportsFocusTransfer", false.into()),
+        ]);
+        entries.push(("viewAreas", vec![view].into()));
+        entries.push(("initialViewArea", 0u32.into()));
+    }
+    dict(entries)
 }
 
 fn hid_device(uid: u32, name: &str, descriptor: Vec<u8>) -> Value {

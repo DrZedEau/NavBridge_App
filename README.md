@@ -35,7 +35,10 @@ At 4:3, every screen is laid out 320 wide. Android Auto is asked for margins of
 the 640x480 between them, and circles stay round; the core publishes only that
 part, averaged 2:1 like the 5:3 panel's. A phone in a session when the shape
 changes starts that session again, to get the margins. On the 400x240 panel, 4:3
-draws the layout on the left, with black on the right.
+draws the layout on the left, with black on the right. CarPlay's iPhone is
+told the same: it draws in a view area, the 640x480 between the margins, and
+touches land there. Its session, if it started with another shape, ends for
+the iPhone to start it again.
 
 ## Architecture
 

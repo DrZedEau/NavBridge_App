@@ -13,7 +13,8 @@
    by settings.toml's `aspect_ratio`); in a PC window, frontend.toml's `scale = 2` draws
    it twice as large. Android Auto runs at
    **800x480**, between margins of 80 columns on a 4:3 panel, so that the phone
-   draws at 640x480; its DPI is configurable (default 160).
+   draws at 640x480; its DPI is configurable (default 160). CarPlay's iPhone
+   draws on the same 800x480, in a view area between the same margins.
 6. Video is H.264, or H.265 when chosen, decoded with FFmpeg: H.264 on the
    board's hardware decoder where there is one (Pi 4 / CM4), in software
    otherwise (Pi 5 / CM5); H.265 on the HEVC hardware of the Pi 4 and 5, in
@@ -465,6 +466,12 @@ Android phone has it. While it is lent, the UI's keys, touches and home key go
 to the iPhone instead of Android Auto (`carplay::input`): hidSendReport on the
 event channel, from the knob and touch screen GET /info offers (left and right
 turn the knob, up and down nudge it, select, back and home tap its buttons).
+On a 4:3 panel, as for Android Auto, GET /info's screen has a view area, the
+middle 640x480 of the 800x480 (`originXPixels` 80), which the iPhone draws in,
+as LIVI describes a view area; the decoder publishes that part, and touches
+land there, 80 columns in. A session that started with another shape, as
+before a 4:3 UI said its size, ends at the iPhone's next request, for the
+iPhone to start it again with the margins.
 A session ends when the iPhone closes it, falls silent for 10 s (it asks POST
 /feedback every 2 s), or wireless mode ends. With its iAP2 link still up, an
 iPhone whose session ended, refused or lost, says again that wireless CarPlay

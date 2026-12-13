@@ -89,12 +89,14 @@ pub struct Streams {
 
 impl Streams {
     /// For the iPhone `phone` at `iphone`, with the coprocessor `mfi` finds;
-    /// its main screen shows in `screen`; its sound plays, and the car's
-    /// microphone is captured, on ALSA's `sound` devices.
+    /// its main screen shows in `screen`, where it leaves `margin` columns
+    /// black, half on each side; its sound plays, and the car's microphone is
+    /// captured, on ALSA's `sound` devices.
     pub fn new(
         iphone: SocketAddr,
         mfi: CarPlayConfig,
         screen: Option<ProjectionScreen>,
+        margin: u32,
         phone: &str,
         sound: Option<Devices>,
     ) -> Self {
@@ -103,6 +105,7 @@ impl Streams {
             mfi,
             show: Show {
                 screen,
+                margin,
                 phone: phone.into(),
                 events: EventChannel::default(),
                 ducking: Ducking::default(),
@@ -780,6 +783,9 @@ pub fn nal_types(frame: &[u8], hevc: bool) -> Option<Vec<u8>> {
 struct Show {
     /// None where there is no projection, as in tests.
     screen: Option<ProjectionScreen>,
+    /// The columns the iPhone leaves black, half on each side, as GET /info
+    /// said: 160 on a 4:3 panel.
+    margin: u32,
     phone: String,
     events: EventChannel,
     ducking: Ducking,
@@ -886,7 +892,7 @@ fn follow_screen(stream: TcpStream, kind: i128, key: [u8; 32], show: &Show, on: 
                 if lent.is_none() && kind == MAIN_SCREEN {
                     lent = show.lend();
                     if let Some(input) = lent.as_mut().and_then(LentScreen::take_input) {
-                        input::follow_input(input, show.events.clone());
+                        input::follow_input(input, show.events.clone(), show.margin);
                     }
                 }
                 if let Some(lent) = &lent {

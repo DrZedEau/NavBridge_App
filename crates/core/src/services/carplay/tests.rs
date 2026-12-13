@@ -1883,7 +1883,7 @@ mod session_and_streams {
         };
         let calls = Rc::new(RefCell::new(Calls::default()));
         let shared = vec![9u8; 32];
-        let mut session = Session::new(FakeOutside(calls.clone()), info(&car), shared.clone());
+        let mut session = Session::new(FakeOutside(calls.clone()), info(&car, 0), shared.clone());
         let setup = |body: &Value| request("SETUP", "rtsp://fe80::1/4242", bplist::encode(body));
 
         // GET /info: the car, its screen and its input devices.
@@ -1909,6 +1909,8 @@ mod session_and_streams {
         let size =
             ["widthPixels", "heightPixels"].map(|key| display.get(key).and_then(Value::integer));
         assert_eq!(size, [Some(800), Some(480)]);
+        // The panel's shape: the iPhone draws on the whole screen.
+        assert_eq!(display.get("viewAreas"), None);
         let devices = info.get("hidDevices").and_then(Value::array).unwrap();
         let Some(Value::Data(touch)) = devices[0].get("hidDescriptor") else {
             panic!("{info}");
@@ -2332,13 +2334,13 @@ mod input_and_connections {
         ] {
             // Tapped on press, the knob then at rest; nothing on release.
             assert_eq!(
-                reports(LentInput::Key(key, true)),
+                reports(LentInput::Key(key, true), 0),
                 [knob(report), rest.clone()]
             );
-            assert!(reports(LentInput::Key(key, false)).is_empty());
+            assert!(reports(LentInput::Key(key, false), 0).is_empty());
         }
         assert_eq!(
-            reports(LentInput::Phone(PhoneAction::PhoneHome)),
+            reports(LentInput::Phone(PhoneAction::PhoneHome), 0),
             [knob([KNOB_HOME, 0, 0, 0]), rest]
         );
         assert_eq!(knob_report(0, -127, 127, -1), [0, 0x81, 0x7F, 0xFF]);
@@ -2349,7 +2351,7 @@ mod input_and_connections {
             (PhoneAction::PreviousTrack, MEDIA_PREVIOUS),
         ] {
             assert_eq!(
-                reports(LentInput::Phone(action)),
+                reports(LentInput::Phone(action), 0),
                 [(MEDIA_UID, vec![key]), (MEDIA_UID, vec![0])]
             );
             assert!(commands(LentInput::Phone(action)).is_empty());
@@ -2384,7 +2386,7 @@ mod input_and_connections {
             assert_eq!(command.get("type").and_then(Value::text), Some("requestUI"));
             let params = command.get("params").unwrap();
             assert_eq!(params.get("url").and_then(Value::text), Some(url));
-            assert!(reports(LentInput::Phone(action)).is_empty());
+            assert!(reports(LentInput::Phone(action), 0).is_empty());
         }
         assert!(commands(LentInput::Phone(PhoneAction::AnswerCall)).is_empty());
         assert!(commands(LentInput::Key(NavigationKey::Select, true)).is_empty());
@@ -2397,7 +2399,7 @@ mod input_and_connections {
             (PhoneAction::EndCall, TELEPHONY_DROP),
         ] {
             assert_eq!(
-                reports(LentInput::Phone(action)),
+                reports(LentInput::Phone(action), 0),
                 [(TELEPHONY_UID, vec![key]), (TELEPHONY_UID, vec![0])]
             );
         }
@@ -2416,7 +2418,7 @@ mod input_and_connections {
     #[test]
     fn the_cars_state_goes_as_night_mode_and_limited_ui() {
         let sent = |input| {
-            assert!(reports(input).is_empty());
+            assert!(reports(input, 0).is_empty());
             let [command] = &commands(input)[..] else {
                 panic!("one command for {input:?}");
             };
@@ -2443,16 +2445,72 @@ mod input_and_connections {
     }
 
     #[test]
+    fn on_a_4_3_panel_the_iphone_draws_between_margins() {
+        use crate::services::carplay::receiver::Announcement;
+        use crate::services::carplay::session::info;
+
+        let car = Announcement {
+            name: "NavBridge-984B".into(),
+            interface: "wlan0".into(),
+            device_id: "88:A2:9E:53:85:17".into(),
+            public_key: "ab".repeat(32),
+            pairing_id: "6F1E0C2A-0000-4000-8000-000000000000".into(),
+            bluetooth: None,
+        };
+        // As Android Auto's: the 800x480 screen, of which the iPhone draws
+        // in the middle 640x480, 80 columns from each side.
+        let info = bplist::decode(&bplist::encode(&info(&car, 160))).unwrap();
+        let display = &info.get("displays").and_then(Value::array).unwrap()[0];
+        let number = |value: &Value, key: &str| value.get(key).and_then(Value::integer);
+        assert_eq!(
+            [
+                number(display, "widthPixels"),
+                number(display, "heightPixels")
+            ],
+            [Some(800), Some(480)]
+        );
+        let areas = display.get("viewAreas").and_then(Value::array).unwrap();
+        assert_eq!(areas.len(), 1);
+        assert_eq!(
+            [
+                "widthPixels",
+                "heightPixels",
+                "originXPixels",
+                "originYPixels"
+            ]
+            .map(|key| number(&areas[0], key)),
+            [Some(640), Some(480), Some(80), Some(0)]
+        );
+        assert_eq!(number(display, "initialViewArea"), Some(0));
+
+        // A touch on the UI's left edge lands on the view area's; one past
+        // its right edge, on the view area's last column.
+        let x = |touch: Vec<(u32, Vec<u8>)>| u16::from_le_bytes([touch[0].1[2], touch[0].1[3]]);
+        assert_eq!(
+            x(reports(LentInput::Touch(TouchKind::Down, 0, 10), 160)),
+            80
+        );
+        assert_eq!(
+            x(reports(LentInput::Touch(TouchKind::Move, 320, 10), 160)),
+            400
+        );
+        assert_eq!(
+            x(reports(LentInput::Touch(TouchKind::Up, 5000, 10), 160)),
+            719
+        );
+    }
+
+    #[test]
     fn touches_are_the_touch_screens_reports() {
         // Six bytes a finger: its index, touching, X and Y little-endian.
-        let down = reports(LentInput::Touch(TouchKind::Down, 0x123, 0x45));
+        let down = reports(LentInput::Touch(TouchKind::Down, 0x123, 0x45), 0);
         assert_eq!(
             down,
             [(TOUCH_UID, vec![0, 1, 0x23, 0x01, 0x45, 0, 1, 0, 0, 0, 0, 0])]
         );
-        let moved = reports(LentInput::Touch(TouchKind::Move, 10, 20));
+        let moved = reports(LentInput::Touch(TouchKind::Move, 10, 20), 0);
         assert_eq!(moved[0].1[..6], [0, 1, 10, 0, 20, 0]);
-        let up = reports(LentInput::Touch(TouchKind::Up, 10, 20));
+        let up = reports(LentInput::Touch(TouchKind::Up, 10, 20), 0);
         assert_eq!(up[0].1[..6], [0, 0, 10, 0, 20, 0]);
         // Within the screen's 800x480 pixels.
         assert_eq!(
@@ -2722,6 +2780,7 @@ mod sound {
             SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
             CarPlayConfig::default(),
             None,
+            0,
             "iPhone",
             None,
         );

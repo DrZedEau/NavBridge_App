@@ -65,6 +65,13 @@ impl ProjectionScreen {
         true
     }
 
+    /// The columns of the 800x480 picture a phone is to leave black, half on
+    /// each side, so that it draws in the UI's shape: 160 for a 4:3 UI, as
+    /// Android Auto's margins.
+    pub fn margin_width(&self) -> u32 {
+        self.frame_size.margin_width()
+    }
+
     /// The phone asks for the car's own screen, as Android Auto's exit does.
     pub fn ask_for_car_screen(&self) {
         let _ = self.events.send(ProjectionEvent::RequestHostUi);

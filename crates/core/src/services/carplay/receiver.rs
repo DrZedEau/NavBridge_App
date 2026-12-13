@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::audio::Devices;
-use super::bplist::{self, Value};
+use super::bplist;
 use super::channel::{Opener, Sealer};
 use super::keys::{hex, LongTermKey};
 use super::pairing::{ChannelKeys, PairSetup, PairVerify, Progress};
@@ -46,6 +46,7 @@ const MAX_BODY: usize = 1024 * 1024;
 const LOGGED_BODY: usize = 4096;
 
 /// Who the receiver is: what mDNS says of it, and GET /info.
+#[derive(Clone)]
 pub struct Announcement {
     /// The car's name, as NavBridge-984B.
     pub name: String,
@@ -132,8 +133,8 @@ impl Connections {
 struct Context {
     /// The long-term key iPhones pair with.
     car: Arc<LongTermKey>,
-    /// GET /info's answer.
-    info: Value,
+    /// Who the receiver is, for GET /info's answer.
+    announcement: Announcement,
     /// Where the MFi coprocessor is, for auth-setup.
     mfi: CarPlayConfig,
     /// Where the iPhone's screen shows.
@@ -160,7 +161,7 @@ impl Receiver {
             .map_err(|e| format!("listen on port {PORT}: {e}"))?;
         let context = Arc::new(Context {
             car,
-            info: session::info(announcement),
+            announcement: announcement.clone(),
             mfi,
             screen,
             sound,
@@ -314,6 +315,12 @@ fn log_progress(peer: SocketAddr, path: &str, progress: Progress) -> Option<Chan
 
 /// Answers the session's requests on the encrypted channel until it closes;
 /// the session's streams end with it.
+/// The columns the iPhone is to leave black on `screen`, half on each side:
+/// 160 for a 4:3 UI; none without a projection.
+fn screen_margin(screen: Option<&ProjectionScreen>) -> u32 {
+    screen.map_or(0, ProjectionScreen::margin_width)
+}
+
 fn follow_encrypted(
     stream: TcpStream,
     peer: SocketAddr,
@@ -330,14 +337,22 @@ fn follow_encrypted(
         warn!(%e, %peer, "CarPlay: the session waits for the iPhone however long it is silent");
     }
     let mut sealer = Sealer::new(keys.write);
+    // As for Android Auto: on a 4:3 panel, the iPhone draws in the middle of
+    // its screen, between margins.
+    let margin = screen_margin(context.screen.as_ref());
+    if margin > 0 {
+        info!(%peer, margin, "CarPlay: the iPhone draws between margins, in the 4:3 panel's shape");
+    }
     let streams = Streams::new(
         peer,
         context.mfi.clone(),
         context.screen.clone(),
+        margin,
         phone,
         context.sound.clone(),
     );
-    let mut session = Session::new(streams, context.info.clone(), keys.shared.clone());
+    let info = session::info(&context.announcement, margin);
+    let mut session = Session::new(streams, info, keys.shared.clone());
     let mut reader = BufReader::new(Opener::new(stream, keys.read));
     loop {
         let request = match read_request(&mut reader) {
@@ -359,6 +374,12 @@ fn follow_encrypted(
                 return warn!(%e, %peer, "CarPlay: unreadable encrypted request to the receiver")
             }
         };
+        // A session can start before a 4:3 UI has said its size: it ends,
+        // for the iPhone to start it again with the margins that shape
+        // needs, as Android Auto's phone does.
+        if screen_margin(context.screen.as_ref()) != margin {
+            return info!(%peer, "CarPlay: the UI's shape changed; the session ends, for the iPhone to start it again");
+        }
         // Its keep-alive, every 2 s, is not worth a line.
         if request.path.ends_with("/feedback") {
             debug!(%peer, "CarPlay: feedback from the iPhone");
