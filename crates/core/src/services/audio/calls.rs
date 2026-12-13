@@ -451,6 +451,22 @@ mod tests {
     }
 
     #[test]
+    fn the_menus_call_volume_reaches_carplays_calls() {
+        // CarPlay's calls hold a clone of the call volume, and read it for
+        // each packet: a change in the menu reaches a call already playing.
+        let calls = CallService {
+            stop: None,
+            volume: CallVolume::new(0),
+            worker: None,
+        };
+        let carplay = calls.volume.clone();
+        calls.set_volume(-6);
+        assert_eq!(carplay.db(), -6);
+        calls.set_volume(40);
+        assert_eq!(carplay.db(), *CALL_VOLUME_DB.end());
+    }
+
+    #[test]
     fn bluez_device_paths_give_the_phones_address() {
         assert_eq!(
             phone_address("/org/bluez/hci0/dev_64_9D_38_E1_B6_24").as_deref(),
