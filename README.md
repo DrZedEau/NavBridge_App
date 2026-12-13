@@ -522,12 +522,12 @@ a section's values as it shows it (`EVT MENU_GET section=AUDIO`), and the core
 answers each with `MENU VALUE`, such as `MENU VALUE CALLS +3 dB`. A choice
 made there (`EVT MENU_SET key=REVERSE value=PDC`) is applied, and saved to
 settings.toml; the core logs `a choice in the CD changer menu`, then sends the
-value as it now is. For `REVERSE`, `BODY_TYPE`, `DPI` and `CODEC` the board
-sends `value=Next`, and the core picks the next of its own choices:
+value as it now is. For `REVERSE`, `BODY_TYPE`, `GNSS_RATE`, `DPI` and `CODEC`
+the board sends `value=Next`, and the core picks the next of its own choices:
 
 | Section | Keys |
 | --- | --- |
-| SETTINGS | `REVERSE` (`reverse_view`), `AUTO_SWITCH`, `BODY_TYPE` (`car_model`) |
+| SETTINGS | `REVERSE` (`reverse_view`), `BODY_TYPE` (`car_model`), `AUTO_SWITCH`, `GNSS_RATE` (`gnss_rate_hz`: 1, 2, 5 or 10 Hz) |
 | AUDIO | `SPEAKERS` and `MIC` (`volume`, `microphone`), `CALLS` (`call_volume_db`) |
 | VIDEO | `DPI`, `CODEC` (`H264`, `H265` or `AUTO`, for the next phone), `FORMAT` (`aspect_ratio`) |
 | GNSS | `FIX`, `SATS`, `LAT`, `LON` |
@@ -538,6 +538,9 @@ sends `value=Next`, and the core picks the next of its own choices:
 Choosing NavBridge in the menu (`EVT MENU_OPEN`) switches the screen to the
 Pi's picture, and the core brings the phone's projection back to the front.
 `FORMAT` applies at once, to the running UI and the phone's session.
+`GNSS_RATE` too: the core asks GPSD to set the receiver to it (`?DEVICE` with
+its cycle time), and again whenever the receiver comes back at another rate.
+Without a choice, the menu shows the receiver's own rate, as GPSD reports it.
 
 The NavBridge page's **Pair phone** opens Bluetooth pairing for 2 minutes, and
 shows the seconds left; a second press closes it (see

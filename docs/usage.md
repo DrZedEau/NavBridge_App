@@ -10,7 +10,7 @@ install NavBridge, see [the installation guide](installation-lite.md). The
 
 When the ignition comes on, the board starts the Pi. The factory navigation
 stays on the screen while the Pi boots. Once NavBridge runs, the board
-switches the screen to NavBridge's picture (Settings, **Auto RGB**).
+switches the screen to NavBridge's picture (Settings, **Autoswitch**).
 
 - The **Telephone** button switches between the factory navigation and
   NavBridge's picture.
@@ -43,7 +43,7 @@ the Pi is off. You can browse the menu while the Pi boots, but values show
 | Entry | What it has |
 | --- | --- |
 | NavBridge | **AA - CarPlay**, **Wireless**, **Pair phone** and **Paired phones** |
-| Settings | The reverse screen, the switch to NavBridge at start, the car's drawing |
+| Settings | The reverse screen, the car's drawing, the switch to NavBridge at start, the GPS receiver's rate |
 | Audio | Speaker, microphone and call levels |
 | Video | The phone's picture: DPI, codec and the display's shape |
 | GNSS | The GPS receiver: fix, satellites, position |
@@ -178,8 +178,9 @@ saved at once.
 | Page | Row | What it does |
 | --- | --- | --- |
 | Settings | Reverse | The screen in reverse: **PDC** (the parking sensors), **Camera** (the reverse camera), or **None** (the screen stays as it is) |
-| Settings | Auto RGB | **On** switches the screen to NavBridge when it starts, from the next drive |
 | Settings | Body | The car drawn on the PDC page: E85, E86, E46, E38, E39, E83, or a body type (Compact, SUV, Coupe, Sedan) |
+| Settings | Autoswitch | **On** switches the screen to NavBridge when it starts, from the next drive |
+| Settings | GNSS rate | The GPS receiver's positions per second: **1Hz**, **2Hz**, **5Hz** or **10Hz**, at once. Until you choose, the receiver's own rate |
 | Audio | Speakers | NavBridge's volume, in steps of 10% |
 | Audio | Mic | The microphone's level, in steps of 10% |
 | Audio | Calls | The caller's volume, from 0 to +10 dB, in steps of 1 dB |

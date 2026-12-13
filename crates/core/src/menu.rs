@@ -7,7 +7,7 @@
 //! where phones pair and wireless mode switches.
 //!
 //! Sections, keys and values are spelled as the board's firmware/protocol.md
-//! gives them. For REVERSE, BODY_TYPE, DPI and CODEC the board sends `Next`
+//! gives them. For REVERSE, BODY_TYPE, GNSS_RATE, DPI and CODEC the board sends `Next`
 //! and shows what comes back: their choices are only here.
 use crate::services::audio::mixer::Gain;
 use crate::services::ibus::MenuRequest;
@@ -29,6 +29,8 @@ enum Choice {
     AutoSwitch(bool),
     /// The car the PDC's page draws.
     CarModel(CarModel),
+    /// The GNSS receiver's fixes per second.
+    GnssRate(u32),
     Volume(u8),
     Microphone(u8),
     CallVolume(i8),
@@ -47,7 +49,10 @@ enum Choice {
 
 /// Each section's keys, in the board's order.
 const SECTIONS: [(&str, &[&str]); 7] = [
-    ("SETTINGS", &["REVERSE", "AUTO_SWITCH", "BODY_TYPE"]),
+    (
+        "SETTINGS",
+        &["REVERSE", "BODY_TYPE", "AUTO_SWITCH", "GNSS_RATE"],
+    ),
     ("AUDIO", &["SPEAKERS", "MIC", "CALLS"]),
     ("VIDEO", &["DPI", "CODEC", "FORMAT"]),
     ("GNSS", &["FIX", "SATS", "LAT", "LON"]),
@@ -163,6 +168,11 @@ impl Core {
                 info!(?model, "the car the PDC's page draws");
                 self.settings.update(|saved| saved.car_model = model);
             }
+            Choice::GnssRate(hz) => {
+                info!(hz, "GNSS fixes per second");
+                self.settings.update(|saved| saved.gnss_rate_hz = Some(hz));
+                self.gnss.set_rate(hz);
+            }
             Choice::Volume(percent) => self.system.set_gain(Gain::Speaker, percent),
             Choice::Microphone(percent) => self.system.set_gain(Gain::Microphone, percent),
             Choice::CallVolume(db) => {
@@ -218,6 +228,12 @@ impl Core {
             "FORMAT" => saved.aspect_ratio.unwrap_or_default().name().into(),
             "AUTO_SWITCH" => on_off(saved.auto_switch).into(),
             "BODY_TYPE" => saved.car_model.name().into(),
+            // Without a choice, the receiver's own, as GPSD reports it.
+            "GNSS_RATE" => saved
+                .gnss_rate_hz
+                .map(f64::from)
+                .or(self.gnss.snapshot().rate_hz)
+                .map_or_else(none, hertz),
             "SPEAKERS" => percent(self.system.snapshot().audio.volume_percent),
             "MIC" => percent(self.system.snapshot().audio.microphone_percent),
             "CALLS" => self
@@ -288,6 +304,11 @@ fn choice(key: &str, value: &str) -> Option<Choice> {
             Choice::AutoSwitch([false, true].into_iter().find(|&on| on_off(on) == value)?)
         }
         "BODY_TYPE" => Choice::CarModel(CarModel::ALL.into_iter().find(|m| m.name() == value)?),
+        "GNSS_RATE" => Choice::GnssRate(
+            GNSS_RATES
+                .into_iter()
+                .find(|&hz| hertz(hz.into()) == value)?,
+        ),
         "SPEAKERS" => Choice::Volume(value.strip_suffix('%')?.parse().ok()?),
         "MIC" => Choice::Microphone(value.strip_suffix('%')?.parse().ok()?),
         "CALLS" => Choice::CallVolume(value.strip_suffix("dB")?.trim().parse().ok()?),
@@ -303,6 +324,8 @@ fn choice(key: &str, value: &str) -> Option<Choice> {
 
 /// The menu's DPI steps.
 const DPI_CHOICES: [u32; 2] = [140, 160];
+/// The menu's GNSS rates, in fixes per second.
+const GNSS_RATES: [u32; 4] = [1, 2, 5, 10];
 const CODECS: [CodecChoice; 3] = [CodecChoice::H264, CodecChoice::H265, CodecChoice::Auto];
 
 /// For the board's `Next`: the choice after `current`, or the first after the
@@ -312,6 +335,7 @@ fn next(key: &str, current: &str) -> Option<String> {
     let choices: Vec<String> = match key {
         "REVERSE" => ReverseView::ALL.iter().map(|v| v.name().into()).collect(),
         "BODY_TYPE" => CarModel::ALL.iter().map(|m| m.name().into()).collect(),
+        "GNSS_RATE" => GNSS_RATES.iter().map(|&hz| hertz(hz.into())).collect(),
         "DPI" => DPI_CHOICES.iter().map(ToString::to_string).collect(),
         "CODEC" => CODECS.iter().map(|&c| codec(c).into()).collect(),
         _ => return None,
@@ -351,6 +375,15 @@ fn decibels(db: i8) -> String {
     match db {
         0 => "0 dB".into(),
         db => format!("{db:+} dB"),
+    }
+}
+
+/// "5Hz", in the 4 characters the board's row leaves; "<1Hz" below 1 Hz.
+fn hertz(rate: f64) -> String {
+    if rate < 0.95 {
+        "<1Hz".into()
+    } else {
+        format!("{rate:.0}Hz")
     }
 }
 
@@ -430,6 +463,7 @@ mod tests {
             choice("BODY_TYPE", "E46"),
             Some(Choice::CarModel(CarModel::E46))
         );
+        assert_eq!(choice("GNSS_RATE", "5Hz"), Some(Choice::GnssRate(5)));
         assert_eq!(choice("SPEAKERS", "80%"), Some(Choice::Volume(80)));
         assert_eq!(choice("MIC", "0%"), Some(Choice::Microphone(0)));
         assert_eq!(choice("CALLS", "+3 dB"), Some(Choice::CallVolume(3)));
@@ -450,6 +484,7 @@ mod tests {
         // Unknown keys and values change nothing.
         for (key, value) in [
             ("REVERSE", "Mirror"),
+            ("GNSS_RATE", "3Hz"),
             ("SPEAKERS", "loud"),
             ("CALLS", "+3"),
             ("FIX", "3D"),
@@ -475,6 +510,10 @@ mod tests {
         assert_eq!(decibels(-2), "-2 dB");
         assert_eq!(percent(Some(80)), "80%");
         assert_eq!(percent(None), "-");
+        // As GPSD's cycle gives it, 1 / 0.2005 s.
+        assert_eq!(hertz(4.988), "5Hz");
+        assert_eq!(hertz(10.0), "10Hz");
+        assert_eq!(hertz(0.5), "<1Hz");
         // What the menu sends back for a choice reads as that choice.
         for db in [0, 3, 10, -12, 18] {
             assert_eq!(choice("CALLS", &decibels(db)), Some(Choice::CallVolume(db)));
@@ -530,6 +569,10 @@ mod tests {
         assert_eq!(next("BODY_TYPE", "E83"), "Compact");
         assert_eq!(next("BODY_TYPE", "Coupe"), "Sedan");
         assert_eq!(next("BODY_TYPE", "Sedan"), "E85");
+        assert_eq!(next("GNSS_RATE", "1Hz"), "2Hz");
+        assert_eq!(next("GNSS_RATE", "10Hz"), "1Hz");
+        // A rate of the receiver's own that the menu does not list.
+        assert_eq!(next("GNSS_RATE", "4Hz"), "1Hz");
         assert_eq!(next("DPI", "140"), "160");
         assert_eq!(next("DPI", "160"), "140");
         assert_eq!(next("DPI", "120"), "140");
@@ -541,6 +584,7 @@ mod tests {
         for (key, label) in [
             ("REVERSE", "Reverse"),
             ("BODY_TYPE", "Body"),
+            ("GNSS_RATE", "GNSS rate"),
             ("DPI", "DPI"),
             ("CODEC", "Codec"),
         ] {
@@ -567,6 +611,10 @@ mod tests {
         );
         assert_eq!(keys("WIRELESS").unwrap(), ["WIRELESS", "PASSWORD"]);
         assert_eq!(keys("VIDEO").unwrap(), ["DPI", "CODEC", "FORMAT"]);
+        assert_eq!(
+            keys("SETTINGS").unwrap(),
+            ["REVERSE", "BODY_TYPE", "AUTO_SWITCH", "GNSS_RATE"]
+        );
         // Each phone key is a place in the list.
         for (index, key) in keys("PHONES").unwrap()[1..].iter().enumerate() {
             assert_eq!(phone_index(key), Some(index));

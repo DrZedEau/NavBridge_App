@@ -238,6 +238,8 @@ pub struct GnssSnapshot {
     pub hdop: Option<f64>,
     /// The fix's time, in UTC, as GPSD gives it: "2026-09-20T12:00:00.000Z".
     pub utc: Option<String>,
+    /// The fixes the receiver gives per second, from GPSD's cycle time.
+    pub rate_hz: Option<f64>,
 }
 
 /// What GPSD and its receiver do.

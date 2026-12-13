@@ -34,6 +34,8 @@ pub struct Saved {
     pub car_model: CarModel,
     /// The UI's shape, instead of frontend.toml's width.
     pub aspect_ratio: Option<AspectRatio>,
+    /// The fixes per second the GNSS receiver is set to; without one, its own.
+    pub gnss_rate_hz: Option<u32>,
     /// The one phone called for wireless Android Auto, by its Bluetooth
     /// address; without one, every paired phone is called.
     pub default_phone: Option<String>,
@@ -203,6 +205,7 @@ mod tests {
         settings.update(|saved| saved.reverse_view = ReverseView::Pdc);
         settings.update(|saved| saved.car_model = CarModel::E39);
         settings.update(|saved| saved.aspect_ratio = Some(AspectRatio::FourThree));
+        settings.update(|saved| saved.gnss_rate_hz = Some(5));
         settings.update(|saved| saved.call_volume_db = 6);
         settings.update(|saved| saved.default_phone = Some("64:9D:38:E1:B6:24".into()));
         assert_eq!(
@@ -219,6 +222,7 @@ mod tests {
                 reverse_view: ReverseView::Pdc,
                 car_model: CarModel::E39,
                 aspect_ratio: Some(AspectRatio::FourThree),
+                gnss_rate_hz: Some(5),
                 default_phone: Some("64:9D:38:E1:B6:24".into()),
             }
         );
@@ -230,6 +234,7 @@ mod tests {
         assert!(file.contains("car_model = \"e39\""));
         assert!(file.contains("video_codec = \"auto\""));
         assert!(file.contains("aspect_ratio = \"4:3\""));
+        assert!(file.contains("gnss_rate_hz = 5"));
         // A change to what was already chosen leaves the file as it is.
         fs::remove_file(&path).unwrap();
         settings.update(|saved| saved.theme = Theme::Blue);
@@ -255,6 +260,7 @@ mod tests {
         assert_eq!(saved.reverse_view, ReverseView::None);
         assert_eq!(saved.car_model, CarModel::Sedan);
         assert_eq!(saved.aspect_ratio, None);
+        assert_eq!(saved.gnss_rate_hz, None);
         assert_eq!(saved.default_phone, None);
         // A codec chosen before Auto was one still reads.
         fs::write(&path, "video_codec = \"h265\"\n").unwrap();

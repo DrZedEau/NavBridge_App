@@ -114,7 +114,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let to_projection = projection.gnss_input();
     let location = carplay.as_ref().map(|carplay| carplay.location.clone());
     let to_carplay = location.clone();
-    let gnss = GnssService::start(location.is_some(), move |update| {
+    // settings.toml's gnss_rate_hz, set again whenever the receiver comes.
+    let gnss = GnssService::start(location.is_some(), saved.gnss_rate_hz, move |update| {
         if let Some(location) = &to_carplay {
             location.update(&update);
         }

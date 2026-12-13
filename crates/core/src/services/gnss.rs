@@ -6,7 +6,7 @@ use std::{
     io::{self, Read, Write},
     net::TcpStream,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         Arc, RwLock,
     },
     thread,
@@ -49,16 +49,24 @@ pub enum GnssUpdate {
 
 pub struct GnssService {
     snapshot: Arc<RwLock<GnssSnapshot>>,
+    /// The fixes per second to ask the receiver for; 0 leaves its own.
+    rate_hz: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
 }
 impl GnssService {
     /// `updates` hears when a receiver comes and goes, and gets every fix;
-    /// with `nmea`, every NMEA sentence too.
-    pub fn start(nmea: bool, updates: impl Fn(GnssUpdate) + Send + 'static) -> Self {
+    /// with `nmea`, every NMEA sentence too. With `rate_hz`, GPSD is asked
+    /// to set the receiver to it whenever the receiver runs at another rate.
+    pub fn start(
+        nmea: bool,
+        rate_hz: Option<u32>,
+        updates: impl Fn(GnssUpdate) + Send + 'static,
+    ) -> Self {
         let snapshot = Arc::new(RwLock::new(GnssSnapshot::default()));
+        let rate_hz = Arc::new(AtomicU32::new(rate_hz.unwrap_or(0)));
         let stop = Arc::new(AtomicBool::new(false));
-        let (shared, stopped) = (snapshot.clone(), stop.clone());
+        let (shared, wanted, stopped) = (snapshot.clone(), rate_hz.clone(), stop.clone());
         let worker = thread::spawn(move || {
             let mut outage = Outage::default();
             let mut present = false;
@@ -70,6 +78,9 @@ impl GnssService {
             };
             while !stopped.load(Ordering::Relaxed) {
                 let mut state = Receiver::default();
+                // The receiver and rate GPSD was last asked for: once each,
+                // should the receiver keep its own.
+                let mut asked: Option<(String, u32)> = None;
                 let result = (|| -> io::Result<()> {
                     let mut socket = TcpStream::connect_timeout(
                         &"127.0.0.1:2947".parse().unwrap(),
@@ -130,6 +141,16 @@ impl GnssService {
                         }
                         state.expire(Instant::now());
                         *shared.write().unwrap() = state.data.clone();
+                        let hz = wanted.load(Ordering::Relaxed);
+                        if state.selected.is_empty() {
+                            asked = None;
+                        } else if asked != Some((state.selected.clone(), hz)) {
+                            if let Some(request) = state.rate_request(hz) {
+                                info!(hz, receiver = state.selected, "GNSS receiver rate");
+                                socket.write_all(request.as_bytes())?;
+                                asked = Some((state.selected.clone(), hz));
+                            }
+                        }
                     }
                     Ok(())
                 })();
@@ -154,12 +175,17 @@ impl GnssService {
         });
         Self {
             snapshot,
+            rate_hz,
             stop,
             worker: Some(worker),
         }
     }
     pub fn snapshot(&self) -> GnssSnapshot {
         self.snapshot.read().unwrap().clone()
+    }
+    /// Asks GPSD for this rate, now and whenever the receiver comes back.
+    pub fn set_rate(&self, hz: u32) {
+        self.rate_hz.store(hz, Ordering::Relaxed);
     }
 }
 impl Drop for GnssService {
@@ -191,6 +217,8 @@ impl Outage {
 #[derive(Default)]
 struct Receiver {
     devices: BTreeMap<String, String>,
+    /// Each receiver's seconds between fixes, as GPSD reports them.
+    cycles: BTreeMap<String, f64>,
     selected: String,
     data: GnssSnapshot,
     tpv: Option<Instant>,
@@ -211,6 +239,7 @@ impl Receiver {
             self.hdop = None;
         }
         self.data.receiver = self.devices.get(&self.selected).cloned();
+        self.data.rate_hz = self.cycles.get(&self.selected).map(|cycle| 1.0 / cycle);
         if self.selected.is_empty() {
             self.data.status = GnssStatus::NotDetected;
         } else if self.tpv.is_none() {
@@ -223,7 +252,11 @@ impl Receiver {
         };
         if v["activated"].as_f64() == Some(0.0) {
             self.devices.remove(path);
+            self.cycles.remove(path);
         } else {
+            if let Some(cycle) = number(v, "cycle").filter(|c| *c > 0.0) {
+                self.cycles.insert(path.into(), cycle);
+            }
             let driver = v["driver"].as_str().unwrap_or("GNSS");
             let port = path.rsplit('/').next().unwrap_or(path);
             if driver != "GNSS" || !self.devices.contains_key(path) {
@@ -231,6 +264,16 @@ impl Receiver {
                     .insert(path.into(), format!("{driver} ({port})"));
             }
         }
+    }
+    /// GPSD's request to set the selected receiver to `hz`, if it runs at
+    /// another rate: "?DEVICE={"path":"/dev/ttyACM0","cycle":0.2};".
+    fn rate_request(&self, hz: u32) -> Option<String> {
+        let rate = self.data.rate_hz?;
+        if hz == 0 || (rate - f64::from(hz)).abs() < 0.01 * f64::from(hz) {
+            return None;
+        }
+        let device = serde_json::json!({"path": self.selected, "cycle": 1.0 / f64::from(hz)});
+        Some(format!("?DEVICE={device};\n"))
     }
     fn clear_fix(&mut self) {
         self.field_times = [None; 4];
@@ -243,8 +286,11 @@ impl Receiver {
     /// selected receiver, if any.
     fn report(&mut self, v: &Value, now: Instant) -> Option<Fix> {
         match v["class"].as_str().unwrap_or("") {
+            // As when the receiver keeps its own rate.
+            "ERROR" => warn!(message = v["message"].as_str(), "GPSD refused a request"),
             "DEVICES" => {
                 self.devices.clear();
+                self.cycles.clear();
                 if let Some(devices) = v["devices"].as_array() {
                     for d in devices {
                         self.device(d);
@@ -461,7 +507,7 @@ mod tests {
     #[ignore = "requires a USB receiver managed by local GPSD"]
     fn live_gpsd_receiver() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let service = GnssService::start(true, move |update| {
+        let service = GnssService::start(true, None, move |update| {
             let _ = tx.send(update);
         });
         thread::sleep(Duration::from_secs(6));
@@ -655,5 +701,38 @@ mod tests {
         r.report(&json!({"class":"DEVICE","path":"b","activated":0}), now);
         assert_eq!(r.data.status, GnssStatus::NotDetected);
         assert_eq!(r.data.receiver, None);
+    }
+    #[test]
+    fn a_receiver_at_another_rate_is_asked_for_the_chosen_one() {
+        let mut r = Receiver::default();
+        let now = Instant::now();
+        assert_eq!(r.rate_request(5), None, "no receiver");
+        let path = "/dev/ttyACM0";
+        r.report(
+            &json!({"class":"DEVICES","devices":[{"path":path,"driver":"u-blox","cycle":1.0}]}),
+            now,
+        );
+        assert_eq!(r.data.rate_hz, Some(1.0));
+        assert_eq!(r.rate_request(0), None, "no rate chosen");
+        assert_eq!(r.rate_request(1), None, "already at it");
+        let request = r.rate_request(5).unwrap();
+        let device = request
+            .strip_prefix("?DEVICE=")
+            .and_then(|r| r.strip_suffix(";\n"))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(device).unwrap(),
+            json!({"path":path,"cycle":0.2})
+        );
+        // GPSD's answer: the receiver at 5 Hz.
+        r.report(
+            &json!({"class":"DEVICE","path":path,"driver":"u-blox","cycle":0.2}),
+            now,
+        );
+        assert!((r.data.rate_hz.unwrap() - 5.0).abs() < 1e-9);
+        assert_eq!(r.rate_request(5), None);
+        // Unplugged: no rate until it is back.
+        r.report(&json!({"class":"DEVICE","path":path,"activated":0}), now);
+        assert_eq!(r.data.rate_hz, None);
     }
 }
