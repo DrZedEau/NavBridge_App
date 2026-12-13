@@ -40,6 +40,11 @@ pub enum GnssUpdate {
     /// Whether GPSD reports a receiver.
     Receiver(bool),
     Fix(Fix),
+    /// An NMEA sentence, as GPSD gives it while a receiver is selected: only
+    /// when asked for. GPSD makes them from the receiver's own protocol, with
+    /// its time. Its lines do not name their device: the board has one
+    /// receiver at a time, so they are the selected receiver's.
+    Nmea(String),
 }
 
 pub struct GnssService {
@@ -48,8 +53,9 @@ pub struct GnssService {
     worker: Option<thread::JoinHandle<()>>,
 }
 impl GnssService {
-    /// `updates` hears when a receiver comes and goes, and gets every fix.
-    pub fn start(updates: impl Fn(GnssUpdate) + Send + 'static) -> Self {
+    /// `updates` hears when a receiver comes and goes, and gets every fix;
+    /// with `nmea`, every NMEA sentence too.
+    pub fn start(nmea: bool, updates: impl Fn(GnssUpdate) + Send + 'static) -> Self {
         let snapshot = Arc::new(RwLock::new(GnssSnapshot::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (shared, stopped) = (snapshot.clone(), stop.clone());
@@ -71,7 +77,11 @@ impl GnssService {
                     )?;
                     socket.set_read_timeout(Some(Duration::from_millis(250)))?;
                     socket.set_write_timeout(Some(Duration::from_secs(1)))?;
-                    socket.write_all(b"?WATCH={\"enable\":true,\"json\":true};\n")?;
+                    socket.write_all(if nmea {
+                        b"?WATCH={\"enable\":true,\"json\":true,\"nmea\":true};\n".as_slice()
+                    } else {
+                        b"?WATCH={\"enable\":true,\"json\":true};\n".as_slice()
+                    })?;
                     let mut pending = Vec::new();
                     let mut chunk = [0u8; 4096];
                     while !stopped.load(Ordering::Relaxed) {
@@ -85,7 +95,13 @@ impl GnssService {
                             Ok(n) => {
                                 pending.extend_from_slice(&chunk[..n]);
                                 while let Some(end) = pending.iter().position(|&b| b == b'\n') {
-                                    if let Ok(report) = serde_json::from_slice(&pending[..end]) {
+                                    if let Some(sentence) = sentence(&pending[..end]) {
+                                        if !state.selected.is_empty() {
+                                            updates(GnssUpdate::Nmea(sentence));
+                                        }
+                                    } else if let Ok(report) =
+                                        serde_json::from_slice(&pending[..end])
+                                    {
                                         // Its first report since a problem ends it.
                                         if let Some(problem) = outage.ended() {
                                             info!(%problem, "GPSD answers again");
@@ -384,6 +400,12 @@ impl Receiver {
         }
     }
 }
+/// An NMEA sentence, as a line from GPSD: "$GPGGA,...*56".
+fn sentence(line: &[u8]) -> Option<String> {
+    let line = std::str::from_utf8(line).ok()?.trim();
+    (line.starts_with('$') && line.chars().all(|c| c.is_ascii_graphic())).then(|| line.to_string())
+}
+
 fn number(v: &Value, key: &str) -> Option<f64> {
     v[key].as_f64().filter(|n| n.is_finite())
 }
@@ -414,6 +436,17 @@ mod tests {
             "a new outage, though for the same reason"
         );
     }
+    #[test]
+    fn nmea_lines_from_gpsd_are_told_from_its_reports() {
+        let gga = "$GPGGA,123519.00,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*69";
+        assert_eq!(
+            sentence(format!("{gga}\r").as_bytes()).as_deref(),
+            Some(gga)
+        );
+        assert_eq!(sentence(br#"{"class":"TPV","mode":3}"#), None);
+        assert_eq!(sentence(b"$GPGGA,\x01*00"), None);
+        assert_eq!(sentence(b"$GP \xff"), None);
+    }
     use serde_json::json;
     fn satellites(used: u32, visible: u32) -> Option<Satellites> {
         Some(Satellites { used, visible })
@@ -428,7 +461,7 @@ mod tests {
     #[ignore = "requires a USB receiver managed by local GPSD"]
     fn live_gpsd_receiver() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let service = GnssService::start(move |update| {
+        let service = GnssService::start(true, move |update| {
             let _ = tx.send(update);
         });
         thread::sleep(Duration::from_secs(6));
@@ -438,8 +471,12 @@ mod tests {
             .iter()
             .filter(|u| matches!(u, GnssUpdate::Fix(_)))
             .count();
+        let sentences = updates
+            .iter()
+            .filter(|u| matches!(u, GnssUpdate::Nmea(_)))
+            .count();
         println!(
-            "Receiver: {:?}; status: {:?}; satellites: {:?}; fixes passed on: {fixes}",
+            "Receiver: {:?}; status: {:?}; satellites: {:?}; fixes passed on: {fixes}; NMEA sentences: {sentences}",
             snapshot.receiver, snapshot.status, snapshot.satellites
         );
         assert!(

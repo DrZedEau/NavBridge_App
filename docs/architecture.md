@@ -105,7 +105,11 @@ each one.
   counting as off until first reported. While the I-Bus is read, the parking
   brake is the cluster's handbrake and any speed above 0 km/h restricts; the
   UI's parking brake is ignored. The GNSS service passes
-  each GPSD fix straight to the session thread.
+  each GPSD fix straight to the session thread. With CarPlay on, it also asks
+  GPSD for NMEA, which GPSD makes from the receiver's own protocol, with its
+  time, and keeps the GGA and RMC sentences for the iPhones' iAP2 links
+  (`carplay::location`). GPSD's NMEA lines do not name their device: the board
+  has one receiver at a time, so they are the selected receiver's.
 - The service discovery's video channel names H.265 (codec 7, in its video
   configuration's field 10) when configured, and no codec for H.264. The
   phone's setup request names the codec it chose, H.264 by a phone without
@@ -413,8 +417,15 @@ headset service.
 Either way the RFCOMM link goes to `carplay::bluetooth::serve`, which runs iAP2
 over it with the coprocessor and answers the iPhone's
 RequestAccessoryWiFiConfigurationInformation with the hotspot's name,
-password, WPA2 and channel. Once the iPhone's CarPlayAvailability says wireless
-CarPlay is available, CarPlayStartSession sends it to the car's receiver: the
+password, WPA2 and channel. As for Android Auto, if a GNSS receiver is
+connected when the iPhone connects, identification offers a location
+component, fix data (GGA) and the recommended minimum (RMC), as LIVI does; an
+iPhone that refuses it gets identification again without it. Once the iPhone
+sends StartLocationInformation, each GPSD sentence of the types it asked for
+goes as LocationInformation, until StopLocationInformation; the core logs `the
+iPhone asks for the car's position` and its first sentence. Once the iPhone's
+CarPlayAvailability says wireless CarPlay is available, CarPlayStartSession
+sends it to the car's receiver: the
 hotspot's network, its IPv6 link-local address (the hotspot profile has
 `ipv6.method link-local`), port 7000, the hotspot's MAC as the car's
 identifier, and the car's Ed25519 long-term public key (`carplay::keys`, made

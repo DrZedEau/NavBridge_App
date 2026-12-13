@@ -3,8 +3,10 @@
 //! The link comes up, the MFi coprocessor proves the accessory, the accessory
 //! identifies itself, the iPhone gets the hotspot's network, and, once it says
 //! wireless CarPlay is available, CarPlayStartSession sends it to the car's
-//! receiver, and again each time it says so after a session has ended. Every
-//! step is logged, and so is whatever the iPhone sends after them.
+//! receiver, and again each time it says so after a session has ended. While
+//! the iPhone asks for the car's position, it gets the GNSS receiver's
+//! sentences as they come. Every step is logged, and so is whatever the
+//! iPhone sends after them.
 
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -37,13 +39,23 @@ pub fn serve(
     let coprocessor = I2cRegisters::probe(&config.mfi_bus, &config.mfi_addresses())
         .and_then(|(registers, _)| Coprocessor::new(registers))
         .map_err(|e| format!("MFi coprocessor: {e}"))?;
-    let mut controller = Controller::new(coprocessor, accessory.identity.clone(), bluetooth);
+    // As for Android Auto: the position is offered if a receiver is connected
+    // when the iPhone connects.
+    let mut controller = Controller::new(
+        coprocessor,
+        accessory.identity.clone(),
+        bluetooth,
+        accessory.location.receiver(),
+    );
     stream
         .set_read_timeout(Some(POLL))
         .map_err(|e| e.to_string())?;
     let mut link = Link::new(Synchronization::accessory(), Instant::now());
     let mut control = Reassembler::default();
     let mut buffer = vec![0u8; 4096];
+    // The last sentence of the car's position looked at, and how many went
+    // since the iPhone last asked for them.
+    let (mut seen, mut sent) = (accessory.location.latest(), 0u64);
     loop {
         let output = link.output();
         if !output.is_empty() {
@@ -88,6 +100,12 @@ pub fn serve(
                         let (reply, note) = controller
                             .handle(&message, hotspot)
                             .map_err(|e| format!("MFi coprocessor: {e}"))?;
+                        if matches!(note, Note::LocationStarted(_) | Note::LocationStopped) {
+                            if sent > 0 {
+                                info!(%phone, sentences = sent, "CarPlay: the car's position went to the iPhone");
+                            }
+                            sent = 0;
+                        }
                         log(phone, note);
                         if let Some(reply) = reply {
                             link.send(CONTROL_SESSION, reply.encode(), now);
@@ -101,6 +119,22 @@ pub fn serve(
                     "CarPlay: data on another iAP2 session"
                 ),
             }
+        }
+        // The car's position, as the iPhone asked for it.
+        if controller.wants_location() {
+            let (sentences, latest) = accessory.location.since(seen);
+            for sentence in sentences {
+                if let Some(message) = controller.location(&sentence) {
+                    if sent == 0 {
+                        info!(%phone, %sentence, "CarPlay: the iPhone gets the car's position");
+                    }
+                    sent += 1;
+                    link.send(CONTROL_SESSION, message.encode(), now);
+                }
+            }
+            seen = latest;
+        } else {
+            seen = accessory.location.latest();
         }
         // The start the iPhone asked for while a session still ran.
         if let Some((reply, note)) = controller.poll(hotspot) {
@@ -130,6 +164,23 @@ fn log(phone: &str, note: Note) {
             rejected = %parameters.join(", "),
             "CarPlay: the iPhone rejected the identification"
         ),
+        Note::IdentificationResent(parameters) => warn!(
+            %phone,
+            rejected = %parameters.join(", "),
+            "CarPlay: the iPhone refused the car's position; identification sent again without it"
+        ),
+        Note::LocationStarted(kinds) if kinds.is_empty() => info!(
+            %phone,
+            "CarPlay: the iPhone asks for the car's position, in none of the sentences the car offers"
+        ),
+        Note::LocationStarted(kinds) => info!(
+            %phone,
+            sentences = %kinds.join(", "),
+            "CarPlay: the iPhone asks for the car's position"
+        ),
+        Note::LocationStopped => {
+            info!(%phone, "CarPlay: the iPhone no longer asks for the car's position")
+        }
         Note::WifiSent { ssid, channel } => {
             info!(%phone, %ssid, channel, "CarPlay: the iPhone has the hotspot's network")
         }

@@ -50,6 +50,12 @@ pub const STOP_POWER_UPDATES: u16 = 0xAE02;
 pub const REQUEST_ACCESSORY_WIFI_CONFIGURATION_INFORMATION: u16 = 0x5702;
 pub const ACCESSORY_WIFI_CONFIGURATION_INFORMATION: u16 = 0x5703;
 
+/// The car's position: the iPhone asks for NMEA sentences of some types, gets
+/// them one by one, and stops them.
+pub const START_LOCATION_INFORMATION: u16 = 0xFFFA;
+pub const LOCATION_INFORMATION: u16 = 0xFFFB;
+pub const STOP_LOCATION_INFORMATION: u16 = 0xFFFC;
+
 /// A message's name, as the log shows it.
 pub fn name(id: u16) -> Option<&'static str> {
     Some(match id {
@@ -85,6 +91,9 @@ pub fn name(id: u16) -> Option<&'static str> {
             "RequestAccessoryWiFiConfigurationInformation"
         }
         ACCESSORY_WIFI_CONFIGURATION_INFORMATION => "AccessoryWiFiConfigurationInformation",
+        START_LOCATION_INFORMATION => "StartLocationInformation",
+        LOCATION_INFORMATION => "LocationInformation",
+        STOP_LOCATION_INFORMATION => "StopLocationInformation",
         _ => return None,
     })
 }

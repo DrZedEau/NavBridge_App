@@ -15,7 +15,9 @@
 //!    beside Android Auto's wireless service, and calls a paired iPhone's own
 //!    iAP2 service ([`IAP2_DEVICE_UUID`]). Once identified, the iPhone gets
 //!    the hotspot's network, and CarPlayStartSession sends it to the car's
-//!    receiver there (`receiver`): the session runs over Wi-Fi. Wired, `usb`
+//!    receiver there (`receiver`): the session runs over Wi-Fi. When it asks,
+//!    the iPhone also gets the car's position over iAP2: the GNSS receiver's
+//!    NMEA sentences, as gpsd gives them (`location`). Wired, `usb`
 //!    puts an iPhone in its CarPlay configuration; nothing uses it.
 //! 4. The CarPlay session over IP, at the receiver, which mDNS announces:
 //!    pairing with the car's long-term key (`keys`, `pairing`, on `srp` and
@@ -70,6 +72,7 @@ pub mod crypto;
 pub mod iap2;
 pub mod input;
 pub mod keys;
+pub mod location;
 pub mod mfi;
 pub mod microphone;
 pub mod pairing;
@@ -91,6 +94,7 @@ use audio::Devices;
 use iap2::accessory::{Hotspot, StartSession, WifiConfiguration};
 use iap2::identification::Identity;
 use keys::LongTermKey;
+use location::Location;
 use receiver::{Announcement, Receiver};
 use serde::Deserialize;
 use tracing::warn;
@@ -118,6 +122,9 @@ pub struct Accessory {
     /// ALSA's devices for the iPhone's sound and the car's microphone; None,
     /// neither is used.
     sound: Option<Devices>,
+    /// The GNSS receiver's sentences, for the iPhones that ask for the car's
+    /// position.
+    pub location: Location,
 }
 
 impl Accessory {
@@ -136,6 +143,7 @@ impl Accessory {
             receiver: Mutex::new(None),
             screen: OnceLock::new(),
             sound,
+            location: Location::default(),
             identity: Identity {
                 serial_number: name.clone(),
                 name,

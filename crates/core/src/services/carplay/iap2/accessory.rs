@@ -4,16 +4,18 @@
 //! CarPlay is available, starts the session: CarPlayStartSession tells it
 //! where the car's CarPlay receiver is on the hotspot. An iPhone whose
 //! session has ended, refused or lost, says so again on the same link: it is
-//! started again, once no session runs at the receiver. It does no I/O: each
-//! message from the iPhone gives the reply to send, if any, and a note for
-//! the log. The messages that come later are only noted, to learn what the
-//! iPhone asks.
+//! started again, once no session runs at the receiver. Once the iPhone asks
+//! for the car's position, each NMEA sentence of the types it asked for goes
+//! as LocationInformation. It does no I/O: each message from the iPhone gives
+//! the reply to send, if any, and a note for the log. The messages that come
+//! later are only noted, to learn what the iPhone asks.
 
 use std::io;
 
 use super::authentication::{answer, Step};
 use super::control::*;
 use super::identification::{self, Identity};
+use crate::services::carplay::location;
 use crate::services::carplay::mfi::{Coprocessor, Registers};
 
 // AccessoryWiFiConfigurationInformation's parameters.
@@ -37,6 +39,12 @@ const START_DEVICE_IDENTIFIER: u16 = 3;
 const START_PUBLIC_KEY: u16 = 4;
 const START_SOURCE_VERSION: u16 = 5;
 const START_SUPPORTS_MUTUAL_AUTHENTICATION: u16 = 8;
+
+// StartLocationInformation's parameters: the sentence types asked for.
+const LOCATION_FIX_DATA: u16 = 1;
+const LOCATION_RECOMMENDED_MINIMUM: u16 = 2;
+// LocationInformation's parameter.
+const LOCATION_NMEA_SENTENCE: u16 = 0;
 
 /// The coprocessor version that can also prove the car to the iPhone in
 /// pairing, which CarPlayStartSession would then say.
@@ -153,6 +161,13 @@ pub enum Note {
     Identified,
     /// The parameters the iPhone refused.
     IdentificationRejected(Vec<String>),
+    /// The iPhone refused the location: identification went again without
+    /// it.
+    IdentificationResent(Vec<String>),
+    /// The iPhone asks for these sentence types, as GGA; none, none of
+    /// those the car offers.
+    LocationStarted(Vec<&'static str>),
+    LocationStopped,
     WifiSent {
         ssid: String,
         channel: u8,
@@ -184,17 +199,46 @@ pub struct Controller<R> {
     /// The iPhone said wireless CarPlay is available while a session still
     /// ran at the receiver: it starts once that has ended.
     waiting: bool,
+    /// Identification offers the location: given at the start, as a
+    /// receiver is connected then; false once the iPhone refused it.
+    offers_location: bool,
+    /// The sentence types the iPhone asked for, while it wants them.
+    location: Vec<&'static str>,
 }
 
 impl<R: Registers> Controller<R> {
-    pub fn new(coprocessor: Coprocessor<R>, identity: Identity, bluetooth: [u8; 6]) -> Self {
+    /// With `location`, identification offers the car's position.
+    pub fn new(
+        coprocessor: Coprocessor<R>,
+        identity: Identity,
+        bluetooth: [u8; 6],
+        location: bool,
+    ) -> Self {
         Self {
             coprocessor,
             identity,
             bluetooth,
             starts: 0,
             waiting: false,
+            offers_location: location,
+            location: Vec::new(),
         }
+    }
+
+    /// Whether the iPhone wants the car's position now.
+    pub fn wants_location(&self) -> bool {
+        !self.location.is_empty()
+    }
+
+    /// LocationInformation with `sentence`, if the iPhone asked for its type.
+    pub fn location(&self, sentence: &str) -> Option<Message> {
+        let kind = location::kind(sentence)?;
+        self.location.contains(&kind).then(|| {
+            Message::new(
+                LOCATION_INFORMATION,
+                vec![Parameter::string(LOCATION_NMEA_SENTENCE, sentence)],
+            )
+        })
     }
 
     /// The reply to `message`, if any, and what it did. `hotspot` gives the
@@ -221,14 +265,48 @@ impl<R: Registers> Controller<R> {
         }
         Ok(match message.id {
             START_IDENTIFICATION => (
-                Some(identification::information(&self.identity, self.bluetooth)),
+                Some(identification::information(
+                    &self.identity,
+                    self.bluetooth,
+                    self.offers_location,
+                )),
                 Note::IdentificationSent,
             ),
             IDENTIFICATION_ACCEPTED => (None, Note::Identified),
+            // As LIVI does: without the location, which the car can do
+            // without, rather than no CarPlay.
+            IDENTIFICATION_REJECTED
+                if self.offers_location && identification::refuses_location(message) =>
+            {
+                self.offers_location = false;
+                (
+                    Some(identification::information(
+                        &self.identity,
+                        self.bluetooth,
+                        false,
+                    )),
+                    Note::IdentificationResent(identification::rejected(message)),
+                )
+            }
             IDENTIFICATION_REJECTED => (
                 None,
                 Note::IdentificationRejected(identification::rejected(message)),
             ),
+            START_LOCATION_INFORMATION => {
+                self.location = [
+                    (LOCATION_FIX_DATA, "GGA"),
+                    (LOCATION_RECOMMENDED_MINIMUM, "RMC"),
+                ]
+                .into_iter()
+                .filter(|(asked, _)| message.parameter(*asked).is_some())
+                .map(|(_, kind)| kind)
+                .collect();
+                (None, Note::LocationStarted(self.location.clone()))
+            }
+            STOP_LOCATION_INFORMATION => {
+                self.location.clear();
+                (None, Note::LocationStopped)
+            }
             REQUEST_ACCESSORY_WIFI_CONFIGURATION_INFORMATION => match hotspot.network() {
                 Ok(wifi) => (
                     Some(wifi_configuration(&wifi)),

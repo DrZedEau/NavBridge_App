@@ -635,7 +635,7 @@ fn identity() -> Identity {
 #[test]
 fn identification_names_the_car_and_its_wireless_transports() {
     let bluetooth = [0x2C, 0xCF, 0x67, 0xE1, 0x98, 0x4D];
-    let message = Message::decode(&information(&identity(), bluetooth).encode()).unwrap();
+    let message = Message::decode(&information(&identity(), bluetooth, true).encode()).unwrap();
     assert_eq!(message.id, IDENTIFICATION_INFORMATION);
     assert_eq!(
         message.parameter(NAME).and_then(Parameter::text),
@@ -666,9 +666,32 @@ fn identification_names_the_car_and_its_wireless_transports() {
             .map(|id| u16::from_be_bytes([id[0], id[1]]))
             .collect()
     };
-    assert_eq!(ids(MESSAGES_SENT_BY_ACCESSORY), SENT);
-    assert_eq!(ids(MESSAGES_RECEIVED_FROM_DEVICE), RECEIVED);
+    assert_eq!(
+        ids(MESSAGES_SENT_BY_ACCESSORY),
+        [&SENT[..], &LOCATION_SENT].concat()
+    );
+    assert_eq!(
+        ids(MESSAGES_RECEIVED_FROM_DEVICE),
+        [&RECEIVED[..], &LOCATION_RECEIVED].concat()
+    );
     let members = |id: u16| message.parameter(id).unwrap().members().unwrap();
+    // The car's position, as LIVI offers it: fix data and the recommended
+    // minimum, before the wireless CarPlay transport.
+    let location: Vec<_> = members(LOCATION_INFORMATION_COMPONENT)
+        .iter()
+        .map(|p| (p.id, p.data.clone()))
+        .collect();
+    assert_eq!(
+        location,
+        [
+            (0, LOCATION_COMPONENT.to_be_bytes().to_vec()),
+            (1, b"NavBridge-984B\0".to_vec()),
+            (17, vec![]),
+            (18, vec![])
+        ]
+    );
+    let order: Vec<u16> = message.parameters.iter().map(|p| p.id).collect();
+    assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
     let bluetooth_component = members(BLUETOOTH_TRANSPORT_COMPONENT);
     assert_eq!(
         bluetooth_component.iter().map(|p| p.id).collect::<Vec<_>>(),
@@ -680,12 +703,156 @@ fn identification_names_the_car_and_its_wireless_transports() {
         .map(|p| (p.id, p.data.len()))
         .collect();
     assert_eq!(wireless, [(0, 2), (1, 17), (2, 0), (4, 0)]);
+
+    // Without the location: neither its component nor its messages.
+    let without = Message::decode(&information(&identity(), bluetooth, false).encode()).unwrap();
+    assert!(without.parameter(LOCATION_INFORMATION_COMPONENT).is_none());
+    let ids = |id: u16| without.parameter(id).unwrap().data.clone();
+    assert_eq!(ids(MESSAGES_SENT_BY_ACCESSORY).len(), SENT.len() * 2);
+    assert_eq!(ids(MESSAGES_RECEIVED_FROM_DEVICE).len(), RECEIVED.len() * 2);
+}
+
+#[test]
+fn a_refused_location_is_left_out_of_the_identification_sent_again() {
+    let chip = Coprocessor::new(FakeChip::new(b"certificate")).unwrap();
+    let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6], true);
+    let down = FakeHotspot::down();
+    let mut handle = |id: u16, parameters: Vec<Parameter>| {
+        controller
+            .handle(&Message::new(id, parameters), &down)
+            .unwrap()
+    };
+    let (reply, _) = handle(START_IDENTIFICATION, vec![]);
+    assert!(reply
+        .unwrap()
+        .parameter(LOCATION_INFORMATION_COMPONENT)
+        .is_some());
+    // Refused, by its component or by one of its messages: sent again
+    // without it, once.
+    let (reply, note) = handle(
+        IDENTIFICATION_REJECTED,
+        vec![Parameter::bytes(MESSAGES_SENT_BY_ACCESSORY, &[0xFF, 0xFB])],
+    );
+    let reply = reply.unwrap();
+    assert_eq!(reply.id, IDENTIFICATION_INFORMATION);
+    assert!(reply.parameter(LOCATION_INFORMATION_COMPONENT).is_none());
+    assert_eq!(
+        note,
+        Note::IdentificationResent(vec!["messages sent by the accessory (0xFFFB)".into()])
+    );
+    let (reply, note) = handle(
+        IDENTIFICATION_REJECTED,
+        vec![Parameter::flag(LOCATION_INFORMATION_COMPONENT)],
+    );
+    assert!(reply.is_none());
+    assert_eq!(
+        note,
+        Note::IdentificationRejected(vec!["location information component".into()])
+    );
+    // A later StartIdentification keeps it out.
+    let (reply, _) = handle(START_IDENTIFICATION, vec![]);
+    assert!(reply
+        .unwrap()
+        .parameter(LOCATION_INFORMATION_COMPONENT)
+        .is_none());
+}
+
+#[test]
+fn the_iphone_gets_the_sentences_it_asks_for() {
+    let chip = Coprocessor::new(FakeChip::new(b"certificate")).unwrap();
+    let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6], true);
+    let up = FakeHotspot::up();
+    let gga = "$GPGGA,123519.00,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*69";
+    let rmc = "$GNRMC,123519.00,A,4807.038,N,01131.000,E,022.4,084.4,230326,,,A*45";
+    let gsv = "$GPGSV,1,1,00,1*64";
+    // Not asked for: nothing goes.
+    assert!(!controller.wants_location());
+    assert_eq!(controller.location(gga), None);
+    // Fix data only.
+    let start = |flags: &[u16]| {
+        Message::new(
+            START_LOCATION_INFORMATION,
+            flags.iter().map(|flag| Parameter::flag(*flag)).collect(),
+        )
+    };
+    assert_eq!(
+        controller.handle(&start(&[1]), &up).unwrap(),
+        (None, Note::LocationStarted(vec!["GGA"]))
+    );
+    assert!(controller.wants_location());
+    let sent = controller.location(gga).unwrap();
+    assert_eq!(sent.id, LOCATION_INFORMATION);
+    assert_eq!(sent.parameter(0).and_then(Parameter::text), Some(gga));
+    assert_eq!(Message::decode(&sent.encode()).unwrap(), sent);
+    assert_eq!(controller.location(rmc), None);
+    // Both, whatever the talker; the satellites in view are not offered.
+    assert_eq!(
+        controller.handle(&start(&[1, 2, 3, 4]), &up).unwrap(),
+        (None, Note::LocationStarted(vec!["GGA", "RMC"]))
+    );
+    assert!(controller.location(rmc).is_some());
+    assert_eq!(controller.location(gsv), None);
+    // Stopped.
+    let stop = Message::new(STOP_LOCATION_INFORMATION, vec![]);
+    assert_eq!(
+        controller.handle(&stop, &up).unwrap(),
+        (None, Note::LocationStopped)
+    );
+    assert!(!controller.wants_location());
+    assert_eq!(controller.location(gga), None);
+}
+
+#[test]
+fn the_receivers_sentences_are_kept_for_the_links() {
+    use crate::services::carplay::location::{kind, Location};
+    use crate::services::gnss::GnssUpdate;
+
+    assert_eq!(kind("$GPGGA,1*00"), Some("GGA"));
+    assert_eq!(kind("$GNRMC,1*00"), Some("RMC"));
+    assert_eq!(kind("$GPGSV,1*00"), None);
+    assert_eq!(kind("GPGGA"), None);
+    let location = Location::default();
+    assert_eq!(location.since(0), (vec![], 0));
+    // Only the types offered.
+    location.push("$GPGSV,1,1,00,1*64");
+    location.push("$GPGGA,1*00\r\n");
+    location.push("$GPRMC,1*00");
+    assert_eq!(
+        location.since(0),
+        (
+            vec!["$GPGGA,1*00".to_string(), "$GPRMC,1*00".to_string()],
+            2
+        )
+    );
+    // A link takes those after the last it took.
+    let seen = location.latest();
+    location.push("$GPGGA,2*00");
+    assert_eq!(location.since(seen), (vec!["$GPGGA,2*00".to_string()], 3));
+    assert_eq!(location.since(3), (vec![], 3));
+    // A link far behind gets the latest ones only.
+    for n in 0..100 {
+        location.push(&format!("$GPGGA,{n}*00"));
+    }
+    let (sentences, latest) = location.since(0);
+    assert_eq!(latest, 103);
+    assert_eq!(sentences.len(), 32);
+    assert_eq!(sentences.last().unwrap(), "$GPGGA,99*00");
+    // The GNSS service's updates: whether a receiver is connected, which
+    // decides whether an iPhone connecting is offered the position, and its
+    // sentences.
+    assert!(!location.receiver());
+    location.update(&GnssUpdate::Receiver(true));
+    assert!(location.receiver());
+    location.update(&GnssUpdate::Nmea("$GNGGA,4*00".into()));
+    assert_eq!(location.since(103), (vec!["$GNGGA,4*00".to_string()], 104));
+    location.update(&GnssUpdate::Receiver(false));
+    assert!(!location.receiver());
 }
 
 #[test]
 fn the_accessory_authenticates_identifies_and_gives_the_hotspot() {
     let chip = Coprocessor::new(FakeChip::new(b"certificate")).unwrap();
-    let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6]);
+    let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6], false);
     let down = FakeHotspot::down();
     let mut handle = |id: u16, parameters: Vec<Parameter>| {
         controller
@@ -707,7 +874,11 @@ fn the_accessory_authenticates_identifies_and_gives_the_hotspot() {
     );
     let (reply, note) = handle(START_IDENTIFICATION, vec![]);
     assert_eq!(note, Note::IdentificationSent);
-    assert_eq!(reply.unwrap().id, IDENTIFICATION_INFORMATION);
+    let reply = reply.unwrap();
+    assert_eq!(reply.id, IDENTIFICATION_INFORMATION);
+    // No receiver when the iPhone connected: no position, as for Android
+    // Auto.
+    assert!(reply.parameter(LOCATION_INFORMATION_COMPONENT).is_none());
     assert_eq!(
         handle(
             IDENTIFICATION_REJECTED,
@@ -824,7 +995,7 @@ fn start_session() -> StartSession {
 #[test]
 fn wireless_availability_sends_the_iphone_to_the_receiver_each_time_it_has_no_session() {
     let chip = Coprocessor::new(FakeChip::new(b"certificate")).unwrap();
-    let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6]);
+    let mut controller = Controller::new(chip, identity(), [1, 2, 3, 4, 5, 6], false);
     // As an iPhone sends it: wired, then wireless, each available or not,
     // with the transport's identifier.
     let availability = |wireless: u8| {

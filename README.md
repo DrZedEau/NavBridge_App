@@ -9,7 +9,8 @@ is paired over Bluetooth, and a paired phone's calls play on the car's speakers
 and microphone over Bluetooth hands-free (see Calls). Wireless CarPlay works
 too, on as shipped (core.toml's `[carplay] enabled = true`): a paired iPhone
 starts it over Bluetooth, joins the hotspot and shows its screen, with its
-sound and the car's microphone.
+sound and the car's microphone. As Android Auto does, an iPhone that connects
+while a GNSS receiver is connected gets the car's position too.
 At launch the display shows the connected phone's projection as soon as its
 first frame is available. Until then it shows the boot splash, with the phone
 link's state under it: `Waiting for a phone`, `Connecting to Pixel 10`, or

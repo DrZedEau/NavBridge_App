@@ -209,6 +209,8 @@ impl ProjectionService {
                     let _ = wake.try_send(());
                 }
             }
+            // Android Auto takes the fixes.
+            GnssUpdate::Nmea(_) => {}
         }
     }
     /// The car's I-Bus, at each snapshot: whether it is read, so a phone

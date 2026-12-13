@@ -108,8 +108,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(carplay) = &carplay {
         carplay.show_on(projection.screen());
     }
-    // While a receiver is connected, the phone gets the car's position.
-    let gnss = GnssService::start(projection.gnss_input());
+    // While a receiver is connected, the phone gets the car's position:
+    // Android Auto's as fixes, an iPhone as the receiver's NMEA sentences.
+    let to_projection = projection.gnss_input();
+    let location = carplay.as_ref().map(|carplay| carplay.location.clone());
+    let gnss = GnssService::start(location.is_some(), move |update| {
+        if let Some(location) = &location {
+            location.update(&update);
+        }
+        to_projection(update)
+    });
     // settings.toml's auto_switch: NavBridge's picture once the board's port
     // opens, rather than the navigation's it starts on.
     let ibus = IbusService::start(IbusConfig {
