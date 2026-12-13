@@ -150,15 +150,16 @@ With the phone's screen showing, the car's buttons control it:
 | Preset 5, 6 | Move up or down between parts of the screen |
 | **>**, **<** | Next, previous track |
 | Tape direction | Pause, play |
-| MENU | The phone's home screen: Android Auto's app list |
+| MENU | The phone's home screen: Android Auto's app list, CarPlay's dashboard (again: its apps) |
 | Steering wheel **+**, **−** | Next, previous track |
 | Steering wheel send/end | Voice assistant |
 | Steering wheel **R/T** | Answer a call |
 
 To go back to the factory navigation, use the **Telephone** button, or the
 phone's own exit: Android Auto's **Exit**, or CarPlay's icon with the car
-maker's logo. The phone keeps running in the background. The **Telephone**
-button, or the menu's **AA - CarPlay**, brings it back.
+maker's logo, or Preset 2 (Back) on CarPlay's home screen. The phone keeps
+running in the background. The **Telephone** button, or the menu's
+**AA - CarPlay**, brings it back.
 
 `[ibus.buttons]` in core.toml can give the buttons other actions (see
 [The car's buttons](../README.md#the-cars-buttons)).

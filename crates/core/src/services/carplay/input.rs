@@ -4,7 +4,8 @@
 //! the event channel as hidSendReport, as LIVI sends them.
 //!
 //! The knob's report is four bytes: its buttons (select, home, back, from
-//! the lowest bit), then X, Y and the wheel, each a signed step. The keys act
+//! the lowest bit), then X and Y, a nudge each, and the wheel's step, each a
+//! signed byte. The keys act
 //! as Android Auto's do: left and right turn the knob, up and down nudge it,
 //! and select, back and home are tapped when pressed, each a report and then
 //! the one that lets go. The touch screen's report is six bytes a finger: its

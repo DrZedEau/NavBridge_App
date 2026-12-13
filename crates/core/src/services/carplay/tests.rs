@@ -2338,7 +2338,7 @@ mod input_and_connections {
     use crate::services::carplay::input::*;
     use crate::services::carplay::receiver::Connections;
     use crate::services::carplay::session::{
-        KNOB_UID, MEDIA_UID, TELEPHONY_DESCRIPTOR, TELEPHONY_UID, TOUCH_UID,
+        KNOB_DESCRIPTOR, KNOB_UID, MEDIA_UID, TELEPHONY_DESCRIPTOR, TELEPHONY_UID, TOUCH_UID,
     };
     use navbridge_common::{NavigationKey, PhoneAction, TouchKind};
 
@@ -2366,6 +2366,18 @@ mod input_and_connections {
             [knob([KNOB_HOME, 0, 0, 0]), rest]
         );
         assert_eq!(knob_report(0, -127, 127, -1), [0, 0x81, 0x7F, 0xFF]);
+        // From the lowest bit: button 1, AC Home and AC Back, as an iPhone
+        // reads them; buttons 2 and 3 it took for select.
+        let at = |usage: &[u8]| {
+            KNOB_DESCRIPTOR
+                .windows(usage.len())
+                .position(|w| w == usage)
+        };
+        let select = at(&[0x09, 0x01]).unwrap();
+        let home = at(&[0x0A, 0x23, 0x02]).unwrap();
+        let back = at(&[0x0A, 0x24, 0x02]).unwrap();
+        assert!(select < home && home < back);
+        assert_eq!((KNOB_SELECT, KNOB_HOME, KNOB_BACK), (1, 2, 4));
         // The media keys: the key, then none.
         for (action, key) in [
             (PhoneAction::PlayPause, MEDIA_PLAY_PAUSE),

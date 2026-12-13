@@ -545,6 +545,32 @@ launcher, the dashboard, Google Maps and Spotify, then taken out of NavBridge;
 | `phone_notification`, taken out | NOTIFICATION (83) | Nothing |
 | `phone_radio`, taken out | RADIO (65539) | Nothing but a note, "Android Auto not available" |
 
+### CarPlay's commands, as tested
+
+The same, with an iPhone on wireless CarPlay, Spotify, Google Maps and Apple
+Maps, on 13 December 2026. The knob first had home and back as its buttons 2
+and 3, which the iPhone took for select, and up and down as relative steps,
+which it ignored: they are now AC Home, AC Back and nudges, as below. Touches
+on the picture worked throughout.
+
+| Command | What the core sends | What the iPhone does |
+| --- | --- | --- |
+| `up`, `down` | The knob's Y nudge, −1 or +1 | The focus moves to the item above or below |
+| `left`, `right` | The knob's wheel, −1 or +1 | The focus moves to the previous or next item |
+| `select` | The knob's button 1 | Presses the focused item |
+| `back` | The knob's AC Back | Back a screen; from an app's first screen, CarPlay's apps; from CarPlay's dashboard or apps, the car's own screen, as CarPlay's car-maker icon |
+| `home`, `phone_home` | The knob's AC Home | CarPlay's dashboard; again, its apps, and so on |
+| `open_maps` | requestUI `maps:` | The navigation app (Google Maps here) |
+| `open_media` | requestUI `nowplaying:` | The playing app's now-playing screen |
+| `play_pause` | Play/Pause | Pauses or resumes |
+| `next_track` | Scan Next Track | The next track |
+| `previous_track` | Scan Previous Track | Back to the track's start; again at once, the previous track |
+| `voice_assistant` | requestSiri, pressed then let go | Siri, the music paused while it listens |
+| `answer_call` | Hook Switch | Answers a ringing call (not tried with none, as it may call back) |
+| `end_call` | Drop | Declines a ringing call, or hangs up |
+| `night_mode`, `normal_mode` | setNightMode | Not settled: after sunset, both maps went dark with the first `night_mode` and stayed dark after `normal_mode` |
+| `phone_music`, `phone_app_switch`, `phone_tel` | Nothing | Nothing: Android Auto's keys |
+
 ### CD changer menu
 
 The board draws a menu on the factory screen when the radio plays its CD

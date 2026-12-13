@@ -74,20 +74,26 @@ pub const TELEPHONY_UID: u32 = 0x4e42_0004;
 /// Fingers the touch screen reports at once.
 pub const TOUCH_CONTACTS: usize = 2;
 
-/// A knob: three buttons (select, home, back), five bits of padding, then X,
-/// Y and the wheel, each a signed byte: a report of four bytes.
+/// A knob: select (button 1), home and back (AC Home, AC Back: an iPhone
+/// takes any other button for select), five bits of padding, then X and Y,
+/// a nudge each (-1, 0 or 1), and the wheel's steps, each a signed byte: a
+/// report of four bytes.
 #[rustfmt::skip]
-pub const KNOB_DESCRIPTOR: [u8; 47] = [
+pub const KNOB_DESCRIPTOR: [u8; 65] = [
     0x05, 0x01, // Usage Page (Generic Desktop)
     0x09, 0x08, // Usage (Multi-axis Controller)
     0xA1, 0x01, // Collection (Application)
     0x05, 0x09, //   Usage Page (Button)
-    0x19, 0x01, //   Usage Minimum (1)
-    0x29, 0x03, //   Usage Maximum (3)
+    0x09, 0x01, //   Usage (Button 1)
     0x15, 0x00, //   Logical Minimum (0)
     0x25, 0x01, //   Logical Maximum (1)
     0x75, 0x01, //   Report Size (1)
-    0x95, 0x03, //   Report Count (3)
+    0x95, 0x01, //   Report Count (1)
+    0x81, 0x02, //   Input (Data, Variable, Absolute)
+    0x05, 0x0C, //   Usage Page (Consumer)
+    0x0A, 0x23, 0x02, //   Usage (AC Home)
+    0x0A, 0x24, 0x02, //   Usage (AC Back)
+    0x95, 0x02, //   Report Count (2)
     0x81, 0x02, //   Input (Data, Variable, Absolute)
     0x75, 0x05, //   Report Size (5)
     0x95, 0x01, //   Report Count (1)
@@ -95,11 +101,15 @@ pub const KNOB_DESCRIPTOR: [u8; 47] = [
     0x05, 0x01, //   Usage Page (Generic Desktop)
     0x09, 0x30, //   Usage (X)
     0x09, 0x31, //   Usage (Y)
+    0x15, 0xFF, //   Logical Minimum (-1)
+    0x25, 0x01, //   Logical Maximum (1)
+    0x75, 0x08, //   Report Size (8)
+    0x95, 0x02, //   Report Count (2)
+    0x81, 0x02, //   Input (Data, Variable, Absolute)
     0x09, 0x38, //   Usage (Wheel)
     0x15, 0x81, //   Logical Minimum (-127)
     0x25, 0x7F, //   Logical Maximum (127)
-    0x75, 0x08, //   Report Size (8)
-    0x95, 0x03, //   Report Count (3)
+    0x95, 0x01, //   Report Count (1)
     0x81, 0x06, //   Input (Data, Variable, Relative)
     0xC0, // End Collection
 ];
@@ -124,8 +134,7 @@ pub const MEDIA_DESCRIPTOR: [u8; 25] = [
 ];
 
 /// Call keys: none, then by their place in the list (1 hook switch, 2
-/// flash, 3 drop, 4 mute). Nothing sends them yet; LIVI's car lists such a
-/// device, so NavBridge's does too.
+/// flash, 3 drop, 4 mute), as LIVI's car lists them.
 #[rustfmt::skip]
 pub const TELEPHONY_DESCRIPTOR: [u8; 27] = [
     0x05, 0x0B, // Usage Page (Telephony)
