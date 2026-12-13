@@ -5,7 +5,7 @@
 # In reverse show "pdc", "camera", or "none" (keep showing projection).
 reverse_view = "pdc"
 # PDC drawing: "e85", "e86", "e46", "e38", "e39", "e83", or a body type for
-# any car: "compact", "suv", "coupe", or "sedan".
+# any car: "compact", "suv", "coupe", "sedan", or "touring".
 car_model = "sedan"
 # PDC colours: "amber", "green", or "blue".
 theme = "amber"

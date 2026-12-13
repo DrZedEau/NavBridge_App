@@ -397,14 +397,14 @@ Set `reverse_view` in settings.toml to choose the display in reverse:
   without `pdc` in its `caps` is not asked, and the page shows the car
   alone. The units are BlueBus's; they have not been checked in a car yet.
 
-  `car_model` chooses the drawing. The E86 (Z4 Coupé), E46 (3 Series),
-  E38 (7 Series), E39 (5 Series) and E83 (X3) each have their own, built
-  into the UI from `crates/ui/ui/cars/e86.svg` and so on; the E85 (Z4
-  Roadster) shows the E86's until it has its own. For other cars there are
-  four body types, each with its own drawing: Compact (a five-door
-  hatchback), SUV, Coupe (a two-door fastback) and Sedan (`compact`,
-  `suv`, `coupe` and `sedan`, from `crates/ui/ui/cars/compact.svg` and so
-  on). Sedan is the default; a settings.toml from before that has
+  `car_model` chooses the drawing. The E85 (Z4 Roadster), E86 (Z4 Coupé),
+  E46 (3 Series), E38 (7 Series), E39 (5 Series) and E83 (X3) each have
+  their own, built into the UI from `crates/ui/ui/cars/e85.svg` and so on.
+  For other cars there are five body types, each with its own drawing:
+  Compact (a five-door hatchback), SUV, Coupe (a two-door fastback), Sedan
+  and Touring (an estate) (`compact`, `suv`, `coupe`, `sedan` and
+  `touring`, from `crates/ui/ui/cars/compact.svg` and so on). Sedan is the
+  default; a settings.toml from before that has
   `default` reads as Sedan. `pdc_car` in frontend.toml names an SVG drawn
   in place of whichever car is chosen. Every drawing is seen from above, front
   to the left, as lines on a transparent background, 512 by 248 for the

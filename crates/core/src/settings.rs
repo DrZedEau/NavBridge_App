@@ -269,6 +269,8 @@ mod tests {
         // A body type, for a car the list has no model of.
         fs::write(&path, "car_model = \"suv\"\n").unwrap();
         assert_eq!(Settings::new(&path).saved().car_model, CarModel::Suv);
+        fs::write(&path, "car_model = \"touring\"\n").unwrap();
+        assert_eq!(Settings::new(&path).saved().car_model, CarModel::Touring);
         // Default, a choice there was before, reads as Sedan.
         fs::write(&path, "car_model = \"default\"\n").unwrap();
         assert_eq!(Settings::new(&path).saved().car_model, CarModel::Sedan);

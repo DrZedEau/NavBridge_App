@@ -457,12 +457,14 @@ pub enum CarModel {
     #[default]
     #[serde(alias = "default")]
     Sedan,
+    /// A five-door estate with roof rails.
+    Touring,
 }
 
 impl CarModel {
     /// The PDC page's drawings, numbered in this order; the CD changer menu
     /// lists them alphabetically.
-    pub const ALL: [CarModel; 10] = [
+    pub const ALL: [CarModel; 11] = [
         CarModel::E85,
         CarModel::E86,
         CarModel::E46,
@@ -473,6 +475,7 @@ impl CarModel {
         CarModel::Suv,
         CarModel::Coupe,
         CarModel::Sedan,
+        CarModel::Touring,
     ];
 
     pub fn name(self) -> &'static str {
@@ -487,6 +490,7 @@ impl CarModel {
             CarModel::Suv => "SUV",
             CarModel::Coupe => "Coupe",
             CarModel::Sedan => "Sedan",
+            CarModel::Touring => "Touring",
         }
     }
 }

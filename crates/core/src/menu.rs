@@ -572,7 +572,7 @@ mod tests {
         assert_eq!(next("REVERSE", "PDC"), "None");
         // In alphabetical order.
         let mut body = String::new();
-        let order: Vec<String> = (0..10)
+        let order: Vec<String> = (0..CarModel::ALL.len())
             .map(|_| {
                 body = next("BODY_TYPE", &body);
                 body.clone()
@@ -580,9 +580,12 @@ mod tests {
             .collect();
         assert_eq!(
             order,
-            ["Compact", "Coupe", "E38", "E39", "E46", "E83", "E85", "E86", "Sedan", "SUV"]
+            [
+                "Compact", "Coupe", "E38", "E39", "E46", "E83", "E85", "E86", "Sedan", "SUV",
+                "Touring"
+            ]
         );
-        assert_eq!(next("BODY_TYPE", "SUV"), "Compact");
+        assert_eq!(next("BODY_TYPE", "Touring"), "Compact");
         assert_eq!(next("GNSS_RATE", "1Hz"), "2Hz");
         assert_eq!(next("GNSS_RATE", "10Hz"), "1Hz");
         // A rate of the receiver's own that the menu does not list.
