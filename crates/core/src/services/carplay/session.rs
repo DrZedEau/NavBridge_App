@@ -58,7 +58,8 @@ const MUTUAL_AUTHENTICATION: &str = "32";
 pub const SCREEN_PIXELS: (u16, u16) = (800, 480);
 /// Its size in millimetres.
 const SCREEN_MILLIMETRES: (i32, i32) = (141, 85);
-const SCREEN_FPS: i32 = 30;
+/// As Android Auto is asked for.
+const SCREEN_FPS: i32 = 60;
 /// The screen's identifier, which the input devices name.
 pub const SCREEN_UUID: &str = "4e617642-7269-4467-a500-000000000110";
 /// Knobs, and touch, as LIVI's screens have them.

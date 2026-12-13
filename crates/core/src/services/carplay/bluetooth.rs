@@ -23,7 +23,14 @@ use super::Accessory;
 use tracing::{debug, info, warn};
 
 /// How long a read waits before the link's timers run.
-const POLL: Duration = Duration::from_millis(20);
+pub(super) const POLL: Duration = Duration::from_millis(20);
+
+/// Makes a read on `stream` wait up to POLL. BlueZ hands the socket over
+/// non-blocking, where the timeout never waits and the loop spins.
+pub(super) fn wait_on_reads(stream: &UnixStream) -> io::Result<()> {
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(POLL))
+}
 
 /// Runs iAP2 with the iPhone `phone` over `stream` until either side closes
 /// it. `bluetooth` is the adapter's address, as written; `hotspot` gives the
@@ -48,9 +55,7 @@ pub fn serve(
         bluetooth,
         accessory.location.offer(),
     );
-    stream
-        .set_read_timeout(Some(POLL))
-        .map_err(|e| e.to_string())?;
+    wait_on_reads(&stream).map_err(|e| e.to_string())?;
     let mut link = Link::new(Synchronization::accessory(), Instant::now());
     let mut control = Reassembler::default();
     let mut buffer = vec![0u8; 4096];

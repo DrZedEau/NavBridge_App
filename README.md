@@ -208,9 +208,11 @@ or returns no frame for 30 pictures, then asks the phone for a keyframe. `decode
 "software"` never tries the hardware one. The core logs the decoder it uses.
 
 The core always asks the phone for 60 fps; an `fps` line left in an older
-core.toml is ignored. The frame-rate wire value for 60 fps is 1 (30 fps is 2),
-verified on the Pixel/CM5 during live comparison. Older AASDK definitions
-reverse these values. The frontend loads each frame as soon as the core
+core.toml is ignored. Android Auto's frame-rate wire value for 60 fps is 1 (30
+fps is 2), verified on the Pixel/CM5 during live comparison. Older AASDK
+definitions reverse these values. CarPlay is asked through `maxFPS`: on the
+car's CM4, an iPhone's map shows about 49 fps while dragged (29 when asked for
+30), with the video thread near a whole core. The frontend loads each frame as soon as the core
 publishes it (inotify on `/run/navbridge`) and shows it at the panel's next refresh.
 Measured animation rates can be below the requested maximum, especially when
 the phone reduces updates for static screens. For a frontend update-rate log

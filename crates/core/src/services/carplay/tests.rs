@@ -1330,6 +1330,26 @@ fn the_receiver_reads_the_iphones_requests_and_announces_itself() {
     }
 }
 
+#[test]
+fn a_read_on_the_iap2_link_waits_even_on_a_non_blocking_socket() {
+    use super::bluetooth::{wait_on_reads, POLL};
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+
+    // As BlueZ hands it over: without the wait, the read comes back at once
+    // and the iAP2 loop spins on a whole core.
+    let (mut link, _iphone) = UnixStream::pair().unwrap();
+    link.set_nonblocking(true).unwrap();
+    wait_on_reads(&link).unwrap();
+    let start = Instant::now();
+    let e = link.read(&mut [0u8; 8]).unwrap_err();
+    assert!(matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    ));
+    assert!(start.elapsed() >= POLL / 2, "{:?}", start.elapsed());
+}
+
 /// Pairing and the encrypted channel, against the iPhone's side written here
 /// apart from the car's.
 mod pairing_and_channel {
