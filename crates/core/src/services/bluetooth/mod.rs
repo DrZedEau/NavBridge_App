@@ -26,6 +26,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -180,6 +181,7 @@ impl BluetoothService {
         hotspot: wifi::HotspotWatch,
         default_phone: Option<String>,
         carplay: Option<Arc<Accessory>>,
+        carplay_key: PathBuf,
     ) -> Self {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (requests, received) = mpsc::channel();
@@ -192,6 +194,7 @@ impl BluetoothService {
             hotspot: false,
             watch: hotspot,
             carplay,
+            carplay_key,
             early_until: None,
             session: false,
             registered: false,

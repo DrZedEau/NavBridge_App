@@ -1278,6 +1278,48 @@ fn the_long_term_key_is_made_once_then_kept() {
 }
 
 #[test]
+fn forget_removes_only_the_selected_iphones_keys_even_after_restart() {
+    let dir = std::env::temp_dir().join(format!("navbridge-carplay-forget-{}", std::process::id()));
+    let path = dir.join("carplay-key.json");
+    let (a, b) = ("/org/bluez/hci0/dev_A", "/org/bluez/hci0/dev_B");
+    assert!(LongTermKey::load(&path).unwrap().is_none());
+    assert!(!path.exists());
+    let key = LongTermKey::load_or_create(&path).unwrap();
+    key.pair("first", &[1; 32], a).unwrap();
+    key.pair("second", &[2; 32], b).unwrap();
+    key.pair("first-again", &[3; 32], a).unwrap();
+    assert!(key.pair("second", &[4; 32], a).is_err());
+    assert!(key.verified("second", &[2; 32], a).is_err());
+
+    // The menu also works with wireless mode off and after a restart.
+    let car = super::Accessory::new(
+        super::CarPlayConfig::default(),
+        None,
+        "NavBridge".into(),
+        &path,
+    );
+    assert!(!car.forget("/org/bluez/hci0/dev_ANDROID").unwrap());
+    assert!(car.forget(a).unwrap());
+    assert!(!car.forget(a).unwrap());
+    let reloaded = LongTermKey::load(&path).unwrap().unwrap();
+    assert_eq!(reloaded.public(), key.public());
+    assert_eq!(reloaded.pairing_id, key.pairing_id);
+    for saved in [car.key.as_ref().unwrap().as_ref(), &reloaded] {
+        assert!(saved.paired("first").is_none());
+        assert!(saved.paired("first-again").is_none());
+        assert_eq!(saved.paired("second"), Some(vec![2; 32]));
+        assert!(saved.verified("first", &[1; 32], a).is_err());
+    }
+    // A write failure must not partially remove a key or its owner.
+    fs::create_dir(path.with_extension("tmp")).unwrap();
+    assert!(reloaded.forget(b).is_err());
+    assert_eq!(reloaded.paired("second"), Some(vec![2; 32]));
+    fs::remove_dir(path.with_extension("tmp")).unwrap();
+    assert!(reloaded.forget(b).unwrap());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn the_receiver_reads_the_iphones_requests_and_announces_itself() {
     let bytes = b"GET /info RTSP/1.0\r\nCSeq: 0\r\nUser-Agent: AirPlay/770.8.1\r\n\r\n\
                   POST /pair-verify RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 4\r\n\r\n\x01\x00\x00\x00";
@@ -1366,6 +1408,7 @@ mod pairing_and_channel {
     use openssl::pkey::PKey;
 
     const IPHONE: &str = "0E3C2D4B-1111-4222-8333-444455556666";
+    const DEVICE: &str = "/org/bluez/hci0/dev_00_11_22_33_44_55";
 
     /// The iPhone's SRP for the car's salt and B: its A, its proof M1, and
     /// the session key K.
@@ -1438,7 +1481,7 @@ mod pairing_and_channel {
 
         // A wrong setup code is refused at step 3, and pair-setup starts again.
         let mut setup = PairSetup::default();
-        let (m2, _) = setup.handle(&encode(&[(METHOD, &[0]), (STATE, &[1])]), &car);
+        let (m2, _) = setup.handle(&encode(&[(METHOD, &[0]), (STATE, &[1])]), &car, DEVICE);
         let m2 = decode(&m2).unwrap();
         let (a, m1, _) = iphone_srp(
             find(&m2, SALT).unwrap(),
@@ -1448,6 +1491,7 @@ mod pairing_and_channel {
         let (m4, progress) = setup.handle(
             &encode(&[(STATE, &[3]), (PUBLIC_KEY, &a), (PROOF, &m1)]),
             &car,
+            DEVICE,
         );
         assert!(matches!(progress, Progress::Refused(_)), "{progress:?}");
         assert_eq!(
@@ -1456,7 +1500,7 @@ mod pairing_and_channel {
         );
 
         // M1 to M4: SRP with 3939.
-        let (m2, progress) = setup.handle(&encode(&[(METHOD, &[0]), (STATE, &[1])]), &car);
+        let (m2, progress) = setup.handle(&encode(&[(METHOD, &[0]), (STATE, &[1])]), &car, DEVICE);
         assert_eq!(progress, Progress::Step(2));
         let m2 = decode(&m2).unwrap();
         let (salt, b) = (find(&m2, SALT).unwrap(), find(&m2, PUBLIC_KEY).unwrap());
@@ -1465,6 +1509,7 @@ mod pairing_and_channel {
         let (m4, progress) = setup.handle(
             &encode(&[(STATE, &[3]), (PUBLIC_KEY, &a), (PROOF, &m1)]),
             &car,
+            DEVICE,
         );
         assert_eq!(progress, Progress::Step(4));
         assert_eq!(
@@ -1492,8 +1537,11 @@ mod pairing_and_channel {
             (SIGNATURE, &signature),
         ]);
         let sealed = seal(&encrypt, &label_nonce("PS-Msg05"), &[], &inner).unwrap();
-        let (m6, progress) =
-            setup.handle(&encode(&[(STATE, &[5]), (ENCRYPTED_DATA, &sealed)]), &car);
+        let (m6, progress) = setup.handle(
+            &encode(&[(STATE, &[5]), (ENCRYPTED_DATA, &sealed)]),
+            &car,
+            DEVICE,
+        );
         assert_eq!(progress, Progress::Paired(IPHONE.into()));
         let m6 = decode(&m6).unwrap();
         assert_eq!(find(&m6, STATE), Some(&[6][..]));
@@ -1523,6 +1571,13 @@ mod pairing_and_channel {
         // Kept: the car loaded again knows the iPhone.
         let reloaded = LongTermKey::load_or_create(&path).unwrap();
         assert_eq!(reloaded.paired(IPHONE), Some(iphone_public.clone()));
+        // Simulate an existing install with no Bluetooth association.
+        let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(old["devices"][IPHONE], DEVICE);
+        old.as_object_mut().unwrap().remove("devices");
+        fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let car = LongTermKey::load_or_create(&path).unwrap();
+        assert!(!car.forget(DEVICE).unwrap());
 
         // Pair-verify, M1 to M4.
         let verify_with = |iphone_key: &PKey<openssl::pkey::Private>, id: &[u8]| {
@@ -1530,7 +1585,7 @@ mod pairing_and_channel {
             let ephemeral = Ephemeral::generate().unwrap();
             let ours = ephemeral.public();
             let (m2, progress) =
-                verify.handle(&encode(&[(STATE, &[1]), (PUBLIC_KEY, &ours)]), &car);
+                verify.handle(&encode(&[(STATE, &[1]), (PUBLIC_KEY, &ours)]), &car, DEVICE);
             assert_eq!(progress, Progress::Step(2));
             let m2 = decode(&m2).unwrap();
             let theirs = find(&m2, PUBLIC_KEY).unwrap();
@@ -1554,10 +1609,20 @@ mod pairing_and_channel {
             let signature = sign_ed25519(iphone_key, &[&ours[..], id, theirs].concat()).unwrap();
             let inner = encode(&[(IDENTIFIER, id), (SIGNATURE, &signature)]);
             let sealed = seal(&encrypt, &label_nonce("PV-Msg03"), &[], &inner).unwrap();
-            let (m4, progress) =
-                verify.handle(&encode(&[(STATE, &[3]), (ENCRYPTED_DATA, &sealed)]), &car);
+            let (m4, progress) = verify.handle(
+                &encode(&[(STATE, &[3]), (ENCRYPTED_DATA, &sealed)]),
+                &car,
+                DEVICE,
+            );
             (decode(&m4).unwrap(), progress, shared)
         };
+        let stranger = PKey::generate_ed25519().unwrap();
+        let (_, progress, _) = verify_with(&stranger, id);
+        assert!(matches!(progress, Progress::Refused(e) if e.contains("signature")));
+        assert!(
+            !car.forget(DEVICE).unwrap(),
+            "failed proof linked a legacy record"
+        );
         let (m4, progress, shared) = verify_with(&iphone_key, id);
         assert_eq!(m4, vec![(STATE, vec![4])]);
         let Progress::Verified { iphone, keys } = progress else {
@@ -1572,13 +1637,19 @@ mod pairing_and_channel {
         assert_eq!((keys.read, keys.write), (iphone_writes, iphone_reads));
 
         // An iPhone the car has not paired with is refused at step 3.
-        let stranger = PKey::generate_ed25519().unwrap();
         let (m4, progress, _) = verify_with(&stranger, b"STRANGER");
         assert_eq!(m4, vec![(STATE, vec![4]), (ERROR, vec![2])]);
         assert!(matches!(progress, Progress::Refused(e) if e.contains("not paired")));
-        // A paired identifier with another key, too.
-        let (_, progress, _) = verify_with(&stranger, id);
-        assert!(matches!(progress, Progress::Refused(e) if e.contains("signature")));
+        // A verified legacy record is now linked permanently.
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["devices"][IPHONE], DEVICE);
+        assert!(car.forget(DEVICE).unwrap());
+        let (_, progress, _) = verify_with(&iphone_key, id);
+        assert!(matches!(progress, Progress::Refused(e) if e.contains("not paired")));
+        assert!(LongTermKey::load_or_create(&path)
+            .unwrap()
+            .paired(IPHONE)
+            .is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2635,12 +2706,12 @@ mod input_and_connections {
         for _ in 0..2 {
             iphones.push(TcpStream::connect(address).unwrap());
             let (stream, peer) = listener.accept().unwrap();
-            connections.add(peer, &stream).unwrap();
+            connections.add(peer, &stream, "first".into()).unwrap();
         }
         // One that ended on its own is left out.
         let _gone = TcpStream::connect(address).unwrap();
         let (stream, peer) = listener.accept().unwrap();
-        connections.add(peer, &stream).unwrap();
+        connections.add(peer, &stream, "other".into()).unwrap();
         // Counted while open: the iAP2 link starts no session meanwhile.
         assert_eq!(connections.count(), 3);
         connections.remove(peer);
@@ -3006,6 +3077,9 @@ mod microphone {
 
 #[test]
 fn the_menu_ends_only_the_session_its_iphone_started() {
+    use std::io::Read;
+    use std::net::TcpStream;
+    use std::time::{Duration, Instant};
     let dir =
         std::env::temp_dir().join(format!("navbridge-carplay-started-{}", std::process::id()));
     let accessory = super::Accessory::new(
@@ -3015,25 +3089,55 @@ fn the_menu_ends_only_the_session_its_iphone_started() {
         &dir.join("carplay-key.json"),
     );
     let (first, other) = ("/org/bluez/hci0/dev_A", "/org/bluez/hci0/dev_B");
+    let key = accessory.key.as_ref().unwrap();
+    key.pair("A", &[1; 32], first).unwrap();
+    key.pair("B", &[2; 32], other).unwrap();
     accessory.set_wireless(true);
-    let generation = accessory.wireless_generation().unwrap();
     let starts = |iphone: &str| {
+        let generation = accessory.wireless_generation(iphone).unwrap();
         accessory
             .listen(generation, iphone, || {
                 let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
                 super::receiver::test_receiver(&accessory, listener)
             })
-            .unwrap();
+            .unwrap()
     };
     assert!(!accessory.end_session_of(first), "no session started");
     starts(first);
     assert!(!accessory.end_session_of(other));
     assert!(accessory.end_session_of(first));
     assert!(!accessory.end_session_of(first), "it has ended");
-    // Another iPhone started a session since: it is its own.
-    starts(first);
-    starts(other);
+    assert!(
+        key.paired("A").is_some(),
+        "Disconnect must preserve pairing"
+    );
+    // Two phones have connections during a handover.
+    let connect = |phone, expected| {
+        let client = TcpStream::connect(("127.0.0.1", starts(phone))).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while accessory.connected() != expected {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        client
+    };
+    let mut a = connect(first, 1);
+    let stale = accessory.wireless_generation(first).unwrap();
+    let mut b = connect(other, 2);
+    assert!(accessory.forget(first).unwrap());
+    assert!(accessory
+        .listen(stale, first, || panic!("stale iAP2 start"))
+        .is_err());
+    assert_eq!(a.read(&mut [0]).unwrap(), 0);
+    assert_eq!(accessory.connected(), 1);
     assert!(!accessory.end_session_of(first));
+    assert!(accessory.end_session_of(other));
+    assert_eq!(b.read(&mut [0]).unwrap(), 0);
+    assert!(key.paired("A").is_none());
+    assert!(key.paired("B").is_some());
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -3057,7 +3161,7 @@ fn wireless_off_closes_the_receiver_and_only_a_new_link_can_restart_it() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     accessory.set_wireless(true);
-    let old = accessory.wireless_generation().unwrap();
+    let old = accessory.wireless_generation(phone).unwrap();
     let port = accessory.listen(old, phone, || start(listener)).unwrap();
     assert_eq!(port, address.port());
     let mut client = TcpStream::connect(address).unwrap();
@@ -3080,7 +3184,7 @@ fn wireless_off_closes_the_receiver_and_only_a_new_link_can_restart_it() {
     assert!(late().is_err());
     accessory.set_wireless(true);
     assert!(late().is_err());
-    let new = accessory.wireless_generation().unwrap();
+    let new = accessory.wireless_generation(phone).unwrap();
     let listener = TcpListener::bind(address).unwrap();
     assert_eq!(
         accessory.listen(new, phone, || start(listener)).unwrap(),
@@ -3093,7 +3197,7 @@ fn wireless_off_closes_the_receiver_and_only_a_new_link_can_restart_it() {
     assert!(TcpStream::connect(address).is_err());
     // Stopping while accept is idle must also release the port.
     accessory.set_wireless(true);
-    let idle = accessory.wireless_generation().unwrap();
+    let idle = accessory.wireless_generation(phone).unwrap();
     let listener = TcpListener::bind(address).unwrap();
     accessory.listen(idle, phone, || start(listener)).unwrap();
     accessory.set_wireless(false);

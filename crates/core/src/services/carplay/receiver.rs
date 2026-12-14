@@ -105,16 +105,26 @@ pub struct Receiver {
 
 /// The connections to the receiver, by peer, while they last.
 #[derive(Default)]
-pub struct Connections(Mutex<Vec<(SocketAddr, TcpStream)>>);
+pub struct Connections(Mutex<Vec<Open>>);
+
+struct Open {
+    peer: SocketAddr,
+    stream: TcpStream,
+    device: Arc<str>,
+}
 
 impl Connections {
-    pub fn add(&self, peer: SocketAddr, stream: &TcpStream) -> io::Result<()> {
-        self.0.lock().unwrap().push((peer, stream.try_clone()?));
+    pub fn add(&self, peer: SocketAddr, stream: &TcpStream, device: Arc<str>) -> io::Result<()> {
+        self.0.lock().unwrap().push(Open {
+            peer,
+            stream: stream.try_clone()?,
+            device,
+        });
         Ok(())
     }
 
     pub fn remove(&self, peer: SocketAddr) {
-        self.0.lock().unwrap().retain(|(open, _)| *open != peer);
+        self.0.lock().unwrap().retain(|open| open.peer != peer);
     }
 
     /// How many are open.
@@ -124,11 +134,20 @@ impl Connections {
 
     /// Shuts each down, so that its session ends; returns how many.
     pub fn end(&self) -> usize {
-        let open = std::mem::take(&mut *self.0.lock().unwrap());
-        for (_, stream) in &open {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
-        open.len()
+        self.end_matching(|_| true)
+    }
+
+    fn end_matching(&self, matches: impl Fn(&str) -> bool) -> usize {
+        let mut open = self.0.lock().unwrap();
+        let before = open.len();
+        open.retain(|connection| {
+            if matches(&connection.device) {
+                let _ = connection.stream.shutdown(Shutdown::Both);
+                return false;
+            }
+            true
+        });
+        before - open.len()
     }
 }
 
@@ -136,6 +155,9 @@ impl Connections {
 struct Context {
     /// The long-term key iPhones pair with.
     car: Arc<LongTermKey>,
+    /// The Bluetooth device sent here by CarPlayStartSession. A new Arc
+    /// distinguishes a fresh start even if the same phone pairs again.
+    started: Mutex<Option<Arc<str>>>,
     /// Who the receiver is, for GET /info's answer.
     announcement: Announcement,
     /// Where the MFi coprocessor is, for auth-setup.
@@ -164,6 +186,7 @@ impl Receiver {
             .map_err(|e| format!("listen on port {PORT}: {e}"))?;
         let context = Context {
             car,
+            started: Mutex::default(),
             announcement: announcement.clone(),
             mfi,
             screen,
@@ -204,6 +227,26 @@ impl Receiver {
         })
     }
 
+    pub(super) fn expect_phone(&self, device: &str) {
+        let mut started = self.context.started.lock().unwrap();
+        if started.as_deref() != Some(device) {
+            *started = Some(device.into());
+        }
+    }
+
+    pub(super) fn end_session_of(&self, device: &str) -> bool {
+        let mut started = self.context.started.lock().unwrap();
+        let current = started.as_deref() == Some(device);
+        if current {
+            *started = None;
+        }
+        let closed = self
+            .context
+            .connections
+            .end_matching(|owner| owner == device);
+        current || closed > 0
+    }
+
     /// How many iPhones' connections are open now.
     pub fn connected(&self) -> usize {
         self.context.connections.count()
@@ -223,6 +266,7 @@ impl Receiver {
 
 impl Drop for Receiver {
     fn drop(&mut self) {
+        self.context.started.lock().unwrap().take();
         let _ = self.stop.shutdown(Shutdown::Both);
         // Release the port before another receiver can start. No more
         // connections can be registered after the join.
@@ -253,6 +297,7 @@ fn accept(listener: TcpListener, wake: UnixStream, context: Arc<Context>) {
         if fds[1].revents != 0 {
             return;
         }
+        let started = context.started.lock().unwrap();
         let (stream, peer) = match listener.accept() {
             Ok(connection) => connection,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
@@ -261,16 +306,20 @@ fn accept(listener: TcpListener, wake: UnixStream, context: Arc<Context>) {
                 continue;
             }
         };
-        if let Err(e) = context.connections.add(peer, &stream) {
+        let Some(device) = started.clone() else {
+            continue;
+        };
+        if let Err(e) = context.connections.add(peer, &stream, device.clone()) {
             warn!(%e, %peer, "CarPlay: could not track a connection");
             continue;
         }
+        drop(started);
         info!(%peer, "CarPlay: connection to the receiver");
         let serving = context.clone();
         let spawned = thread::Builder::new()
             .name("carplay-connection".into())
             .spawn(move || {
-                follow(stream, peer, &serving);
+                follow(stream, peer, &serving, &device);
                 serving.connections.remove(peer);
             });
         if let Err(e) = spawned {
@@ -283,7 +332,7 @@ fn accept(listener: TcpListener, wake: UnixStream, context: Arc<Context>) {
 /// Answers pairing on the connection, then the session's requests once it
 /// is encrypted, until it closes. Other requests before pair-verify are
 /// logged, unanswered.
-fn follow(stream: TcpStream, peer: SocketAddr, context: &Context) {
+fn follow(stream: TcpStream, peer: SocketAddr, context: &Context, device: &Arc<str>) {
     let car = &context.car;
     let mut writer = match stream.try_clone() {
         Ok(writer) => writer,
@@ -321,11 +370,22 @@ fn follow(stream: TcpStream, peer: SocketAddr, context: &Context) {
         {
             phone = name.into();
         }
+        // An old connection must never write a key after Forget or attach
+        // its identifier to the next iPhone. Serialize only the pairing step
+        // with end_session_of, never a socket read or write.
+        let started = context.started.lock().unwrap();
+        if !started
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, device))
+        {
+            return;
+        }
         let (answer, progress) = match (request.method.as_str(), request.path.as_str()) {
-            ("POST", "/pair-setup") => setup.handle(&request.body, car),
-            ("POST", "/pair-verify") => verify.handle(&request.body, car),
+            ("POST", "/pair-setup") => setup.handle(&request.body, car, device),
+            ("POST", "/pair-verify") => verify.handle(&request.body, car, device),
             _ => continue,
         };
+        drop(started);
         let reply = response(&request, "200 OK", Some(PAIRING_TYPE), &answer);
         if let Err(e) = writer.write_all(&reply) {
             return warn!(%e, %peer, "CarPlay: the receiver could not answer");
@@ -716,6 +776,7 @@ pub(super) fn test_receiver(
             bluetooth: None,
         },
         car,
+        started: Mutex::default(),
         mfi: accessory.config.clone(),
         screen: None,
         sound: None,

@@ -170,7 +170,7 @@ impl CarPlayProfile {
         _properties: HashMap<String, OwnedValue>,
         #[zbus(connection)] connection: &zbus::Connection,
     ) {
-        let Some(generation) = self.accessory.wireless_generation() else {
+        let Some(generation) = self.accessory.wireless_generation(device.as_str()) else {
             return;
         };
         let name = device_alias(connection, &device)

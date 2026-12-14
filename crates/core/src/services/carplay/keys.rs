@@ -22,8 +22,17 @@ pub struct LongTermKey {
     pub pairing_id: String,
     /// Where it is kept.
     path: PathBuf,
-    /// The iPhones paired: their pairing identifiers and public keys, in hex.
-    pairings: Mutex<BTreeMap<String, String>>,
+    phones: Mutex<Phones>,
+}
+
+/// Keep the original identifier-to-key map readable by older versions.
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Phones {
+    #[serde(default)]
+    pairings: BTreeMap<String, String>,
+    /// CarPlay identifier to BlueZ device path. Older files lack this map.
+    #[serde(default)]
+    devices: BTreeMap<String, String>,
 }
 
 /// The file's contents.
@@ -32,13 +41,23 @@ struct Kept {
     /// The private key's 32 bytes, in hex.
     private_key: String,
     pairing_id: String,
-    #[serde(default)]
-    pairings: BTreeMap<String, String>,
+    #[serde(flatten)]
+    phones: Phones,
 }
 
 impl LongTermKey {
     /// The key kept at `path`, or a new one, which is then kept there.
     pub fn load_or_create(path: &Path) -> Result<Self, String> {
+        if let Some(key) = Self::load(path)? {
+            return Ok(key);
+        }
+        let made = Self::generate(path)?;
+        made.keep(&Phones::default())?;
+        Ok(made)
+    }
+
+    /// Forget can run with CarPlay disabled. Never create a key in that case.
+    pub fn load(path: &Path) -> Result<Option<Self>, String> {
         let shown = path.display();
         match fs::read_to_string(path) {
             Ok(text) => {
@@ -47,18 +66,14 @@ impl LongTermKey {
                 let private = unhex(&kept.private_key).ok_or(format!("{shown}: no key"))?;
                 let key = PKey::private_key_from_raw_bytes(&private, Id::ED25519)
                     .map_err(|e| format!("{shown}: {e}"))?;
-                Ok(Self {
+                Ok(Some(Self {
                     key,
                     pairing_id: kept.pairing_id,
                     path: path.into(),
-                    pairings: Mutex::new(kept.pairings),
-                })
+                    phones: Mutex::new(kept.phones),
+                }))
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let made = Self::generate(path)?;
-                made.keep().map_err(|e| format!("{shown}: {e}"))?;
-                Ok(made)
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(format!("{shown}: {e}")),
         }
     }
@@ -83,17 +98,22 @@ impl LongTermKey {
             key,
             pairing_id,
             path: path.into(),
-            pairings: Mutex::default(),
+            phones: Mutex::default(),
         })
     }
 
     /// Only root reads it.
-    fn keep(&self) -> std::io::Result<()> {
+    fn keep(&self, phones: &Phones) -> Result<(), String> {
+        self.write(phones)
+            .map_err(|e| format!("{}: {e}", self.path.display()))
+    }
+
+    fn write(&self, phones: &Phones) -> std::io::Result<()> {
         let private = self.key.raw_private_key().map_err(std::io::Error::other)?;
         let kept = Kept {
             private_key: hex(&private),
             pairing_id: self.pairing_id.clone(),
-            pairings: self.pairings.lock().unwrap().clone(),
+            phones: phones.clone(),
         };
         if let Some(directory) = self.path.parent() {
             fs::create_dir_all(directory)?;
@@ -125,23 +145,79 @@ impl LongTermKey {
         sign_ed25519(&self.key, message)
     }
 
-    /// Keeps the iPhone `id` as paired, with its public key.
-    pub fn pair(&self, id: &str, public: &[u8]) -> Result<(), String> {
-        let previous = self.pairings.lock().unwrap().insert(id.into(), hex(public));
-        self.keep().map_err(|e| {
-            // Not kept, so not paired.
-            let mut pairings = self.pairings.lock().unwrap();
-            match previous {
-                Some(previous) => pairings.insert(id.into(), previous),
-                None => pairings.remove(id),
-            };
-            format!("{}: {e}", self.path.display())
+    /// Serialize changes through the rename, including a concurrent Forget.
+    /// Publish the new state only once both maps are safely on disk.
+    fn update(
+        &self,
+        change: impl FnOnce(&mut Phones) -> Result<bool, String>,
+    ) -> Result<bool, String> {
+        let mut phones = self.phones.lock().unwrap();
+        let mut next = phones.clone();
+        if !change(&mut next)? {
+            return Ok(false);
+        }
+        self.keep(&next)?;
+        *phones = next;
+        Ok(true)
+    }
+
+    /// Pair-setup supplies a new key for the device that started CarPlay.
+    pub fn pair(&self, id: &str, public: &[u8], device: &str) -> Result<(), String> {
+        self.update(|phones| {
+            if phones.devices.get(id).is_some_and(|owner| owner != device) {
+                return Err("CarPlay identifier belongs to another Bluetooth device".into());
+            }
+            phones.pairings.insert(id.into(), hex(public));
+            phones.devices.insert(id.into(), device.into());
+            Ok(true)
+        })?;
+        Ok(())
+    }
+
+    /// Only link a legacy record after the phone proves possession of the
+    /// same key. A concurrent Forget must never recreate a removed record.
+    pub fn verified(&self, id: &str, public: &[u8], device: &str) -> Result<(), String> {
+        self.update(|phones| {
+            if phones
+                .pairings
+                .get(id)
+                .and_then(|key| unhex(key))
+                .as_deref()
+                != Some(public)
+            {
+                return Err("CarPlay pairing changed during verification".into());
+            }
+            if let Some(owner) = phones.devices.get(id) {
+                return if owner == device {
+                    Ok(false)
+                } else {
+                    Err("CarPlay identifier belongs to another Bluetooth device".into())
+                };
+            }
+            phones.devices.insert(id.into(), device.into());
+            Ok(true)
+        })?;
+        Ok(())
+    }
+
+    /// A phone can have several identifiers after a reset or re-pairing.
+    pub fn forget(&self, device: &str) -> Result<bool, String> {
+        self.update(|phones| {
+            let before = phones.devices.len();
+            phones.devices.retain(|id, owner| {
+                if owner == device {
+                    phones.pairings.remove(id);
+                    return false;
+                }
+                true
+            });
+            Ok(phones.devices.len() != before)
         })
     }
 
     /// The public key of the paired iPhone `id`.
     pub fn paired(&self, id: &str) -> Option<Vec<u8>> {
-        unhex(self.pairings.lock().unwrap().get(id)?)
+        unhex(self.phones.lock().unwrap().pairings.get(id)?)
     }
 }
 

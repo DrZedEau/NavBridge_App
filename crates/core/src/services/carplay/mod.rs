@@ -84,6 +84,7 @@ pub mod streams;
 mod tests;
 pub mod usb;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -130,12 +131,11 @@ pub struct Accessory {
 #[derive(Default)]
 struct Wireless {
     enabled: bool,
-    /// An iAP2 link from an earlier hotspot must not reopen the receiver.
+    /// Invalidate outstanding iAP2 starts for one phone on Forget and for
+    /// every phone when wireless mode ends.
     generation: u64,
+    links: HashMap<String, u64>,
     receiver: Option<Receiver>,
-    /// The iPhone last told to start a session, by its Bluetooth device:
-    /// the session at the receiver is its own.
-    started: Option<String>,
 }
 
 impl Accessory {
@@ -189,30 +189,39 @@ impl Accessory {
         let mut wireless = self.wireless.lock().unwrap();
         wireless.enabled = enabled;
         if !enabled {
-            wireless.generation = wireless.generation.wrapping_add(1);
-            wireless.started = None;
+            wireless.links.clear();
             wireless.receiver = None;
         }
     }
 
-    pub fn wireless_generation(&self) -> Option<u64> {
-        let wireless = self.wireless.lock().unwrap();
-        wireless.enabled.then_some(wireless.generation)
+    pub fn wireless_generation(&self, iphone: &str) -> Option<u64> {
+        let mut wireless = self.wireless.lock().unwrap();
+        if !wireless.enabled {
+            return None;
+        }
+        if let Some(generation) = wireless.links.get(iphone) {
+            return Some(*generation);
+        }
+        wireless.generation = wireless.generation.wrapping_add(1);
+        let generation = wireless.generation;
+        wireless.links.insert(iphone.into(), generation);
+        Some(generation)
     }
 
-    /// Ends the session at the receiver if the iPhone `iphone`, by its
-    /// Bluetooth device, was the last told to start one, as the menu's
-    /// Disconnect of it asks; returns whether it was.
+    /// Cancel pending starts and end only this Bluetooth device's connections.
+    /// Return whether it was the current phone or had open connections.
     pub fn end_session_of(&self, iphone: &str) -> bool {
         let mut wireless = self.wireless.lock().unwrap();
-        if wireless.started.as_deref() != Some(iphone) {
-            return false;
-        }
-        wireless.started = None;
-        if let Some(receiver) = &wireless.receiver {
-            receiver.end_sessions();
-        }
-        true
+        wireless.links.remove(iphone);
+        wireless
+            .receiver
+            .as_ref()
+            .is_some_and(|receiver| receiver.end_session_of(iphone))
+    }
+
+    pub fn forget(&self, iphone: &str) -> Result<bool, String> {
+        self.end_session_of(iphone);
+        self.key.as_ref().map_err(Clone::clone)?.forget(iphone)
     }
 
     /// How many times CarPlay gave the projection to an Android phone, for
@@ -239,20 +248,15 @@ impl Accessory {
         start: impl FnOnce() -> Result<Receiver, String>,
     ) -> Result<u16, String> {
         let mut wireless = self.wireless.lock().unwrap();
-        if !wireless.enabled || wireless.generation != generation {
-            return Err("wireless mode ended during CarPlay setup".into());
+        if wireless.links.get(iphone) != Some(&generation) {
+            return Err("the Bluetooth link ended during CarPlay setup".into());
         }
-        let port = match &wireless.receiver {
-            Some(receiver) => receiver.port,
-            None => {
-                let receiver = start()?;
-                let port = receiver.port;
-                wireless.receiver = Some(receiver);
-                port
-            }
+        let receiver = match &wireless.receiver {
+            Some(receiver) => receiver,
+            None => wireless.receiver.insert(start()?),
         };
-        wireless.started = Some(iphone.into());
-        Ok(port)
+        receiver.expect_phone(iphone);
+        Ok(receiver.port)
     }
 }
 

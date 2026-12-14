@@ -273,11 +273,20 @@ Both services require a paired phone over an encrypted link. The menu's
 is next turned on, that phone is not called and its Android Auto is turned away
 from the wireless service. If it set up the wireless session, the projection
 ends that session too. An iPhone's CarPlay runs over Wi-Fi, which its
-Bluetooth's end leaves up: its iAP2 links close, then, if it was the last
-iPhone told to start a session (`Accessory::end_session_of`), the receiver's
-connections end, logged as `the iPhone's session ended, for the menu`. Its
-iAP2 is turned away like Android Auto, so it cannot start one again. Forget
-ends them the same way.
+Bluetooth's end leaves up. NavBridge closes that phone's iAP2 links and
+receiver connections and invalidates pending session starts. Disconnect
+preserves the pairing and turns away new links until wireless mode restarts.
+
+After BlueZ unpairs a phone, `Forget` also removes all its linked CarPlay
+keys, even with wireless mode or CarPlay disabled. Android Auto checks
+pairing directly with BlueZ. It keeps no separate per-phone key.
+
+The receiver associates each connection with the BlueZ device sent to it
+by CarPlayStartSession. Pair-setup saves the iPhone's identifier and public
+key in `carplay-key.json` alongside a `devices` map from identifier to BlueZ
+device path. Older files lack this map. A successful pair-verify links the
+existing key on the next connection. Forget leaves unidentified keys alone
+to avoid removing a different phone's pairing.
 
 ## I-Bus
 

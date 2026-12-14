@@ -2,6 +2,7 @@
 //! wireless mode, opens and closes pairing, lists the paired phones for the
 //! menu, and calls paired phones in turn.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -17,7 +18,7 @@ use super::bluez::{
 };
 use super::profiles::{CarPlayProfile, HeadsetProfile, WirelessProfile, HOTSPOT_WAIT};
 use super::{Phone, Request, Shared, Update, PAIRING_TIME};
-use crate::services::carplay::{Accessory, IAP2_DEVICE_UUID};
+use crate::services::carplay::{keys::LongTermKey, Accessory, IAP2_DEVICE_UUID};
 use crate::services::wifi;
 use tracing::{debug, info, warn};
 use zbus::blocking::Connection;
@@ -54,6 +55,8 @@ pub(super) struct Worker {
     pub(super) watch: wifi::HotspotWatch,
     /// Wireless CarPlay, with core.toml's `[carplay] enabled`.
     pub(super) carplay: Option<Arc<Accessory>>,
+    /// Saved pairings are still removable with CarPlay disabled.
+    pub(super) carplay_key: PathBuf,
     pub(super) early_until: Option<Instant>,
     pub(super) session: bool,
     /// The agent and profiles are registered with BlueZ.
@@ -482,22 +485,35 @@ impl Worker {
             Ok(()) => info!(%device, "phone disconnected over Bluetooth"),
             Err(e) => warn!(%e, %device, "could not disconnect the phone"),
         }
-        self.end_carplay(device);
+        self.end_carplay(device, false);
         self.refresh_phones();
     }
 
     /// Ends what an iPhone runs over Wi-Fi, which its Bluetooth's end leaves
     /// up: its iAP2 links, then the CarPlay session it started, so that it
     /// cannot start one again.
-    fn end_carplay(&self, device: &OwnedObjectPath) {
+    fn end_carplay(&self, device: &OwnedObjectPath, forget: bool) {
         let closed = self.shared.lock().unwrap().close_iap2_of(device);
         if closed > 0 {
             info!(%device, links = closed, "CarPlay: the iPhone's iAP2 links closed");
         }
-        if let Some(accessory) = &self.carplay {
-            if accessory.end_session_of(device.as_str()) {
-                info!(%device, "CarPlay: the iPhone's session ended, for the menu");
+        if forget {
+            let result = match &self.carplay {
+                Some(accessory) => accessory.forget(device.as_str()),
+                None => LongTermKey::load(&self.carplay_key)
+                    .and_then(|key| key.map_or(Ok(false), |key| key.forget(device.as_str()))),
+            };
+            match result {
+                Ok(true) => info!(%device, "CarPlay: removed the iPhone's pairing"),
+                Ok(false) => {}
+                Err(e) => warn!(%device, %e, "CarPlay: could not remove the iPhone's pairing"),
             }
+        } else if self
+            .carplay
+            .as_ref()
+            .is_some_and(|accessory| accessory.end_session_of(device.as_str()))
+        {
+            info!(%device, "CarPlay: the iPhone's session ended, for the menu");
         }
     }
 
@@ -507,11 +523,11 @@ impl Worker {
         let removed = self
             .connection()
             .and_then(|connection| adapter(&connection)?.remove_device(device));
+        self.end_carplay(device, removed.is_ok());
         match removed {
             Ok(()) => info!(%device, "phone forgotten: BlueZ unpaired it"),
             Err(e) => warn!(%e, %device, "could not forget the phone"),
         }
-        self.end_carplay(device);
         self.shared
             .lock()
             .unwrap()

@@ -71,11 +71,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The call volume last chosen, which the hands-free calls and CarPlay's
     // play at.
     let call_volume = CallVolume::new(saved.call_volume_db);
+    let carplay_key = args
+        .settings
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(settings::PATH))
+        .with_file_name("carplay-key.json");
     let carplay = config.carplay.enabled.then(|| {
-        let settings_path = args.settings.clone();
-        let key = settings_path
-            .unwrap_or_else(|| PathBuf::from(settings::PATH))
-            .with_file_name("carplay-key.json");
         // The iPhone's sound plays where Android Auto's does, and the car's
         // microphone is the same.
         let sound = config.audio.enabled.then(|| Devices {
@@ -87,12 +88,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             config.carplay.clone(),
             sound,
             wifi.watch().unit_name(),
-            &key,
+            &carplay_key,
         ))
     });
     // Sends phones to the hotspot; up while wireless mode is on.
-    let bluetooth =
-        BluetoothService::start(wifi.watch(), saved.default_phone.clone(), carplay.clone());
+    let bluetooth = BluetoothService::start(
+        wifi.watch(),
+        saved.default_phone.clone(),
+        carplay.clone(),
+        carplay_key,
+    );
     let projection = ProjectionService::start(
         config.android_auto.clone(),
         config.audio.clone(),

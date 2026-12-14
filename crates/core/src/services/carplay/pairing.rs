@@ -120,7 +120,7 @@ pub struct PairSetup {
 
 impl PairSetup {
     /// The answer to the iPhone's message `body`.
-    pub fn handle(&mut self, body: &[u8], car: &LongTermKey) -> (Vec<u8>, Progress) {
+    pub fn handle(&mut self, body: &[u8], car: &LongTermKey, device: &str) -> (Vec<u8>, Progress) {
         let items = match decode(body) {
             Ok(items) => items,
             Err(e) => return (refusal(0), Progress::Refused(e)),
@@ -129,7 +129,7 @@ impl PairSetup {
         let answer = match state {
             1 => self.start(),
             3 => self.prove(&items),
-            5 => self.exchange(&items, car),
+            5 => self.exchange(&items, car, device),
             _ => Err(format!("pair-setup has no step {state}")),
         };
         answer.unwrap_or_else(|e| {
@@ -170,7 +170,7 @@ impl PairSetup {
     }
 
     /// M5 to M6: the iPhone's long-term key, signed, for the car's.
-    fn exchange(&mut self, items: &Items, car: &LongTermKey) -> Answer {
+    fn exchange(&mut self, items: &Items, car: &LongTermKey, device: &str) -> Answer {
         let session = self
             .session
             .as_ref()
@@ -196,7 +196,6 @@ impl PairSetup {
             return Err("the iPhone's signature does not hold".into());
         }
         let iphone = String::from_utf8_lossy(id).into_owned();
-        car.pair(&iphone, public)?;
 
         let signed = crypto::hkdf_sha512(
             session,
@@ -211,6 +210,7 @@ impl PairSetup {
             (SIGNATURE, &signature),
         ]);
         let sealed = crypto::seal(&key, &crypto::label_nonce("PS-Msg06"), &[], &inner)?;
+        car.pair(&iphone, public, device)?;
         *self = Self::default();
         Ok((
             encode(&[(STATE, &[6]), (ENCRYPTED_DATA, &sealed)]),
@@ -235,7 +235,7 @@ struct Verifying {
 
 impl PairVerify {
     /// The answer to the iPhone's message `body`.
-    pub fn handle(&mut self, body: &[u8], car: &LongTermKey) -> (Vec<u8>, Progress) {
+    pub fn handle(&mut self, body: &[u8], car: &LongTermKey, device: &str) -> (Vec<u8>, Progress) {
         let items = match decode(body) {
             Ok(items) => items,
             Err(e) => return (refusal(0), Progress::Refused(e)),
@@ -243,7 +243,7 @@ impl PairVerify {
         let state = state(&items);
         let answer = match state {
             1 => self.start(&items, car),
-            3 => self.finish(&items, car),
+            3 => self.finish(&items, car, device),
             _ => Err(format!("pair-verify has no step {state}")),
         };
         answer.unwrap_or_else(|e| {
@@ -282,7 +282,7 @@ impl PairVerify {
     }
 
     /// M3 to M4: the iPhone's signature, with the key it paired with.
-    fn finish(&mut self, items: &Items, car: &LongTermKey) -> Answer {
+    fn finish(&mut self, items: &Items, car: &LongTermKey, device: &str) -> Answer {
         let pending = self
             .pending
             .take()
@@ -301,6 +301,7 @@ impl PairVerify {
         if !crypto::verify_ed25519(&public, &signed, signature) {
             return Err("the iPhone's signature does not hold".into());
         }
+        car.verified(&iphone, &public, device)?;
         // Crossed: the car reads what the iPhone writes.
         let shared = &pending.shared;
         let keys = ChannelKeys {
