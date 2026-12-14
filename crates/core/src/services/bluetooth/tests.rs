@@ -278,16 +278,18 @@ fn pairing_closes_on_a_new_phone_however_it_paired() {
 fn a_disconnected_phone_is_turned_away_and_ends_its_session() {
     let pixel = phone("Pixel 10", "64:9D:38:E1:B6:24");
     let bluetooth = service(vec![pixel.clone(), phone("Pixel 8", "A0:B1:C2:D3:E4:F5")]);
-    assert_eq!(bluetooth.phones(), ["Pixel 10", "Pixel 8"]);
+    let phones = bluetooth.phones();
+    assert_eq!(phones[0].name, "Pixel 10");
+    assert_eq!(phones[1].name, "Pixel 8");
     bluetooth.shared.lock().unwrap().last_setup = Some(pixel.path.clone());
 
     // Not the session's phone.
-    assert_eq!(bluetooth.disconnect(1), Some(false));
+    assert_eq!(bluetooth.disconnect(&phones[1].id), Some(false));
     // The session's.
-    assert_eq!(bluetooth.disconnect(0), Some(true));
-    assert_eq!(bluetooth.disconnect(0), Some(true));
+    assert_eq!(bluetooth.disconnect(&phones[0].id), Some(true));
+    assert_eq!(bluetooth.disconnect(&phones[0].id), Some(true));
     // No such phone.
-    assert_eq!(bluetooth.disconnect(2), None);
+    assert_eq!(bluetooth.disconnect(&PhoneId("unknown".into())), None);
     let shared = bluetooth.shared.lock().unwrap();
     assert_eq!(shared.turned_away.len(), 2);
     assert!(shared.turned_away.contains(&pixel.path));
@@ -300,15 +302,40 @@ fn a_forgotten_phone_ends_its_session() {
     bluetooth.shared.lock().unwrap().last_setup = Some(pixel.path.clone());
 
     // Not the session's phone.
-    assert_eq!(bluetooth.forget(1), Some(false));
+    let phones = bluetooth.phones();
+    assert_eq!(bluetooth.forget(&phones[1].id), Some(false));
     // The session's.
-    assert_eq!(bluetooth.forget(0), Some(true));
+    assert_eq!(bluetooth.forget(&phones[0].id), Some(true));
     // No such phone.
-    assert_eq!(bluetooth.forget(2), None);
+    assert_eq!(bluetooth.forget(&PhoneId("unknown".into())), None);
     // Unpairing is BlueZ's: the phones are listed again once it has, and
     // none is turned away for it.
-    assert_eq!(bluetooth.phones(), ["Pixel 10", "Pixel 8"]);
+    assert_eq!(bluetooth.phones(), phones);
     assert!(bluetooth.shared.lock().unwrap().turned_away.is_empty());
+}
+
+#[test]
+fn a_refresh_before_the_command_cannot_redirect_a_phone_action() {
+    let a = phone("iPhone", "11:22:33:44:55:66");
+    let b = phone("iPhone", "66:55:44:33:22:11");
+    let mut bluetooth = service(vec![a.clone(), b.clone()]);
+    let (tx, rx) = mpsc::channel();
+    bluetooth.requests = Some(tx);
+    let selected = bluetooth.phones().remove(0).id;
+    {
+        let mut shared = bluetooth.shared.lock().unwrap();
+        shared.phones.reverse();
+        shared.last_setup = Some(b.path.clone());
+    }
+    assert_eq!(bluetooth.disconnect(&selected), Some(false));
+    assert!(matches!(rx.try_recv(), Ok(Request::Disconnect(path)) if path == a.path));
+    assert_eq!(bluetooth.forget(&selected), Some(false));
+    assert!(matches!(rx.try_recv(), Ok(Request::Forget(path)) if path == a.path));
+    bluetooth.shared.lock().unwrap().phones = vec![b];
+    assert_eq!(bluetooth.disconnect(&selected), None);
+    assert_eq!(bluetooth.forget(&selected), None);
+    assert!(rx.try_recv().is_err());
+    assert_eq!(bluetooth.shared.lock().unwrap().turned_away, [a.path]);
 }
 
 /// Registers NavBridge's services with the real BlueZ, then removes them.

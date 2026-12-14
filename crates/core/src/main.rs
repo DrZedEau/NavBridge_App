@@ -149,6 +149,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         gnss,
         projection,
         bluetooth,
+        board_phones: menu::BoardPhones::default(),
         wifi,
         system,
         settings,
@@ -266,6 +267,7 @@ struct Core {
     gnss: GnssService,
     projection: ProjectionService,
     bluetooth: BluetoothService,
+    board_phones: menu::BoardPhones,
     wifi: WifiService,
     system: SystemService,
     /// settings.toml, which a choice in the CD changer menu writes again.

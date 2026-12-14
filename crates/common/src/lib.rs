@@ -389,11 +389,21 @@ pub struct AppSnapshot {
     pub phones: PhonesSnapshot,
 }
 
+/// The BlueZ device path. The UI returns this opaque identifier unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneId(pub String);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairedPhone {
+    pub id: PhoneId,
+    pub name: String,
+}
+
 /// The paired phones and wireless mode, as the CD changer menu shows them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhonesSnapshot {
-    /// The paired phones' names, at most four.
-    pub paired: Vec<String>,
+    /// Up to four phones, each with a stable identity across refreshes.
+    pub paired: Vec<PairedPhone>,
     /// The seconds pairing stays open, while it is.
     pub pairing_left: Option<u64>,
     pub wireless: bool,
@@ -403,15 +413,14 @@ pub struct PhonesSnapshot {
 
 /// A choice in the UI's own menu: the CD changer menu's, on its NavBridge
 /// page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MenuChoice {
     /// Opens Bluetooth pairing, or closes it before its time.
     Pairing(bool),
     Wireless(bool),
-    /// The paired phone at this place in the list.
-    Disconnect(usize),
-    Forget(usize),
+    Disconnect(PhoneId),
+    Forget(PhoneId),
 }
 
 /// What the reverse camera does.
@@ -762,6 +771,23 @@ impl<'de> Deserialize<'de> for InputAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_commands_round_trip_device_ids_and_reject_old_row_numbers() {
+        let id = PhoneId("/org/bluez/hci0/dev_00_11_22_33_44_55".into());
+        for choice in [MenuChoice::Disconnect(id.clone()), MenuChoice::Forget(id)] {
+            let json = serde_json::to_string(&ClientCommand::Choose {
+                choice: choice.clone(),
+            })
+            .unwrap();
+            assert!(matches!(serde_json::from_str::<ClientCommand>(&json),
+                Ok(ClientCommand::Choose { choice: received }) if received == choice));
+        }
+        for action in ["disconnect", "forget"] {
+            let old = serde_json::json!({"type": "choose", "choice": { (action): 0 }});
+            assert!(serde_json::from_value::<ClientCommand>(old).is_err());
+        }
+    }
 
     #[test]
     fn the_video_frame_sits_beside_the_socket() {

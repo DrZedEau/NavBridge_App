@@ -613,9 +613,10 @@ Without a choice, the menu shows the receiver's own rate, as GPSD reports it.
 The NavBridge page's **Pair phone** opens Bluetooth pairing for 2 minutes, and
 shows the seconds left; a second press closes it (see
 [Wireless Android Auto](#wireless-android-auto)). **Paired phones** lists the
-first four paired phones by name, in alphabetical order. The core lists them
-again each time the board asks, so a phone paired from `bluetoothctl` shows up
-at the next request, 2 seconds later. Pressing a phone ends its Bluetooth
+first four paired phones by name, initially in alphabetical order. The board
+refreshes the list every 2 seconds. Each row remains assigned to the same
+phone. If a phone disappears, its row stays empty until you visit another
+section and return. Choosing **Disconnect** ends the phone's Bluetooth
 connections, calls included, and its wireless Android Auto or CarPlay session
 if it has one; it stays paired. The core logs `disconnecting the phone`, then
 does not call it, and turns its wireless Android Auto and its iPhone's iAP2

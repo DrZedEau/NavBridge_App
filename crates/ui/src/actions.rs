@@ -60,6 +60,9 @@ pub(crate) fn release_navigation(state: &mut UiState, commands: &Commands) {
 
 /// Release any held input before the reverse view takes over.
 pub(crate) fn apply_snapshot(state: &mut UiState, snapshot: AppSnapshot, commands: &Commands) {
+    state
+        .menu
+        .refresh_phones(&state.snapshot.phones, &snapshot.phones);
     state.snapshot = snapshot;
     if !state.snapshot.projection.phone_connected {
         state.clear_projection();

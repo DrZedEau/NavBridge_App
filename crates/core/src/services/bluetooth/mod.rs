@@ -35,6 +35,7 @@ use std::time::{Duration, Instant};
 
 use crate::services::carplay::Accessory;
 use crate::services::wifi;
+use navbridge_common::{PairedPhone, PhoneId};
 use tracing::info;
 use worker::Worker;
 use zbus::zvariant::OwnedObjectPath;
@@ -68,6 +69,15 @@ struct Shared {
 }
 
 impl Shared {
+    /// Only queue paths from the current paired list, never a path supplied
+    /// directly by a client or a device now occupying a former row.
+    fn selected_phone(&self, id: &PhoneId) -> Option<Phone> {
+        self.phones
+            .iter()
+            .find(|phone| phone.path.as_str() == id.0)
+            .cloned()
+    }
+
     fn open_setup(&mut self, link: UnixStream) -> Option<u64> {
         let setups = self.aa_setups.as_mut()?;
         self.next_setup_id += 1;
@@ -260,24 +270,27 @@ impl BluetoothService {
         self.send(Request::ListPhones);
     }
 
-    /// The paired phones' names, as BlueZ last listed them.
-    pub fn phones(&self) -> Vec<String> {
+    /// Take names and identities from one BlueZ snapshot.
+    pub fn phones(&self) -> Vec<PairedPhone> {
         let shared = self.shared.lock().unwrap();
         shared
             .phones
             .iter()
-            .map(|phone| phone.name.clone())
+            .map(|phone| PairedPhone {
+                id: PhoneId(phone.path.to_string()),
+                name: phone.name.clone(),
+            })
             .collect()
     }
 
-    /// Ends the Bluetooth connection of the phone at `index` among `phones`,
+    /// Ends the Bluetooth connection of the selected phone,
     /// which is then not called, and its Android Auto turned away, until
     /// wireless mode is next turned on. Returns whether it is the phone that
     /// set up the wireless session; none without such a phone.
-    pub fn disconnect(&self, index: usize) -> Option<bool> {
+    pub fn disconnect(&self, id: &PhoneId) -> Option<bool> {
         let (phone, in_session) = {
             let mut shared = self.shared.lock().unwrap();
-            let phone = shared.phones.get(index)?.clone();
+            let phone = shared.selected_phone(id)?;
             if !shared.turned_away.contains(&phone.path) {
                 shared.turned_away.push(phone.path.clone());
             }
@@ -289,16 +302,16 @@ impl BluetoothService {
         Some(in_session)
     }
 
-    /// Unpairs the phone at `index` among `phones`: BlueZ removes it, which
+    /// Unpairs the selected phone. BlueZ removes it, which
     /// ends its connections, and it pairs again before it connects. A phone
     /// settings.toml names as the default stays so: while it is not paired,
     /// every paired phone is called, and it is the default again once it
     /// pairs again. Returns whether it is the phone that set up the wireless
     /// session; none without such a phone.
-    pub fn forget(&self, index: usize) -> Option<bool> {
+    pub fn forget(&self, id: &PhoneId) -> Option<bool> {
         let (phone, in_session) = {
             let shared = self.shared.lock().unwrap();
-            let phone = shared.phones.get(index)?.clone();
+            let phone = shared.selected_phone(id)?;
             let in_session = shared.last_setup.as_ref() == Some(&phone.path);
             (phone, in_session)
         };

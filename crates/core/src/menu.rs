@@ -12,13 +12,15 @@
 use crate::services::audio::mixer::Gain;
 use crate::services::ibus::MenuRequest;
 use crate::{ipc::IpcServer, Core};
-use navbridge_common::{AspectRatio, CarModel, CodecChoice, GnssStatus, MenuChoice, ReverseView};
+use navbridge_common::{
+    AspectRatio, CarModel, CodecChoice, GnssStatus, MenuChoice, PairedPhone, PhoneId, ReverseView,
+};
 use std::sync::OnceLock;
 use std::time::Instant;
 use tracing::{debug, info, warn};
 
 /// A setting chosen in the menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Choice {
     /// What the screen shows while the car is in reverse.
     ReverseView(ReverseView),
@@ -39,13 +41,13 @@ enum Choice {
     VideoCodec(CodecChoice),
     /// Opens Bluetooth pairing, or closes it before its time.
     Pairing(bool),
-    /// Disconnects the paired phone at this place in the list.
-    Disconnect(usize),
-    /// Unpairs the phone at this place in the list.
-    Forget(usize),
+    Disconnect(PhoneId),
+    Forget(PhoneId),
     /// Wireless Android Auto: the hotspot, and Bluetooth calling the phones.
     Wireless(bool),
 }
+
+const PHONE_KEYS: &[&str] = &["PAIRING", "PHONE1", "PHONE2", "PHONE3", "PHONE4"];
 
 /// Each section's keys, in the board's order.
 const SECTIONS: [(&str, &[&str]); 7] = [
@@ -57,12 +59,50 @@ const SECTIONS: [(&str, &[&str]); 7] = [
     ("VIDEO", &["DPI", "CODEC", "FORMAT"]),
     ("GNSS", &["FIX", "SATS", "LAT", "LON"]),
     ("SYSTEM", &["MODEL", "CPU", "TEMP", "RAM"]),
-    (
-        "PHONES",
-        &["PAIRING", "PHONE1", "PHONE2", "PHONE3", "PHONE4"],
-    ),
+    ("PHONES", PHONE_KEYS),
     ("WIRELESS", &["WIRELESS", "PASSWORD"]),
 ];
+
+/// The board sends only PHONE1..PHONE4 back. Keep a row assigned to its
+/// original device across polls, even when the device disappears. A later
+/// action on an empty row must never reach a replacement phone.
+#[derive(Default)]
+pub(crate) struct BoardPhones {
+    rows: Vec<(PhoneId, Option<String>)>,
+}
+
+impl BoardPhones {
+    fn refresh(&mut self, phones: Vec<PairedPhone>) {
+        for (id, name) in &mut self.rows {
+            *name = phones
+                .iter()
+                .find(|phone| phone.id == *id)
+                .map(|phone| phone.name.clone());
+        }
+        for phone in phones {
+            if self.rows.len() == PHONE_KEYS.len() - 1 {
+                break;
+            }
+            if !self.rows.iter().any(|(id, _)| *id == phone.id) {
+                self.rows.push((phone.id, Some(phone.name)));
+            }
+        }
+    }
+
+    fn choice(&self, key: &str, value: &str) -> Option<Choice> {
+        let Some(index) = phone_index(key) else {
+            return choice(key, value);
+        };
+        let (id, Some(_)) = self.rows.get(index)? else {
+            return None;
+        };
+        match value {
+            "Disconnect" => Some(Choice::Disconnect(id.clone())),
+            "Forget" => Some(Choice::Forget(id.clone())),
+            _ => None,
+        }
+    }
+}
 
 impl Core {
     /// Answers the CD changer menu. Returns whether a setting changed, which
@@ -71,6 +111,7 @@ impl Core {
         match request {
             // The board shows NavBridge's picture.
             MenuRequest::Open => {
+                self.board_phones.rows.clear();
                 info!("NavBridge chosen in the CD changer menu");
                 self.projection.resume_session();
                 false
@@ -80,6 +121,9 @@ impl Core {
                 // from bluetoothctl show up then.
                 if section == "PHONES" {
                     self.bluetooth.list_phones();
+                    self.board_phones.refresh(self.bluetooth.phones());
+                } else {
+                    self.board_phones.rows.clear();
                 }
                 match SECTIONS.iter().find(|(name, _)| *name == section) {
                     Some((_, keys)) => {
@@ -97,7 +141,7 @@ impl Core {
                 } else {
                     value
                 };
-                let choice = choice(&key, &value);
+                let choice = self.board_phones.choice(&key, &value);
                 let readback = match choice {
                     // The mixer's thread sets them: as asked, which its
                     // snapshot shows a moment later.
@@ -108,6 +152,7 @@ impl Core {
                     }
                     _ => None,
                 };
+                let changed = choice.is_some();
                 match choice {
                     Some(choice) => {
                         info!(key, value, "a choice in the CD changer menu");
@@ -121,7 +166,7 @@ impl Core {
                 // The value as it is now, changed or not.
                 let value = readback.unwrap_or_else(|| self.menu_value(&key));
                 self.ibus.menu_value(&key, &value);
-                choice.is_some()
+                changed
             }
         }
     }
@@ -132,8 +177,8 @@ impl Core {
         let choice = match choice {
             MenuChoice::Pairing(on) => Choice::Pairing(on),
             MenuChoice::Wireless(on) => Choice::Wireless(on),
-            MenuChoice::Disconnect(index) => Choice::Disconnect(index),
-            MenuChoice::Forget(index) => Choice::Forget(index),
+            MenuChoice::Disconnect(id) => Choice::Disconnect(id),
+            MenuChoice::Forget(id) => Choice::Forget(id),
         };
         info!(?choice, "a choice in the UI's menu");
         self.apply(choice, server);
@@ -197,17 +242,17 @@ impl Core {
             // The phone stays paired. Its wireless session, if it has one,
             // ends with its Bluetooth: the phone would only start it again.
             // An iPhone's CarPlay session ends in the Bluetooth service.
-            Choice::Disconnect(index) => match self.bluetooth.disconnect(index) {
+            Choice::Disconnect(id) => match self.bluetooth.disconnect(&id) {
                 Some(true) => self.projection.disconnect_wireless(),
                 Some(false) => {}
-                None => debug!(index, "no paired phone there to disconnect"),
+                None => debug!("selected phone no longer paired, ignoring Disconnect"),
             },
             // Unpaired, the phone can start nothing again until it pairs
             // anew; its wireless session, if it has one, ends.
-            Choice::Forget(index) => match self.bluetooth.forget(index) {
+            Choice::Forget(id) => match self.bluetooth.forget(&id) {
                 Some(true) => self.projection.disconnect_wireless(),
                 Some(false) => {}
-                None => debug!(index, "no paired phone there to forget"),
+                None => debug!("selected phone no longer paired, ignoring Forget"),
             },
             Choice::Wireless(enabled) => {
                 info!(enabled, "wireless Android Auto");
@@ -286,15 +331,10 @@ impl Core {
             "WIRELESS" => on_off(self.wifi.state().enabled).into(),
             // Until wireless mode is first on, there is no hotspot yet.
             "PASSWORD" => self.wifi.state().password.unwrap_or_else(none),
-            key => match phone_index(key) {
-                Some(index) => self
-                    .bluetooth
-                    .phones()
-                    .into_iter()
-                    .nth(index)
-                    .unwrap_or_else(none),
-                None => none(),
-            },
+            key => phone_index(key)
+                .and_then(|index| self.board_phones.rows.get(index))
+                .and_then(|(_, name)| name.clone())
+                .unwrap_or_else(none),
         }
     }
 }
@@ -324,8 +364,6 @@ fn choice(key: &str, value: &str) -> Option<Choice> {
         "CODEC" => Choice::VideoCodec(CODECS.into_iter().find(|&c| codec(c) == value)?),
         "PAIRING" => Choice::Pairing([false, true].into_iter().find(|&on| on_off(on) == value)?),
         "WIRELESS" => Choice::Wireless([false, true].into_iter().find(|&on| on_off(on) == value)?),
-        key if value == "Disconnect" => Choice::Disconnect(phone_index(key)?),
-        key if value == "Forget" => Choice::Forget(phone_index(key)?),
         _ => return None,
     })
 }
@@ -359,10 +397,9 @@ fn next(key: &str, current: &str) -> Option<String> {
     choices.into_iter().cycle().nth(after)
 }
 
-/// PHONE1 to PHONE4: the place in the list of paired phones, from 0.
+/// The four row keys understood by the board.
 fn phone_index(key: &str) -> Option<usize> {
-    let number: usize = key.strip_prefix("PHONE")?.parse().ok()?;
-    (1..=4).contains(&number).then(|| number - 1)
+    PHONE_KEYS[1..].iter().position(|row| *row == key)
 }
 
 /// The seconds pairing stays open, in the menu's 3 digits.
@@ -487,10 +524,6 @@ mod tests {
         );
         assert_eq!(choice("PAIRING", "On"), Some(Choice::Pairing(true)));
         assert_eq!(choice("PAIRING", "Off"), Some(Choice::Pairing(false)));
-        assert_eq!(choice("PHONE1", "Disconnect"), Some(Choice::Disconnect(0)));
-        assert_eq!(choice("PHONE4", "Disconnect"), Some(Choice::Disconnect(3)));
-        assert_eq!(choice("PHONE1", "Forget"), Some(Choice::Forget(0)));
-        assert_eq!(choice("PHONE4", "Forget"), Some(Choice::Forget(3)));
         assert_eq!(choice("WIRELESS", "On"), Some(Choice::Wireless(true)));
         assert_eq!(choice("WIRELESS", "Off"), Some(Choice::Wireless(false)));
         // Unknown keys and values change nothing.
@@ -513,6 +546,50 @@ mod tests {
         ] {
             assert_eq!(choice(key, value), None, "{key} {value}");
         }
+    }
+
+    #[test]
+    fn board_rows_stay_with_the_same_device_until_the_section_changes() {
+        let phone = |id: &str| PairedPhone {
+            id: PhoneId(id.into()),
+            name: "iPhone".into(),
+        };
+        let mut board = BoardPhones::default();
+        assert_eq!(board.choice("PHONE1", "Forget"), None);
+        board.refresh(vec![phone("a"), phone("b"), phone("c"), phone("d")]);
+        board.refresh(vec![phone("d"), phone("c"), phone("a"), phone("b")]);
+        for (row, device) in [("PHONE1", "a"), ("PHONE4", "d")] {
+            assert_eq!(
+                board.choice(row, "Disconnect"),
+                Some(Choice::Disconnect(phone(device).id))
+            );
+            assert_eq!(
+                board.choice(row, "Forget"),
+                Some(Choice::Forget(phone(device).id))
+            );
+        }
+        board.refresh(vec![phone("z"), phone("b"), phone("c"), phone("d")]);
+        assert_eq!(board.rows[0].1, None);
+        assert_eq!(board.choice("PHONE1", "Forget"), None);
+        assert_eq!(board.choice("PHONE1", "Disconnect"), None);
+        assert_eq!(
+            board.choice("PHONE2", "Forget"),
+            Some(Choice::Forget(phone("b").id))
+        );
+        for (row, value) in [
+            ("PHONE0", "Forget"),
+            ("PHONE5", "Disconnect"),
+            ("PHONE2", "iPhone"),
+        ] {
+            assert_eq!(board.choice(row, value), None);
+        }
+        board.rows.clear();
+        board.refresh(vec![phone("z")]);
+        assert_eq!(
+            board.choice("PHONE1", "Forget"),
+            Some(Choice::Forget(phone("z").id))
+        );
+        assert_eq!(board.choice("PHONE4", "Disconnect"), None);
     }
 
     #[test]

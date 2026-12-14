@@ -360,6 +360,17 @@ settings.toml, then sends the value as it now is. `PHONES` and `WIRELESS` go
 to the Bluetooth and Wi-Fi services: pairing, the paired phones and their
 disconnection, wireless mode and the hotspot's password.
 
+The board reports phone actions by row key alone. The core fills the four
+rows from one Bluetooth snapshot and keeps each row tied to its BlueZ device
+path across polls. Removing a phone leaves its row inactive. Opening another
+section or receiving `MENU_OPEN` clears the assignments.
+
+The UI receives each paired phone's name and ID together. It tracks the
+highlight and phone page by ID and sends that ID with Disconnect or Forget.
+The core resolves both menus' selections against the current paired devices
+before queuing a Bluetooth request. Update the UI and core together because
+the IPC format changed. Commands containing numeric positions are rejected.
+
 Readings count whatever the picture, among them the ignition off: from that,
 the state keeps when the ignition went off, through the interface going away,
 and the main loop shuts the Pi down through logind's `PowerOff` at its next

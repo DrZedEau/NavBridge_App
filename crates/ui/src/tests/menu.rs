@@ -1,10 +1,12 @@
 use std::sync::mpsc::{self, Receiver};
 
-use crate::actions::handle_key_event;
+use crate::actions::{apply_snapshot, handle_key_event};
 use crate::input::KeyAction;
 use crate::menu::{Menu, Page};
 use crate::state::*;
-use navbridge_common::{Changer, ClientCommand, MenuChoice, PhonesSnapshot, ReverseView};
+use navbridge_common::{
+    Changer, ClientCommand, MenuChoice, PairedPhone, PhoneId, PhonesSnapshot, ReverseView,
+};
 
 fn real_changer() -> UiState {
     let mut state = UiState {
@@ -13,7 +15,16 @@ fn real_changer() -> UiState {
     };
     state.snapshot.vehicle.changer = Some(Changer::Real);
     state.snapshot.phones = PhonesSnapshot {
-        paired: vec!["Pixel 10".into(), "iPhone".into()],
+        paired: vec![
+            PairedPhone {
+                id: PhoneId("pixel".into()),
+                name: "Pixel 10".into(),
+            },
+            PairedPhone {
+                id: PhoneId("apple".into()),
+                name: "iPhone".into(),
+            },
+        ],
         pairing_left: None,
         wireless: true,
         password: Some("secret12".into()),
@@ -172,15 +183,15 @@ fn a_paired_phone_is_disconnected_or_forgotten_from_its_page() {
     .is_empty());
     assert_eq!(state.menu.page, Page::Phones);
     press(&mut state, &[KeyAction::Up, KeyAction::Select]);
-    assert_eq!(state.menu.page, Page::Phone(1));
+    assert_eq!(state.menu.page, Page::Phone(PhoneId("apple".into())));
     assert_eq!(state.menu.view(&state.snapshot.phones).title, "iPhone");
     assert!(matches!(
         press(&mut state, &[KeyAction::Right, KeyAction::Select]).as_slice(),
         [ClientCommand::Choose {
-            choice: MenuChoice::Forget(1)
-        }]
+            choice: MenuChoice::Forget(PhoneId(id))
+        }] if id == "apple"
     ));
-    assert_eq!((state.menu.page, state.menu.selected), (Page::Phones, 1));
+    assert_eq!((&state.menu.page, state.menu.selected), (&Page::Phones, 1));
     assert!(matches!(
         press(
             &mut state,
@@ -188,14 +199,76 @@ fn a_paired_phone_is_disconnected_or_forgotten_from_its_page() {
         )
         .as_slice(),
         [ClientCommand::Choose {
-            choice: MenuChoice::Disconnect(0)
-        }]
+            choice: MenuChoice::Disconnect(PhoneId(id))
+        }] if id == "pixel"
     ));
     // Back, from the phone's page, then the list's.
     press(&mut state, &[KeyAction::Select, KeyAction::Back]);
     assert_eq!(state.menu.page, Page::Phones);
     press(&mut state, &[KeyAction::Left, KeyAction::Select]);
     assert_eq!((state.menu.page, state.menu.selected), (Page::Home, 3));
+}
+
+#[test]
+fn highlighted_phone_follows_the_device_or_moves_to_back_when_removed() {
+    let mut state = real_changer();
+    let (tx, _) = mpsc::channel();
+    press(&mut state, &[KeyAction::Left, KeyAction::Select]);
+    let mut snapshot = state.snapshot.clone();
+    snapshot.phones.paired.reverse();
+    apply_snapshot(&mut state, snapshot, &tx);
+    assert_eq!(state.menu.selected, 1);
+    let mut snapshot = state.snapshot.clone();
+    snapshot.phones.paired[1].id = PhoneId("replacement".into());
+    apply_snapshot(&mut state, snapshot, &tx);
+    assert_eq!(labels(&state)[state.menu.selected].0, "Back");
+    assert!(press(&mut state, &[KeyAction::Select]).is_empty());
+    assert_eq!(state.menu.page, Page::Home);
+}
+
+#[test]
+fn phone_actions_follow_the_selected_device_across_refreshes() {
+    let mut state = real_changer();
+    press(
+        &mut state,
+        &[KeyAction::Left, KeyAction::Select, KeyAction::Select],
+    );
+    // Both names can change and sort into the opposite order.
+    state.snapshot.phones.paired.reverse();
+    state.snapshot.phones.paired[1].name = "Renamed".into();
+    assert_eq!(state.menu.view(&state.snapshot.phones).title, "Renamed");
+    assert!(matches!(
+        press(&mut state, &[KeyAction::Down, KeyAction::Select]).as_slice(),
+        [ClientCommand::Choose { choice: MenuChoice::Forget(PhoneId(id)) }] if id == "pixel"
+    ));
+    assert_eq!(state.menu.selected, 1);
+    press(&mut state, &[KeyAction::Select]);
+    state.snapshot.phones.paired[0].name = "Renamed".into();
+    state.snapshot.phones.paired.reverse();
+    assert!(matches!(
+        press(&mut state, &[KeyAction::Select]).as_slice(),
+        [ClientCommand::Choose { choice: MenuChoice::Disconnect(PhoneId(id)) }] if id == "pixel"
+    ));
+}
+
+#[test]
+fn replacing_the_selected_phone_with_a_namesake_cancels_both_actions() {
+    for row in [0, 1] {
+        let mut state = real_changer();
+        press(
+            &mut state,
+            &[KeyAction::Left, KeyAction::Select, KeyAction::Select],
+        );
+        if row == 1 {
+            press(&mut state, &[KeyAction::Down]);
+        }
+        state.snapshot.phones.paired[0].id = PhoneId("different".into());
+        let view = state.menu.view(&state.snapshot.phones);
+        assert_eq!(view.items, [("Back".into(), String::new())]);
+        assert_eq!(view.selected, 0);
+        assert!(press(&mut state, &[KeyAction::Select]).is_empty());
+        assert_eq!(state.menu.page, Page::Phones);
+    }
 }
 
 #[test]

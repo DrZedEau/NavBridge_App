@@ -5,7 +5,7 @@
 //! select and back.
 
 use crate::input::KeyAction;
-use navbridge_common::{ClientCommand, MenuChoice, PhonesSnapshot};
+use navbridge_common::{ClientCommand, MenuChoice, PhoneId, PhonesSnapshot};
 
 /// The home page's tiles, two by two, row by row.
 const TILES: [&str; 4] = ["AA - CarPlay", "Pair phone", "Wireless", "Paired phones"];
@@ -16,7 +16,7 @@ const PAIRED_PHONES: usize = 3;
 /// The phones the list has room for, as on the CD changer menu.
 const PHONE_ROWS: usize = 4;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum Page {
     #[default]
     Home,
@@ -24,8 +24,8 @@ pub(crate) enum Page {
     Wireless,
     /// The paired phones, then Back.
     Phones,
-    /// Disconnect, Forget and Back, for the phone at this place in the list.
-    Phone(usize),
+    /// Keep the phone selected when the page opened, across list updates.
+    Phone(PhoneId),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,6 +58,16 @@ pub(crate) struct View {
 }
 
 impl Menu {
+    /// Keep the highlight on the same device as names and sort order change.
+    /// If it leaves the list, move to Back so the next press is harmless.
+    pub(crate) fn refresh_phones(&mut self, old: &PhonesSnapshot, new: &PhonesSnapshot) {
+        if self.page == Page::Phones {
+            if let Some(selected) = old.paired.get(self.selected) {
+                self.selected = phone_row(new, &selected.id);
+            }
+        }
+    }
+
     fn rows(&self) -> usize {
         match self.page {
             Page::Home => TILES.len(),
@@ -81,25 +91,25 @@ impl Menu {
             KeyAction::Up | KeyAction::Down if self.page == Page::Home => self.selected ^= 2,
             KeyAction::Up | KeyAction::Left => self.selected = (self.selected + rows - 1) % rows,
             KeyAction::Down | KeyAction::Right => self.selected = (self.selected + 1) % rows,
-            KeyAction::Back => self.back(),
+            KeyAction::Back => self.back(phones),
             KeyAction::Select => return self.select(phones),
             _ => {}
         }
         None
     }
 
-    fn back(&mut self) {
-        match self.page {
+    fn back(&mut self, phones: &PhonesSnapshot) {
+        match &self.page {
             Page::Home => {}
             Page::Wireless => self.open(Page::Home, WIRELESS),
             Page::Phones => self.open(Page::Home, PAIRED_PHONES),
-            Page::Phone(index) => self.open(Page::Phones, index),
+            Page::Phone(id) => self.open(Page::Phones, phone_row(phones, id)),
         }
     }
 
     fn select(&mut self, phones: &PhonesSnapshot) -> Option<Outcome> {
         let choose = |choice| Some(Outcome::Command(ClientCommand::Choose { choice }));
-        match (self.page, self.selected) {
+        match (&self.page, self.selected) {
             (Page::Home, AA_CARPLAY) => Some(Outcome::Projection),
             (Page::Home, WIRELESS) => {
                 self.open(Page::Wireless, 0);
@@ -116,22 +126,27 @@ impl Menu {
                 None
             }
             (Page::Phones, index) if index < phones.paired.len().min(PHONE_ROWS) => {
-                self.open(Page::Phone(index), 0);
+                self.open(Page::Phone(phones.paired[index].id.clone()), 0);
                 None
             }
             // Either, then back to the list.
-            (Page::Phone(index), row @ (0 | 1)) => {
+            (Page::Phone(id), row @ (0 | 1)) => {
+                let index = phone_row(phones, id);
+                let id = id.clone();
                 self.open(Page::Phones, index);
+                if index == PHONE_ROWS {
+                    return None;
+                }
                 choose(if row == 0 {
-                    MenuChoice::Disconnect(index)
+                    MenuChoice::Disconnect(id)
                 } else {
-                    MenuChoice::Forget(index)
+                    MenuChoice::Forget(id)
                 })
             }
             // Back, or a place in the list with no phone.
             (_, row) => {
                 if row == self.rows() - 1 {
-                    self.back();
+                    self.back(phones);
                 }
                 None
             }
@@ -142,7 +157,7 @@ impl Menu {
     pub(crate) fn view(&self, phones: &PhonesSnapshot) -> View {
         let item = |label: &str, value: &str| (label.to_string(), value.to_string());
         let back = item("Back", "");
-        let (title, items) = match self.page {
+        let (title, items) = match &self.page {
             Page::Home => (
                 String::new(),
                 TILES
@@ -175,14 +190,29 @@ impl Menu {
             Page::Phones => (
                 "Paired phones".into(),
                 (0..PHONE_ROWS)
-                    .map(|index| item(phones.paired.get(index).map_or("--", String::as_str), ""))
+                    .map(|index| {
+                        item(
+                            phones.paired.get(index).map_or("--", |phone| &phone.name),
+                            "",
+                        )
+                    })
                     .chain([back])
                     .collect(),
             ),
-            Page::Phone(index) => (
-                phones.paired.get(index).cloned().unwrap_or_default(),
-                vec![item("Disconnect", ""), item("Forget", ""), back],
-            ),
+            Page::Phone(id) => match phones.paired.iter().find(|phone| phone.id == *id) {
+                Some(phone) => (
+                    phone.name.clone(),
+                    vec![item("Disconnect", ""), item("Forget", ""), back],
+                ),
+                None => {
+                    return View {
+                        grid: false,
+                        title: "Phone unavailable".into(),
+                        items: vec![back],
+                        selected: 0,
+                    }
+                }
+            },
         };
         View {
             grid: self.page == Page::Home,
@@ -191,4 +221,14 @@ impl Menu {
             selected: self.selected,
         }
     }
+}
+
+/// The final row is Back.
+fn phone_row(phones: &PhonesSnapshot, id: &PhoneId) -> usize {
+    phones
+        .paired
+        .iter()
+        .take(PHONE_ROWS)
+        .position(|phone| phone.id == *id)
+        .unwrap_or(PHONE_ROWS)
 }
