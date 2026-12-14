@@ -2635,12 +2635,12 @@ mod input_and_connections {
         for _ in 0..2 {
             iphones.push(TcpStream::connect(address).unwrap());
             let (stream, peer) = listener.accept().unwrap();
-            connections.add(peer, &stream);
+            connections.add(peer, &stream).unwrap();
         }
         // One that ended on its own is left out.
         let _gone = TcpStream::connect(address).unwrap();
         let (stream, peer) = listener.accept().unwrap();
-        connections.add(peer, &stream);
+        connections.add(peer, &stream).unwrap();
         // Counted while open: the iAP2 link starts no session meanwhile.
         assert_eq!(connections.count(), 3);
         connections.remove(peer);
@@ -3015,14 +3015,88 @@ fn the_menu_ends_only_the_session_its_iphone_started() {
         &dir.join("carplay-key.json"),
     );
     let (first, other) = ("/org/bluez/hci0/dev_A", "/org/bluez/hci0/dev_B");
+    accessory.set_wireless(true);
+    let generation = accessory.wireless_generation().unwrap();
+    let starts = |iphone: &str| {
+        accessory
+            .listen(generation, iphone, || {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                super::receiver::test_receiver(&accessory, listener)
+            })
+            .unwrap();
+    };
     assert!(!accessory.end_session_of(first), "no session started");
-    accessory.starts(first);
+    starts(first);
     assert!(!accessory.end_session_of(other));
     assert!(accessory.end_session_of(first));
     assert!(!accessory.end_session_of(first), "it has ended");
     // Another iPhone started a session since: it is its own.
-    accessory.starts(first);
-    accessory.starts(other);
+    starts(first);
+    starts(other);
     assert!(!accessory.end_session_of(first));
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wireless_off_closes_the_receiver_and_only_a_new_link_can_restart_it() {
+    use super::{receiver::test_receiver, Accessory, CarPlayConfig};
+    use std::io::Read;
+    use std::net::{TcpListener, TcpStream};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let dir = std::env::temp_dir().join(format!("navbridge-receiver-{}", std::process::id()));
+    let accessory = Accessory::new(
+        CarPlayConfig::default(),
+        None,
+        "NavBridge".into(),
+        &dir.join("carplay-key.json"),
+    );
+    let start = |listener| test_receiver(&accessory, listener);
+    let phone = "/org/bluez/hci0/dev_A";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    accessory.set_wireless(true);
+    let old = accessory.wireless_generation().unwrap();
+    let port = accessory.listen(old, phone, || start(listener)).unwrap();
+    assert_eq!(port, address.port());
+    let mut client = TcpStream::connect(address).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while accessory.connected() == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "receiver did not accept the phone"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    accessory.set_wireless(false);
+    assert_eq!(client.read(&mut [0]).unwrap(), 0);
+    assert!(TcpStream::connect(address).is_err());
+    assert!(!accessory.end_session_of(phone));
+    let late = || accessory.listen(old, phone, || panic!("stale iAP2 link started a receiver"));
+    assert!(late().is_err());
+    accessory.set_wireless(true);
+    assert!(late().is_err());
+    let new = accessory.wireless_generation().unwrap();
+    let listener = TcpListener::bind(address).unwrap();
+    assert_eq!(
+        accessory.listen(new, phone, || start(listener)).unwrap(),
+        port
+    );
+    // Disconnecting just one iPhone leaves the receiver listening.
+    assert!(accessory.end_session_of(phone));
+    drop(TcpStream::connect(address).unwrap());
+    accessory.set_wireless(false);
+    assert!(TcpStream::connect(address).is_err());
+    // Stopping while accept is idle must also release the port.
+    accessory.set_wireless(true);
+    let idle = accessory.wireless_generation().unwrap();
+    let listener = TcpListener::bind(address).unwrap();
+    accessory.listen(idle, phone, || start(listener)).unwrap();
+    accessory.set_wireless(false);
+    assert!(TcpListener::bind(address).is_ok());
+    std::fs::remove_dir_all(dir).unwrap();
 }

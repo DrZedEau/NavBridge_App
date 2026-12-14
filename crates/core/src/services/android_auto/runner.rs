@@ -1,7 +1,6 @@
 //! The session thread: it looks for a phone, runs its session until it ends,
 //! and passes video, sound and events on.
 
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
@@ -14,12 +13,11 @@ use super::listen::{HeadUnitServer, WirelessListener};
 use super::service::CarBluetooth;
 use super::transport::Transport;
 use super::turns::{AndroidPhone, Arrival};
-use super::{session, usb, wireless, Command, EventSender, Inbox, State};
+use super::{session, usb, Command, EventSender, Inbox, State};
 use crate::config::{AndroidAutoConfig, AudioConfig, DecoderChoice};
 use crate::services::audio::AudioPipeline;
 use crate::services::frames::FrameSize;
 use crate::services::video::{PushResult, VideoPipeline};
-use crate::services::wifi::HOTSPOT_IP;
 use navbridge_common::{ProjectionEvent, ProjectionPhase, VideoCodec};
 use tracing::{info, warn};
 
@@ -35,6 +33,7 @@ pub(super) struct Setup {
     pub(super) frame_path: PathBuf,
     pub(super) frame_size: FrameSize,
     pub(super) bluetooth: CarBluetooth,
+    pub(super) hotspot: Arc<WirelessListener>,
     /// Ends CarPlay's sessions, for a phone that takes the projection.
     pub(super) carplay_end: CarPlayEnd,
 }
@@ -43,7 +42,7 @@ pub(super) struct Setup {
 fn phone(transport: &Transport) -> AndroidPhone {
     match transport {
         Transport::Usb(_) => AndroidPhone::Usb,
-        Transport::Wifi(tcp) => AndroidPhone::Wifi(tcp.peer.ip()),
+        Transport::Wifi(tcp, _) => AndroidPhone::Wifi(tcp.peer.ip()),
         Transport::Tcp(_) => AndroidPhone::Server,
     }
 }
@@ -114,6 +113,7 @@ pub(super) fn runner(
         frame_path,
         frame_size,
         bluetooth,
+        hotspot,
         carplay_end,
     } = setup;
     let context = rusb::Context::new().map_err(|e| e.to_string())?;
@@ -141,7 +141,6 @@ pub(super) fn runner(
         address: config.head_unit_server,
         next_try: Instant::now(),
     };
-    let mut hotspot = WirelessListener::new(SocketAddr::from((HOTSPOT_IP, wireless::PORT)));
     // A phone that gave the projection to an iPhone was told it waits.
     let mut told_waits = false;
     while !stop.load(Ordering::Relaxed) {
@@ -170,7 +169,7 @@ pub(super) fn runner(
         };
         let Some(transport) = usb
             .map(Transport::Usb)
-            .or_else(|| hotspot.accept(&inbox.wake).map(Transport::Wifi))
+            .or_else(|| hotspot.accept(&inbox.wake))
             .or_else(|| server.connect(&inbox.wake).map(Transport::Tcp))
         else {
             // A phone on the hotspot is accepted at once; USB is looked for
@@ -178,6 +177,10 @@ pub(super) fn runner(
             hotspot.wait(pause);
             continue;
         };
+        // Wireless mode can end while the TCP reader is starting.
+        if transport.wireless_ended() {
+            continue;
+        }
         match &transport {
             Transport::Usb(usb) => info!(
                 vid = usb.info.vendor_id,
@@ -187,7 +190,7 @@ pub(super) fn runner(
                 speed = %usb.info.speed,
                 "Android accessory connected"
             ),
-            Transport::Wifi(tcp) => {
+            Transport::Wifi(tcp, _) => {
                 info!(address = %tcp.peer, "wireless Android Auto phone connected")
             }
             Transport::Tcp(tcp) => {
@@ -236,7 +239,7 @@ pub(super) fn runner(
         audio.reset();
         let (night, parked, gnss, speedometer, speed, dpi, choice) = {
             let mut s = state.write().unwrap();
-            s.projection.wireless = matches!(transport, Transport::Wifi(_));
+            s.projection.wireless = matches!(transport, Transport::Wifi(..));
             s.projection.phase = ProjectionPhase::Starting;
             s.projection.status = format!("Negotiating Android Auto over {}", transport.kind());
             (
@@ -294,6 +297,14 @@ pub(super) fn runner(
             let clock = Instant::now();
             let mut shown = false;
             while !stop.load(Ordering::Relaxed) {
+                if transport.wireless_ended() {
+                    info!("ending wireless Android Auto: wireless mode turned off");
+                    // During negotiation there is no session to ask to stop.
+                    if !session.discovered {
+                        return Ok(());
+                    }
+                    return close_session(&mut session, &transport, &inbox.woken);
+                }
                 for c in inbox.commands.try_iter().take(128) {
                     match c {
                         Command::Resume => session.resume()?,
@@ -309,7 +320,7 @@ pub(super) fn runner(
                         Command::Location(fix) => session.location(fix)?,
                         Command::Speed(kmh) => session.vehicle_speed(kmh)?,
                         Command::Disconnect => {
-                            if let Transport::Wifi(_) = &transport {
+                            if let Transport::Wifi(..) = &transport {
                                 info!("ending the wireless Android Auto session: the menu disconnected the phone");
                                 return close_session(&mut session, &transport, &inbox.woken);
                             }
@@ -419,6 +430,10 @@ pub(super) fn runner(
             transport.reset();
             warn!(%e, link = transport.kind(), "Android Auto session ended");
             state.write().unwrap().projection.status = e;
+        }
+        // Close the wireless socket before the pause between sessions.
+        if matches!(transport, Transport::Wifi(..)) {
+            drop(transport);
         }
         // Video would stay black from now on: Android Auto stops, and the
         // core with it.

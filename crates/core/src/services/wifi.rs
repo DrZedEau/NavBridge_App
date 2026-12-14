@@ -141,14 +141,19 @@ impl HotspotWatch {
 
     /// Waits up to `limit` for the hotspot; returns whether it is up.
     pub fn wait(&self, limit: Duration) -> bool {
+        self.wait_while(limit, || true)
+    }
+
+    /// Stop waiting if the phone's wireless setup has been cancelled.
+    pub fn wait_while(&self, limit: Duration, active: impl Fn() -> bool) -> bool {
         let deadline = Instant::now() + limit;
         while !self.shared.read().unwrap().hotspot {
-            if Instant::now() >= deadline {
+            if !active() || Instant::now() >= deadline {
                 return false;
             }
             thread::sleep(Duration::from_millis(50));
         }
-        true
+        active()
     }
 }
 

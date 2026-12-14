@@ -209,10 +209,18 @@ impl Core {
                 Some(false) => {}
                 None => debug!(index, "no paired phone there to forget"),
             },
-            // Bluetooth follows at the next snapshot.
             Choice::Wireless(enabled) => {
                 info!(enabled, "wireless Android Auto");
+                self.projection.set_wireless(enabled);
                 self.wifi.set_enabled(enabled);
+                // Preserve both transitions even if the user switches off
+                // and on again between two snapshots.
+                let phone = self.projection.snapshot();
+                self.bluetooth.update(
+                    enabled,
+                    self.wifi.state().hotspot,
+                    phone.phone_connected || phone.streaming,
+                );
             }
         }
     }

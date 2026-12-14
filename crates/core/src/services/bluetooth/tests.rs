@@ -29,6 +29,32 @@ fn adapter_addresses_reach_sockets_least_significant_byte_first() {
 }
 
 #[test]
+fn wireless_off_cancels_android_setup_and_rejects_late_results() {
+    use std::io::Read;
+
+    let mut shared = Shared::default();
+    let (link, mut phone) = UnixStream::pair().unwrap();
+    assert!(shared.open_setup(link.try_clone().unwrap()).is_none());
+    shared.aa_setups = Some(HashMap::new());
+    let old = shared.open_setup(link.try_clone().unwrap()).unwrap();
+    assert!(shared.setup_active(old));
+    shared.joining = Some(("Pixel".into(), Instant::now() + JOINING_TIME));
+    shared.close_setups();
+    phone
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
+    assert_eq!(phone.read(&mut [0]).unwrap(), 0);
+    assert!(!shared.is_joining());
+
+    shared.aa_setups = Some(HashMap::new());
+    let (next, _phone) = UnixStream::pair().unwrap();
+    let current = shared.open_setup(next).unwrap();
+    assert!(!shared.setup_active(old));
+    assert!(!shared.finish_setup(old));
+    assert!(shared.finish_setup(current));
+}
+
+#[test]
 fn hands_free_opens_on_the_phones_bluez_object_unless_already_open() {
     assert_eq!(
         device_path("64:9d:38:e1:b6:24"),

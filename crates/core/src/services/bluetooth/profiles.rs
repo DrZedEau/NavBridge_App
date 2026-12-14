@@ -40,25 +40,26 @@ impl WirelessProfile {
         _properties: HashMap<String, OwnedValue>,
         #[zbus(connection)] connection: &zbus::Connection,
     ) {
+        let link = UnixStream::from(std::os::fd::OwnedFd::from(fd));
+        let cancel = match link.try_clone() {
+            Ok(socket) => socket,
+            Err(e) => {
+                warn!(%e, "could not track the Android Auto setup connection");
+                return;
+            }
+        };
+        let Some(id) = self.0.lock().unwrap().open_setup(cancel) else {
+            return;
+        };
         let name = device_alias(connection, &device)
             .await
             .unwrap_or_else(|_| device.to_string());
-        {
-            let mut shared = self.0.lock().unwrap();
-            // Closing the link turns it away.
-            if shared.turned_away.contains(&device) {
-                info!(phone = %name, "the phone's Android Auto turned away: disconnected from the menu");
-                return;
-            }
-            info!(phone = %name, "the phone's Android Auto connected over Bluetooth");
-            shared.joining = Some((name.clone(), Instant::now() + JOINING_TIME));
-        }
-        let link = UnixStream::from(std::os::fd::OwnedFd::from(fd));
         let (shared, hotspot) = (self.0.clone(), self.1.clone());
         let spawned = thread::Builder::new()
             .name("aa-wireless-setup".into())
-            .spawn(move || setup(link, device, name, shared, hotspot));
+            .spawn(move || setup(id, link, device, name, shared, hotspot));
         if let Err(e) = spawned {
+            self.0.lock().unwrap().finish_setup(id);
             warn!(%e, "could not start the wireless setup");
         }
     }
@@ -68,15 +69,29 @@ impl WirelessProfile {
 
 /// Sends a phone to the hotspot: it then opens the session over Wi-Fi.
 pub(super) fn setup(
+    id: u64,
     mut link: UnixStream,
     device: OwnedObjectPath,
     phone: String,
     shared: Arc<Mutex<Shared>>,
     hotspot: wifi::HotspotWatch,
 ) {
+    {
+        let mut shared = shared.lock().unwrap();
+        if !shared.setup_active(id) {
+            return;
+        }
+        if shared.turned_away.contains(&device) {
+            shared.finish_setup(id);
+            info!(%phone, "the phone's Android Auto turned away: disconnected from the menu");
+            return;
+        }
+        info!(%phone, "the phone's Android Auto connected over Bluetooth");
+        shared.joining = Some((phone.clone(), Instant::now() + JOINING_TIME));
+    }
     // A phone called while the hotspot was starting waits for it here.
     let started = Instant::now();
-    let up = hotspot.wait(HOTSPOT_WAIT);
+    let up = hotspot.wait_while(HOTSPOT_WAIT, || shared.lock().unwrap().setup_active(id));
     let waited_ms = started.elapsed().as_millis() as u64;
     let result = if up {
         hotspot.details()
@@ -88,6 +103,10 @@ pub(super) fn setup(
     };
     let result = result
         .and_then(|hotspot| wireless::handshake(&mut link, &hotspot).map_err(|e| e.to_string()));
+    let mut shared = shared.lock().unwrap();
+    if !shared.finish_setup(id) {
+        return;
+    }
     match result {
         Ok(()) => {
             info!(
@@ -95,14 +114,12 @@ pub(super) fn setup(
                 waited_ms,
                 "wireless Android Auto: the phone has the hotspot's details"
             );
-            let mut shared = shared.lock().unwrap();
             shared.joining = Some((phone, Instant::now() + JOINING_TIME));
             shared.last_setup = Some(device);
         }
         Err(e) => {
             warn!(%e, %phone, "wireless Android Auto setup failed");
             // Calls resume, unless another phone is setting up.
-            let mut shared = shared.lock().unwrap();
             shared.joining.take_if(|(name, _)| *name == phone);
         }
     }
@@ -153,6 +170,9 @@ impl CarPlayProfile {
         _properties: HashMap<String, OwnedValue>,
         #[zbus(connection)] connection: &zbus::Connection,
     ) {
+        let Some(generation) = self.accessory.wireless_generation() else {
+            return;
+        };
         let name = device_alias(connection, &device)
             .await
             .unwrap_or_else(|_| device.to_string());
@@ -189,6 +209,7 @@ impl CarPlayProfile {
             .spawn(move || {
                 let hotspot = OnHotspot {
                     accessory: &accessory,
+                    generation,
                     watch: &watch,
                     wait: HOTSPOT_WAIT,
                     bluetooth,

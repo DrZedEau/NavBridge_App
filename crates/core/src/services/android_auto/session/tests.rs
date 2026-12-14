@@ -21,6 +21,41 @@ fn connected_session() -> Session {
     s
 }
 #[test]
+fn wireless_off_sends_the_phone_an_encrypted_shutdown_request() {
+    use super::super::{listen::WirelessListener, runner::close_session, tls};
+    use std::io::Read;
+    use std::net::TcpStream;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let (wake, woken) = mpsc::sync_channel(1);
+    let listener = WirelessListener::new("127.0.0.1:0".parse().unwrap(), true);
+    let mut phone = TcpStream::connect(listener.listening_address().unwrap()).unwrap();
+    phone
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let transport = listener.accept(&wake).unwrap();
+    let mut session = Session::new(AndroidAutoConfig::default(), false, false, false).unwrap();
+    let (client, mut server) = tls::tests::pair();
+    session.tls = client;
+    session.outgoing.clear();
+    session.discovered = true;
+    listener.set_enabled(false);
+    assert!(transport.wireless_ended());
+    let reader = std::thread::spawn(move || {
+        let mut header = [0; 4];
+        phone.read_exact(&mut header).unwrap();
+        assert_eq!(&header[..2], &[0, 11]);
+        let mut body = vec![0; u16::from_be_bytes([header[2], header[3]]) as usize];
+        phone.read_exact(&mut body).unwrap();
+        let message = tls::tests::decode(&mut server, &body);
+        assert_eq!(&message[..2], &msg::control::SHUTDOWN_REQUEST.to_be_bytes());
+    });
+    close_session(&mut session, &transport, &woken).unwrap();
+    reader.join().unwrap();
+}
+
+#[test]
 fn shutdown_request_and_reply_both_end_the_session() {
     let mut s = connected_session();
     // The phone asks to stop: we reply, then end the session.

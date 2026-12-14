@@ -46,7 +46,7 @@ const INPUT_QUEUE: usize = 64;
 pub(super) const HANDOVER: Duration = Duration::from_secs(3);
 
 /// Ends CarPlay's sessions, for an Android phone that takes the projection:
-/// set once CarPlay's receiver listens.
+/// set once when CarPlay is given the projection screen.
 pub(super) type CarPlayEnd = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
 
 /// Waits until `done` holds or [`HANDOVER`] is up; returns whether it held.

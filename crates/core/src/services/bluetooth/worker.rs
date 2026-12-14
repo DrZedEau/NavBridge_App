@@ -190,8 +190,15 @@ impl Worker {
         if wireless != self.wireless {
             self.wireless = wireless;
             if wireless {
+                if let Some(accessory) = &self.carplay {
+                    accessory.set_wireless(true);
+                }
                 // Turned on again, wireless mode calls every phone afresh.
-                self.shared.lock().unwrap().turned_away.clear();
+                {
+                    let mut shared = self.shared.lock().unwrap();
+                    shared.turned_away.clear();
+                    shared.aa_setups = Some(Default::default());
+                }
                 self.early_until = Some(Instant::now() + HOTSPOT_WAIT);
                 self.up();
             } else {
@@ -264,6 +271,10 @@ impl Worker {
     }
 
     pub(super) fn down(&mut self) {
+        self.shared.lock().unwrap().close_setups();
+        if let Some(accessory) = &self.carplay {
+            accessory.set_wireless(false);
+        }
         if let Some(connection) = &self.connection {
             if let Err(e) = unregister_services(connection) {
                 debug!(%e, "Bluetooth services already gone");
@@ -279,17 +290,12 @@ impl Worker {
         self.registered = false;
         self.headset = false;
         let mut shared = self.shared.lock().unwrap();
-        shared.joining = None;
-        shared.last_setup = None;
         let closed = shared.close_iap2();
         if closed > 0 {
             info!(
                 links = closed,
                 "CarPlay: iPhones' iAP2 links closed with wireless mode"
             );
-        }
-        if let Some(accessory) = &self.carplay {
-            accessory.end_sessions();
         }
         info!("Bluetooth off for wireless Android Auto");
     }

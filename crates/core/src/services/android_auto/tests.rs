@@ -1,22 +1,23 @@
-use std::net::{SocketAddr, TcpListener};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use super::listen::WirelessListener;
+use super::transport::Transport;
 
 #[test]
 fn phones_on_the_hotspot_are_accepted_as_soon_as_they_connect() {
     let (wake, _woken) = mpsc::sync_channel(1);
     // TEST-NET-1 is never assigned, like the hotspot's address while it is
-    // off or starting: the listener is ready anyway.
-    let mut off = WirelessListener::new(SocketAddr::from(([192, 0, 2, 1], 0)));
-    assert!(off.accept(&wake).is_none());
-    assert!(off.listener.is_some());
+    // starting: while wireless is enabled the listener is ready anyway.
+    let starting = WirelessListener::new(SocketAddr::from(([192, 0, 2, 1], 0)), true);
+    assert!(starting.accept(&wake).is_none());
+    assert!(starting.listening_address().is_some());
     let free = TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap();
-    let mut on = WirelessListener::new(free);
+    let on = WirelessListener::new(free, true);
     assert!(on.accept(&wake).is_none(), "nobody has connected yet");
     // Without a phone, the wait lasts the whole pause...
     let started = Instant::now();
@@ -27,8 +28,55 @@ fn phones_on_the_hotspot_are_accepted_as_soon_as_they_connect() {
     let started = Instant::now();
     on.wait(Duration::from_secs(5));
     assert!(started.elapsed() < Duration::from_secs(1));
-    let transport = on.accept(&wake).expect("the phone was not accepted");
+    let Some(Transport::Wifi(transport, _)) = on.accept(&wake) else {
+        panic!("the phone was not accepted");
+    };
     assert_eq!(transport.peer, phone.local_addr().unwrap());
+}
+
+#[test]
+fn wireless_off_releases_the_port_and_retires_only_the_old_wifi_session() {
+    use std::io::Read;
+
+    let (wake, _woken) = mpsc::sync_channel(1);
+    let address = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let hotspot = WirelessListener::new(address, false);
+    assert!(hotspot.accept(&wake).is_none());
+    assert!(TcpStream::connect(address).is_err());
+    // The developer connection uses TCP too, independently of the hotspot.
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dev = Transport::Tcp(
+        super::tcp::Transport::connect(server.local_addr().unwrap(), &wake).unwrap(),
+    );
+    let (mut peer, _) = server.accept().unwrap();
+    hotspot.set_enabled(true);
+    let phone = TcpStream::connect(address).unwrap();
+    let first = hotspot.accept(&wake).unwrap();
+    hotspot.set_enabled(true);
+    assert!(!first.wireless_ended());
+    // A second phone is queued when the user turns wireless mode off.
+    let _queued = TcpStream::connect(address).unwrap();
+    hotspot.set_enabled(false);
+    assert!(hotspot.accept(&wake).is_none());
+    assert!(TcpStream::connect(address).is_err());
+    hotspot.set_enabled(true);
+    assert!(first.wireless_ended());
+    assert!(hotspot.accept(&wake).is_none(), "old backlog survived");
+    let _next = TcpStream::connect(address).unwrap();
+    let second = hotspot.accept(&wake).unwrap();
+    assert!(!second.wireless_ended());
+    hotspot.set_enabled(false);
+    assert!(second.wireless_ended());
+    drop(first);
+    assert_eq!((&phone).read(&mut [0]).unwrap(), 0);
+    assert!(!dev.wireless_ended());
+    dev.write(b"ok").unwrap();
+    let mut received = [0; 2];
+    peer.read_exact(&mut received).unwrap();
+    assert_eq!(&received, b"ok");
 }
 
 #[test]

@@ -2,9 +2,11 @@
 //! Android Auto bytes, and all wake the session thread after each read.
 use super::{tcp, usb};
 use std::{
+    net::TcpListener,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{SyncSender, TrySendError},
+        Weak,
     },
     thread,
     time::Duration,
@@ -12,17 +14,22 @@ use std::{
 
 pub enum Transport {
     Usb(usb::Transport),
-    /// A phone on the hotspot: wireless Android Auto.
-    Wifi(tcp::Transport),
+    /// A weak reference lets wireless off retire this session even if
+    /// wireless mode is back on before the session thread wakes.
+    Wifi(tcp::Transport, Weak<TcpListener>),
     /// The phone's head unit server, for development.
     Tcp(tcp::Transport),
 }
 
 impl Transport {
+    pub fn wireless_ended(&self) -> bool {
+        matches!(self, Self::Wifi(_, listener) if listener.strong_count() == 0)
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Usb(_) => "USB",
-            Self::Wifi(_) => "Wi-Fi",
+            Self::Wifi(..) => "Wi-Fi",
             Self::Tcp(_) => "TCP",
         }
     }
@@ -30,7 +37,7 @@ impl Transport {
     pub fn write(&self, data: &[u8]) -> Result<(), String> {
         match self {
             Self::Usb(usb) => usb.write(data),
-            Self::Wifi(tcp) | Self::Tcp(tcp) => tcp.write(data),
+            Self::Wifi(tcp, _) | Self::Tcp(tcp) => tcp.write(data),
         }
     }
 
@@ -41,7 +48,7 @@ impl Transport {
             Self::Usb(usb) => usb
                 .try_read()
                 .map(|read| read.map_err(|e| format!("Android USB disconnected: {e}"))),
-            Self::Wifi(tcp) | Self::Tcp(tcp) => tcp.try_read().map(|read| {
+            Self::Wifi(tcp, _) | Self::Tcp(tcp) => tcp.try_read().map(|read| {
                 read.map_err(|e| format!("Android Auto {} connection ended: {e}", self.kind()))
             }),
         }
@@ -51,7 +58,7 @@ impl Transport {
     pub fn reset(&self) {
         match self {
             Self::Usb(usb) => usb.reset(),
-            Self::Wifi(tcp) | Self::Tcp(tcp) => tcp.reset(),
+            Self::Wifi(tcp, _) | Self::Tcp(tcp) => tcp.reset(),
         }
     }
 }

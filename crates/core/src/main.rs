@@ -98,6 +98,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         config.audio.clone(),
         video_frame_path(&config.socket_path),
         settings.clone(),
+        wifi.state().enabled,
         // Asked of BlueZ directly, as the Bluetooth service registers there.
         CarBluetooth {
             hands_free_address: services::bluetooth::hands_free_address,

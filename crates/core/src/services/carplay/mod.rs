@@ -115,8 +115,7 @@ pub struct Accessory {
     pub config: CarPlayConfig,
     pub identity: Identity,
     key: Result<Arc<LongTermKey>, String>,
-    /// Started for the first iPhone sent to it; it then stays.
-    receiver: Mutex<Option<Receiver>>,
+    wireless: Mutex<Wireless>,
     /// Where the iPhone's screen shows, once the projection has started.
     screen: OnceLock<ProjectionScreen>,
     /// ALSA's devices for the iPhone's sound and the car's microphone; None,
@@ -125,9 +124,18 @@ pub struct Accessory {
     /// The GNSS receiver's sentences, for the iPhones that ask for the car's
     /// position.
     pub location: Location,
+}
+
+/// Starting the receiver and switching wireless mode off are serialized.
+#[derive(Default)]
+struct Wireless {
+    enabled: bool,
+    /// An iAP2 link from an earlier hotspot must not reopen the receiver.
+    generation: u64,
+    receiver: Option<Receiver>,
     /// The iPhone last told to start a session, by its Bluetooth device:
     /// the session at the receiver is its own.
-    started: Mutex<Option<String>>,
+    started: Option<String>,
 }
 
 impl Accessory {
@@ -143,11 +151,10 @@ impl Accessory {
         Self {
             config,
             key,
-            receiver: Mutex::new(None),
+            wireless: Mutex::default(),
             screen: OnceLock::new(),
             sound,
             location: Location::default(),
-            started: Mutex::new(None),
             identity: Identity {
                 serial_number: name.clone(),
                 name,
@@ -162,37 +169,50 @@ impl Accessory {
 
     /// The iPhone's screen shows in `screen`, the projection's view, from
     /// the next receiver on.
-    pub fn show_on(&self, screen: ProjectionScreen) {
+    pub fn show_on(self: &Arc<Self>, screen: ProjectionScreen) {
+        // The screen keeps one callback across wireless off/on cycles.
+        // Look up the current receiver each time Android Auto takes over.
+        let accessory = Arc::downgrade(self);
+        screen.when_taken_from_carplay(move || {
+            if let Some(accessory) = accessory.upgrade() {
+                if let Some(receiver) = &accessory.wireless.lock().unwrap().receiver {
+                    receiver.end_sessions();
+                }
+            }
+        });
         let _ = self.screen.set(screen);
     }
 
-    /// Ends the iPhones' sessions at the receiver, as wireless mode's end
-    /// does: the hotspot is gone, and they would wait for it.
-    pub fn end_sessions(&self) {
-        if let Some(receiver) = self.receiver.lock().unwrap().as_ref() {
-            receiver.end_sessions();
+    /// The first iPhone starts the receiver. Switching off releases its
+    /// listener, sessions and mDNS announcement before the next start.
+    pub fn set_wireless(&self, enabled: bool) {
+        let mut wireless = self.wireless.lock().unwrap();
+        wireless.enabled = enabled;
+        if !enabled {
+            wireless.generation = wireless.generation.wrapping_add(1);
+            wireless.started = None;
+            wireless.receiver = None;
         }
     }
 
-    /// The iPhone `iphone`, by its Bluetooth device, is told to start a
-    /// session.
-    fn starts(&self, iphone: &str) {
-        *self.started.lock().unwrap() = Some(iphone.into());
+    pub fn wireless_generation(&self) -> Option<u64> {
+        let wireless = self.wireless.lock().unwrap();
+        wireless.enabled.then_some(wireless.generation)
     }
 
     /// Ends the session at the receiver if the iPhone `iphone`, by its
     /// Bluetooth device, was the last told to start one, as the menu's
     /// Disconnect of it asks; returns whether it was.
     pub fn end_session_of(&self, iphone: &str) -> bool {
-        let started = self
-            .started
-            .lock()
-            .unwrap()
-            .take_if(|started| started == iphone);
-        if started.is_some() {
-            self.end_sessions();
+        let mut wireless = self.wireless.lock().unwrap();
+        if wireless.started.as_deref() != Some(iphone) {
+            return false;
         }
-        started.is_some()
+        wireless.started = None;
+        if let Some(receiver) = &wireless.receiver {
+            receiver.end_sessions();
+        }
+        true
     }
 
     /// How many times CarPlay gave the projection to an Android phone, for
@@ -203,30 +223,35 @@ impl Accessory {
 
     /// How many connections the receiver has now; none before it listens.
     pub fn connected(&self) -> usize {
-        self.receiver
+        self.wireless
             .lock()
             .unwrap()
+            .receiver
             .as_ref()
             .map_or(0, Receiver::connected)
     }
 
-    /// The receiver's port, once it listens and is announced; iPhones pair
-    /// with `car`.
-    fn listen(&self, announcement: Announcement, car: Arc<LongTermKey>) -> Result<u16, String> {
-        let mut receiver = self.receiver.lock().unwrap();
-        if let Some(receiver) = receiver.as_ref() {
-            return Ok(receiver.port);
+    /// The hotspot lookup can outlast the iAP2 link that requested it.
+    fn listen(
+        &self,
+        generation: u64,
+        iphone: &str,
+        start: impl FnOnce() -> Result<Receiver, String>,
+    ) -> Result<u16, String> {
+        let mut wireless = self.wireless.lock().unwrap();
+        if !wireless.enabled || wireless.generation != generation {
+            return Err("wireless mode ended during CarPlay setup".into());
         }
-        let screen = self.screen.get().cloned();
-        let started = Receiver::start(
-            &announcement,
-            car,
-            self.config.clone(),
-            screen,
-            self.sound.clone(),
-        )?;
-        let port = started.port;
-        *receiver = Some(started);
+        let port = match &wireless.receiver {
+            Some(receiver) => receiver.port,
+            None => {
+                let receiver = start()?;
+                let port = receiver.port;
+                wireless.receiver = Some(receiver);
+                port
+            }
+        };
+        wireless.started = Some(iphone.into());
         Ok(port)
     }
 }
@@ -235,6 +260,7 @@ impl Accessory {
 /// the hotspot to be up.
 pub struct OnHotspot<'a> {
     pub accessory: &'a Accessory,
+    pub generation: u64,
     pub watch: &'a HotspotWatch,
     pub wait: Duration,
     /// The Bluetooth adapter's address, as written, which GET /info gives.
@@ -285,24 +311,28 @@ impl Hotspot for OnHotspot<'_> {
             }
         };
         let device_id = hotspot.bssid.to_uppercase();
-        let port = self.accessory.listen(
-            Announcement {
-                name: self.accessory.identity.name.clone(),
-                interface: self.watch.interface().into(),
-                device_id: device_id.clone(),
-                public_key: key.public_hex(),
-                pairing_id: key.pairing_id.clone(),
-                bluetooth: self.bluetooth.map(|address| {
-                    address
-                        .iter()
-                        .map(|byte| format!("{byte:02X}"))
-                        .collect::<Vec<_>>()
-                        .join(":")
-                }),
-            },
-            key.clone(),
-        )?;
-        self.accessory.starts(&self.iphone);
+        let port = self.accessory.listen(self.generation, &self.iphone, || {
+            Receiver::start(
+                &Announcement {
+                    name: self.accessory.identity.name.clone(),
+                    interface: self.watch.interface().into(),
+                    device_id: device_id.clone(),
+                    public_key: key.public_hex(),
+                    pairing_id: key.pairing_id.clone(),
+                    bluetooth: self.bluetooth.map(|address| {
+                        address
+                            .iter()
+                            .map(|byte| format!("{byte:02X}"))
+                            .collect::<Vec<_>>()
+                            .join(":")
+                    }),
+                },
+                key.clone(),
+                self.accessory.config.clone(),
+                self.accessory.screen.get().cloned(),
+                self.accessory.sound.clone(),
+            )
+        })?;
         Ok(StartSession {
             network: WifiConfiguration {
                 ssid: hotspot.ssid,

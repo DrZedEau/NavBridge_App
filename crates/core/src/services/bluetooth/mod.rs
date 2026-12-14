@@ -50,6 +50,10 @@ struct Shared {
     joining: Option<(String, Instant)>,
     /// The phone that last got the hotspot's details: the wireless session's.
     last_setup: Option<OwnedObjectPath>,
+    /// Only Android Auto setup channels, never hands-free connections.
+    /// None while wireless mode is off.
+    aa_setups: Option<HashMap<u64, UnixStream>>,
+    next_setup_id: u64,
     /// The paired phones, as BlueZ last listed them, for the menu.
     phones: Vec<Phone>,
     /// Phones disconnected from the menu: they are not called, and their
@@ -63,6 +67,36 @@ struct Shared {
 }
 
 impl Shared {
+    fn open_setup(&mut self, link: UnixStream) -> Option<u64> {
+        let setups = self.aa_setups.as_mut()?;
+        self.next_setup_id += 1;
+        setups.insert(self.next_setup_id, link);
+        Some(self.next_setup_id)
+    }
+
+    fn setup_active(&self, id: u64) -> bool {
+        self.aa_setups
+            .as_ref()
+            .is_some_and(|links| links.contains_key(&id))
+    }
+
+    /// An old setup cannot publish a result after wireless mode is restarted.
+    fn finish_setup(&mut self, id: u64) -> bool {
+        self.aa_setups
+            .as_mut()
+            .is_some_and(|setups| setups.remove(&id).is_some())
+    }
+
+    fn close_setups(&mut self) {
+        if let Some(setups) = self.aa_setups.take() {
+            for link in setups.into_values() {
+                let _ = link.shutdown(Shutdown::Both);
+            }
+        }
+        self.joining = None;
+        self.last_setup = None;
+    }
+
     fn pairing(&self) -> bool {
         self.pairing_until
             .is_some_and(|until| Instant::now() < until)

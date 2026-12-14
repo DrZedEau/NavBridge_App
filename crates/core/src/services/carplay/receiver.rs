@@ -8,6 +8,8 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -93,8 +95,11 @@ pub const PAIRING_SILENCE: Duration = Duration::from_secs(60);
 
 pub struct Receiver {
     pub port: u16,
+    /// Closing this socket wakes the accept thread even on an idle hotspot.
+    stop: UnixStream,
+    worker: Option<thread::JoinHandle<()>>,
     /// Holds the mDNS record: avahi drops it once the connection closes.
-    _announced: Option<Connection>,
+    announced: Option<Connection>,
     context: Arc<Context>,
 }
 
@@ -103,11 +108,9 @@ pub struct Receiver {
 pub struct Connections(Mutex<Vec<(SocketAddr, TcpStream)>>);
 
 impl Connections {
-    pub fn add(&self, peer: SocketAddr, stream: &TcpStream) {
-        match stream.try_clone() {
-            Ok(stream) => self.0.lock().unwrap().push((peer, stream)),
-            Err(e) => warn!(%e, %peer, "CarPlay: a connection that cannot be ended"),
-        }
+    pub fn add(&self, peer: SocketAddr, stream: &TcpStream) -> io::Result<()> {
+        self.0.lock().unwrap().push((peer, stream.try_clone()?));
+        Ok(())
     }
 
     pub fn remove(&self, peer: SocketAddr) {
@@ -159,34 +162,16 @@ impl Receiver {
         let listener = TcpListener::bind((Ipv6Addr::UNSPECIFIED, PORT))
             .or_else(|_| TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT)))
             .map_err(|e| format!("listen on port {PORT}: {e}"))?;
-        let context = Arc::new(Context {
+        let context = Context {
             car,
             announcement: announcement.clone(),
             mfi,
             screen,
             sound,
             connections: Connections::default(),
-        });
-        // An Android phone that takes the projection ends the iPhones'
-        // sessions.
-        if let Some(screen) = &context.screen {
-            let ending = Arc::downgrade(&context);
-            screen.when_taken_from_carplay(move || {
-                if let Some(context) = ending.upgrade() {
-                    let ended = context.connections.end();
-                    info!(
-                        connections = ended,
-                        "CarPlay: the receiver's connections ended, for an Android phone"
-                    );
-                }
-            });
-        }
-        let accepting = context.clone();
-        thread::Builder::new()
-            .name("carplay-receiver".into())
-            .spawn(move || accept(listener, accepting))
-            .map_err(|e| e.to_string())?;
-        let announced = match announce(announcement) {
+        };
+        let mut receiver = Self::listen(listener, context).map_err(|e| e.to_string())?;
+        receiver.announced = match announce(announcement) {
             Ok(connection) => Some(connection),
             Err(e) => {
                 warn!(%e, "CarPlay: the receiver is not announced over mDNS");
@@ -195,12 +180,26 @@ impl Receiver {
         };
         info!(
             port = PORT,
-            announced = announced.is_some(),
+            announced = receiver.announced.is_some(),
             "CarPlay: the receiver listens on the hotspot"
         );
+        Ok(receiver)
+    }
+
+    fn listen(listener: TcpListener, context: Context) -> io::Result<Self> {
+        let port = listener.local_addr()?.port();
+        listener.set_nonblocking(true)?;
+        let (stop, wake) = UnixStream::pair()?;
+        let context = Arc::new(context);
+        let accepting = context.clone();
+        let worker = thread::Builder::new()
+            .name("carplay-receiver".into())
+            .spawn(move || accept(listener, wake, accepting))?;
         Ok(Self {
-            port: PORT,
-            _announced: announced,
+            port,
+            stop,
+            worker: Some(worker),
+            announced: None,
             context,
         })
     }
@@ -222,28 +221,60 @@ impl Receiver {
     }
 }
 
-fn accept(listener: TcpListener, context: Arc<Context>) {
-    for stream in listener.incoming() {
-        let stream = match stream {
-            Ok(stream) => stream,
+impl Drop for Receiver {
+    fn drop(&mut self) {
+        let _ = self.stop.shutdown(Shutdown::Both);
+        // Release the port before another receiver can start. No more
+        // connections can be registered after the join.
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+        self.end_sessions();
+        info!(port = self.port, "CarPlay: the receiver stopped listening");
+    }
+}
+
+fn accept(listener: TcpListener, wake: UnixStream, context: Arc<Context>) {
+    let mut fds = [listener.as_raw_fd(), wake.as_raw_fd()].map(|fd| libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    });
+    loop {
+        // SAFETY: both descriptors stay open for the duration of the poll.
+        if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } < 0 {
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            warn!(%e, "CarPlay: the receiver could not wait for a connection");
+            return;
+        }
+        if fds[1].revents != 0 {
+            return;
+        }
+        let (stream, peer) = match listener.accept() {
+            Ok(connection) => connection,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
             Err(e) => {
                 warn!(%e, "CarPlay: the receiver could not take a connection");
                 continue;
             }
         };
-        let Ok(peer) = stream.peer_addr() else {
+        if let Err(e) = context.connections.add(peer, &stream) {
+            warn!(%e, %peer, "CarPlay: could not track a connection");
             continue;
-        };
+        }
         info!(%peer, "CarPlay: connection to the receiver");
-        let context = context.clone();
-        context.connections.add(peer, &stream);
+        let serving = context.clone();
         let spawned = thread::Builder::new()
             .name("carplay-connection".into())
             .spawn(move || {
-                follow(stream, peer, &context);
-                context.connections.remove(peer);
+                follow(stream, peer, &serving);
+                serving.connections.remove(peer);
             });
         if let Err(e) = spawned {
+            context.connections.remove(peer);
             warn!(%e, "CarPlay: could not follow a connection to the receiver");
         }
     }
@@ -666,4 +697,29 @@ fn interface_index(name: &str) -> Option<i32> {
     // SAFETY: a NUL-terminated name that outlives the call.
     let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
     i32::try_from(index).ok().filter(|index| *index != 0)
+}
+
+/// Exercise the real accept loop without advertising a test receiver.
+#[cfg(test)]
+pub(super) fn test_receiver(
+    accessory: &super::Accessory,
+    listener: TcpListener,
+) -> Result<Receiver, String> {
+    let car = accessory.key.as_ref().unwrap().clone();
+    let context = Context {
+        announcement: Announcement {
+            name: accessory.identity.name.clone(),
+            interface: "lo".into(),
+            device_id: "00:00:00:00:00:00".into(),
+            public_key: car.public_hex(),
+            pairing_id: car.pairing_id.clone(),
+            bluetooth: None,
+        },
+        car,
+        mfi: accessory.config.clone(),
+        screen: None,
+        sound: None,
+        connections: Connections::default(),
+    };
+    Receiver::listen(listener, context).map_err(|e| e.to_string())
 }

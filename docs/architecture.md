@@ -244,8 +244,12 @@ for the menu's `PHONES`, whenever the board asks. It registers:
   while the hotspot is still starting first waits, up to 15 seconds, for it.
   The handshake sends the phone the hotspot's address, port 5288, network name,
   password and BSSID; the phone joins the hotspot, reports whether it could,
-  and opens the session on 10.42.0.1:5288, where the core listens from the
-  start (IP_FREEBIND) and accepts it at once;
+  and opens the session on 10.42.0.1:5288. Enabling wireless mode opens the
+  listener even before the hotspot has its address (IP_FREEBIND). Disabling
+  it closes the listener, cancels pending Android Auto Bluetooth handshakes
+  and asks a phone projecting over Wi-Fi to end its session.
+  USB, the developer head unit server and Bluetooth hands-free
+  calls remain independent of that listener;
 - a headset service, only while bluez-alsa does not run. As soon as wireless
   mode is on, so that Bluetooth and the hotspot start together, again once the
   hotspot is up if no phone answered, and then every 20 seconds while no phone
@@ -491,7 +495,10 @@ land there, 80 columns in. A session that started with another shape, as
 before a 4:3 UI said its size, ends at the iPhone's next request, for the
 iPhone to start it again with the margins.
 A session ends when the iPhone closes it, falls silent for 10 s (it asks POST
-/feedback every 2 s), or wireless mode ends. With its iAP2 link still up, an
+/feedback every 2 s), or wireless mode ends. Switching wireless mode off also
+stops the receiver, releases its TCP port and withdraws its mDNS announcement.
+After switching it back on, the first iPhone to request a session starts a
+fresh receiver. With its iAP2 link still up, an
 iPhone whose session ended, refused or lost, says again that wireless CarPlay
 is available (CarPlayAvailability, seen within a second): CarPlayStartSession
 goes again, logged as `the last session ended`. While a connection is still

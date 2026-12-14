@@ -10,12 +10,14 @@ use std::sync::{Arc, RwLock};
 use std::thread::{self, JoinHandle};
 
 use super::lent::{LentInput, ProjectionScreen};
+use super::listen::WirelessListener;
 use super::runner::{runner, Setup};
 use super::{Command, EventReceiver, Inbox, State};
 use crate::config::{AndroidAutoConfig, AudioConfig, DecoderChoice};
 use crate::services::events;
 use crate::services::frames::FrameSize;
 use crate::services::gnss::GnssUpdate;
+use crate::services::wifi::HOTSPOT_IP;
 use crate::settings::Settings;
 use navbridge_common::{
     CodecChoice, NavigationKey, PhoneAction, ProjectionEvent, ProjectionPhase, ProjectionSnapshot,
@@ -46,6 +48,7 @@ pub struct ProjectionService {
     pub(super) events: EventReceiver,
     pub(super) stop: Arc<AtomicBool>,
     pub(super) worker: Option<JoinHandle<()>>,
+    hotspot: Arc<WirelessListener>,
     /// The view, as CarPlay borrows it.
     pub(super) screen: ProjectionScreen,
 }
@@ -59,6 +62,7 @@ impl ProjectionService {
         audio: AudioConfig,
         frame_path: PathBuf,
         settings: Arc<Settings>,
+        wireless: bool,
         bluetooth: CarBluetooth,
     ) -> io::Result<Self> {
         let saved = settings.saved();
@@ -105,6 +109,11 @@ impl ProjectionService {
             carplay_end: Arc::default(),
         };
         let carplay_end = screen.carplay_end.clone();
+        let hotspot = Arc::new(WirelessListener::new(
+            (HOTSPOT_IP, super::wireless::PORT).into(),
+            wireless,
+        ));
+        let listener = hotspot.clone();
         let worker = thread::spawn(move || {
             let setup = Setup {
                 config,
@@ -112,6 +121,7 @@ impl ProjectionService {
                 frame_path,
                 frame_size: video_size,
                 bluetooth,
+                hotspot: listener,
                 carplay_end,
             };
             if let Err(e) = runner(setup, s.clone(), inbox, event_tx, end) {
@@ -131,6 +141,7 @@ impl ProjectionService {
             events,
             stop,
             worker: Some(worker),
+            hotspot,
             screen,
         })
     }
@@ -284,6 +295,20 @@ impl ProjectionService {
             self.command(Command::Phone(a))
         }
     }
+    /// Wake both idle discovery and a running session. A full command queue
+    /// cannot lose a mode change: the listener itself records it.
+    pub fn set_wireless(&self, enabled: bool) {
+        self.hotspot.set_enabled(enabled);
+        self.wake_worker();
+    }
+
+    fn wake_worker(&self) {
+        let _ = self.wake.try_send(());
+        if let Some(worker) = &self.worker {
+            worker.thread().unpark();
+        }
+    }
+
     /// Asks a phone on the hotspot to end its session; a phone on USB stays.
     pub fn disconnect_wireless(&self) {
         self.command(Command::Disconnect)
@@ -317,7 +342,8 @@ impl ProjectionService {
 impl Drop for ProjectionService {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        let _ = self.wake.try_send(());
+        self.hotspot.set_enabled(false);
+        self.wake_worker();
         if let Some(w) = self.worker.take() {
             let _ = w.join();
         }
