@@ -8,11 +8,11 @@ mod nal;
 #[cfg(test)]
 mod tests;
 
-use std::cell::{Cell, OnceCell};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use std::{fs, iter};
@@ -22,7 +22,7 @@ use decoders::{decodes, hardware_codecs, Hardware, HARDWARE_DECODERS};
 use engine::DecoderEngine;
 use ffmpeg_next as ffmpeg;
 use nal::contains_keyframe;
-use navbridge_common::VideoCodec;
+use navbridge_common::{CodecChoice, VideoCodec};
 use tracing::{debug, error, info, warn};
 
 const VIDEO_QUEUE_DEPTH: usize = 12;
@@ -84,7 +84,6 @@ pub struct VideoPipeline {
     decoder: DecoderInfo,
     /// The codec the phone's video comes in.
     codec: Cell<VideoCodec>,
-    hardware: HardwareCodecs,
 }
 
 /// The decoder in use, as the snapshot names it, shared with the decoder
@@ -111,23 +110,60 @@ impl DecoderInfo {
     }
 }
 
-/// The codecs this board decodes in hardware, which Auto picks from.
+/// Android Auto and CarPlay negotiate before the phone sends video. Share
+/// the board probe and remember hardware failures across both pipelines.
 #[derive(Default)]
-struct HardwareCodecs {
+pub struct VideoCodecs {
     /// The hardware decoders core.toml lets the pipeline try: none with
     /// `decoder = "software"`.
     candidates: Vec<(VideoCodec, Hardware)>,
     /// The candidates' codecs whose decoder opens, looked for when Auto
     /// first asks.
-    found: OnceCell<Vec<VideoCodec>>,
+    found: OnceLock<Vec<VideoCodec>>,
+    /// The software decoder must be available even when hardware opens.
+    hevc: OnceLock<bool>,
+    software_only: Arc<Mutex<Vec<VideoCodec>>>,
+}
+
+impl VideoCodecs {
+    pub fn new(hardware: bool) -> Self {
+        Self {
+            candidates: if hardware {
+                HARDWARE_DECODERS.to_vec()
+            } else {
+                Vec::new()
+            },
+            ..Self::default()
+        }
+    }
+
+    /// Auto prefers hardware H.264, then hardware HEVC. An explicit HEVC
+    /// choice can also use software. Always keep H.264 as the baseline.
+    pub fn preferred(&self, choice: CodecChoice) -> VideoCodec {
+        let codec = choice.codec(|| self.hardware_codec());
+        if codec == VideoCodec::H265 && !self.hevc.get_or_init(|| decodes(VideoCodec::H265)) {
+            warn!("FFmpeg cannot decode HEVC, asking the phone for H.264");
+            return VideoCodec::H264;
+        }
+        info!(?choice, ?codec, "projection video codec requested");
+        codec
+    }
+
+    fn hardware_codec(&self) -> Option<VideoCodec> {
+        let found = self.found.get_or_init(|| hardware_codecs(&self.candidates));
+        let software_only = self.software_only.lock().unwrap();
+        found
+            .iter()
+            .copied()
+            .find(|codec| !software_only.contains(codec))
+    }
 }
 
 impl VideoPipeline {
-    /// `hardware`: try a hardware decoder first; core.toml can turn it off.
     /// Frames are published at `size`.
     pub fn start(
         frame_path: impl AsRef<Path>,
-        hardware: bool,
+        codecs: &VideoCodecs,
         size: FrameSize,
     ) -> Result<Self, String> {
         let frame_path = frame_path.as_ref().to_path_buf();
@@ -140,16 +176,11 @@ impl VideoPipeline {
         if !decodes(VideoCodec::H264) {
             return Err("FFmpeg software H.264 decoder is unavailable".into());
         }
-        let candidates = if hardware {
-            HARDWARE_DECODERS.to_vec()
-        } else {
-            Vec::new()
+        let candidates = codecs.candidates.clone();
+        let decoder = DecoderInfo {
+            software_only: codecs.software_only.clone(),
+            ..DecoderInfo::default()
         };
-        let hardware = HardwareCodecs {
-            candidates: candidates.clone(),
-            found: OnceCell::new(),
-        };
-        let decoder = DecoderInfo::default();
         let worker_decoder = decoder.clone();
 
         let (tx, rx) = mpsc::sync_channel::<VideoCommand>(VIDEO_QUEUE_DEPTH);
@@ -269,24 +300,7 @@ impl VideoPipeline {
             generation,
             decoder,
             codec: Cell::new(VideoCodec::H264),
-            hardware,
         })
-    }
-
-    /// The codec this board decodes in hardware, which Auto asks the phone
-    /// for: H.264 where it can, as every phone sends it, else H.265. None
-    /// when core.toml turns the hardware decoders off, when none opens, or
-    /// when each has failed while decoding.
-    pub fn hardware_codec(&self) -> Option<VideoCodec> {
-        let found = self
-            .hardware
-            .found
-            .get_or_init(|| hardware_codecs(&self.hardware.candidates));
-        let software_only = self.decoder.software_only.lock().unwrap();
-        found
-            .iter()
-            .copied()
-            .find(|codec| !software_only.contains(codec))
     }
 
     /// The decoder thread has stopped, as when its decoder could not be
@@ -304,11 +318,6 @@ impl VideoPipeline {
     /// failing hardware decoder gave way to the software one.
     pub fn decoder_changed(&self) -> bool {
         self.decoder.changed.swap(false, Ordering::Relaxed)
-    }
-
-    /// Whether FFmpeg can decode `codec`, in software at least.
-    pub fn decodes(&self, codec: VideoCodec) -> bool {
-        decodes(codec)
     }
 
     /// The codec the phone's video comes in, as its setup chose: the decoder

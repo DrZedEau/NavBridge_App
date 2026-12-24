@@ -166,8 +166,8 @@ impl Default for ProjectionSnapshot {
     }
 }
 
-/// The video codec Android Auto is asked for: H.264, which every phone
-/// encodes, or H.265, which some do. A phone without H.265 stays on H.264.
+/// The projection video codec. Android Auto and CarPlay both support
+/// H.264 and can negotiate H.265 when available.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VideoCodec {

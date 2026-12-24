@@ -190,9 +190,9 @@ and which others an access point may use depends on the country. A hotspot
 created earlier moves to a changed interface or channel at its next start,
 keeping its name and password; the core logs `the hotspot follows core.toml`.
 
-`[projection]` sets Android Auto's picture; CarPlay does not read it yet:
-`dpi`, `codec`, `decoder`, and `left_hand_drive`, which side the driver
-sits. A core.toml from before has them in `[android_auto]`,
+`[projection]` sets `codec` and `decoder` for both Android Auto and CarPlay.
+`dpi` and `left_hand_drive` apply to Android Auto. Older versions of
+core.toml have these keys in `[android_auto]`,
 where they are still read, and the core logs that they now go in
 `[projection]`; a key set in both takes `[projection]`'s.
 
@@ -201,11 +201,13 @@ encodes, `"h265"`, or `"auto"`, the default. Auto asks for the codec the board
 decodes in hardware, looked for when the first phone connects: H.264 where it
 can, as on the Pi 4 / CM4, else H.265, as on the Pi 5 / CM5. With none, or
 with `decoder = "software"`, it asks for H.264, which FFmpeg decodes faster in
-software. A codec whose hardware decoder fails while decoding is not asked for
-again until the core restarts. The core logs Auto's pick (`Auto asks the phone
-for ...`). A phone without H.265 stays on H.264, and video decodes either way;
-the core logs the codec the phone chose (`Android Auto video codec`). An
-explicit `video_codec` in settings.toml overrides this choice.
+software. Auto skips a failed hardware decoder until the core restarts.
+An explicit `video_codec` in settings.toml overrides the core.toml preference.
+
+When H.265 is selected and FFmpeg can decode it, NavBridge offers HEVC
+alongside H.264. The iPhone can still choose H.264. The core logs the
+preference and offer under `projection video codec requested`. To verify the
+actual stream, look for `CarPlay: the screen's codec` or `Android Auto video codec`.
 
 `decoder = "auto"` tries the board's hardware decoder for the codec first: for
 H.264 the Pi 4 / CM4's, for H.265 the HEVC one of the Pi 4 and 5. It falls back
@@ -225,10 +227,10 @@ Measured animation rates can be below the requested maximum, especially when
 the phone reduces updates for static screens. For a frontend update-rate log
 every 5 seconds, start with `NAVBRIDGE_FRAME_STATS=1 ./scripts/run_kms.sh`.
 
-Restart after editing projection settings in core.toml. Changing **Video → DPI**
-or **Video → Codec** in the menu restarts an active Android Auto session
-immediately, over USB or Wi-Fi. NavBridge saves both preferences for future
-connections. These choices leave CarPlay running unchanged.
+Restart after editing projection settings in core.toml. Changing **Video → Codec**
+in the menu immediately restarts the active CarPlay or Android Auto session
+to renegotiate video. Changing **Video → DPI** only restarts Android Auto.
+NavBridge saves both preferences for future connections.
 
 Audio defaults use the stable
 ALSA card name `CODEC`: 48 kHz stereo music, 16 kHz mono speech/system streams

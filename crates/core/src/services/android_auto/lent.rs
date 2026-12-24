@@ -15,10 +15,10 @@ use std::time::{Duration, Instant};
 
 use super::{EventSender, State};
 use crate::services::frames::FrameSize;
-use crate::services::video::{PushResult, VideoPipeline};
+use crate::services::video::{PushResult, VideoCodecs, VideoPipeline};
 use navbridge_common::{
-    NavigationKey, PhoneAction, ProjectionEvent, ProjectionPhase, ProjectionSnapshot, TouchKind,
-    VideoCodec,
+    CodecChoice, NavigationKey, PhoneAction, ProjectionEvent, ProjectionPhase, ProjectionSnapshot,
+    TouchKind, VideoCodec,
 };
 use tracing::{debug, info, warn};
 
@@ -45,8 +45,7 @@ const INPUT_QUEUE: usize = 64;
 /// session to end; its own then starts anyway.
 pub(super) const HANDOVER: Duration = Duration::from_secs(3);
 
-/// Ends CarPlay's sessions, for an Android phone that takes the projection:
-/// set once when CarPlay is given the projection screen.
+/// Ends CarPlay's sessions for a handover or codec renegotiation.
 pub(super) type CarPlayEnd = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
 
 /// Waits until `done` holds or [`HANDOVER`] is up; returns whether it held.
@@ -69,8 +68,7 @@ pub struct ProjectionScreen {
     pub(super) events: EventSender,
     pub(super) frame_path: PathBuf,
     pub(super) frame_size: FrameSize,
-    /// A hardware decoder is tried first, as core.toml's decoder allows.
-    pub(super) hardware: bool,
+    pub(super) codecs: Arc<VideoCodecs>,
     /// Where the UI's input goes while the view is lent.
     pub(super) input: Arc<Mutex<Option<SyncSender<LentInput>>>>,
     pub(super) carplay_end: CarPlayEnd,
@@ -117,10 +115,38 @@ impl ProjectionScreen {
         }
     }
 
-    /// `end` ends CarPlay's sessions, once an Android phone takes the
-    /// projection.
-    pub fn when_taken_from_carplay(&self, end: impl Fn() + Send + Sync + 'static) {
+    /// Register the receiver's session shutdown callback once.
+    pub fn on_carplay_end_request(&self, end: impl Fn() + Send + Sync + 'static) {
         let _ = self.carplay_end.set(Box::new(end));
+    }
+
+    /// Resolve the saved preference once per session, before GET /info.
+    pub fn preferred_codec(&self) -> VideoCodec {
+        let choice = self.state.read().unwrap().projection.codec;
+        self.codecs.preferred(choice)
+    }
+
+    /// An iPhone learns the codec during setup. Close its control connection
+    /// to renegotiate immediately, keeping the receiver and iAP2 link alive.
+    pub(super) fn change_codec(&self, choice: CodecChoice) -> bool {
+        let active = {
+            let mut s = self.state.write().unwrap();
+            if s.projection.codec == choice {
+                return false;
+            }
+            s.projection.codec = choice;
+            s.turns.carplay()
+        };
+        if active {
+            if let Some(end) = self.carplay_end.get() {
+                info!(
+                    ?choice,
+                    "CarPlay: restarting the session for a new codec preference"
+                );
+                end();
+            }
+        }
+        true
     }
 
     /// How many times CarPlay gave the projection to an Android phone: an
@@ -159,7 +185,7 @@ impl ProjectionScreen {
             s.projection.decoder.clone()
         };
         let video =
-            match VideoPipeline::start(&self.frame_path, self.hardware, self.frame_size.clone()) {
+            match VideoPipeline::start(&self.frame_path, &self.codecs, self.frame_size.clone()) {
                 Ok(video) => video,
                 Err(e) => {
                     let mut s = self.state.write().unwrap();

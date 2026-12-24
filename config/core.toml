@@ -1,16 +1,16 @@
 socket_path = "/run/navbridge/core.sock"
 snapshot_interval_ms = 500
 
-# The phone's picture, for Android Auto and, once it starts, CarPlay. A
+# The phone's picture for Android Auto and CarPlay. A
 # core.toml from before has these keys in [android_auto], where they are still
 # read; a key set here too wins.
 [projection]
 # Android Auto display density. An explicit dpi in settings.toml overrides it.
 dpi = 160
-# The video codec the phone is asked for: "auto", the default, for the one
-# the board decodes in hardware, H.264 on a Pi 4 / CM4, H.265 on a Pi 5 /
-# CM5, else H.264 in software; or "h264", or "h265", which a phone without it
-# ignores. An explicit video_codec in settings.toml overrides it.
+# Android Auto and CarPlay share this preference. "auto" prefers hardware
+# H.264 (Pi 4 / CM4), then hardware HEVC (Pi 5 / CM5), then software H.264.
+# "h264" offers H.264 only. "h265" offers HEVC with H.264 fallback.
+# An explicit video_codec in settings.toml overrides it.
 codec = "auto"
 # "auto": the board's hardware decoder, for H.264 the Pi 4 / CM4's, for H.265
 # the HEVC one of the Pi 4 and 5, else software, as for H.264 on the Pi 5 /

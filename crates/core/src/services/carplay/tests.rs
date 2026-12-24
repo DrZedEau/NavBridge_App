@@ -1887,7 +1887,13 @@ mod session_and_streams {
     #[test]
     fn mfi4s_mutual_authentication_is_refused_by_name() {
         let calls = Rc::new(RefCell::new(Calls::default()));
-        let mut session = Session::new(FakeOutside(calls), Value::Bool(true), Vec::new());
+        let mut session = Session::new(
+            FakeOutside(calls),
+            test_car(),
+            0,
+            VideoCodec::H264,
+            Vec::new(),
+        );
         let mut asked = request("POST", "/auth-setup", vec![0; 36]);
         asked.headers.push(("X-Apple-AT".into(), "32".into()));
         let reply = session.handle(&asked);
@@ -1898,7 +1904,13 @@ mod session_and_streams {
     #[test]
     fn the_iphones_commands_are_passed_on() {
         let calls = Rc::new(RefCell::new(Calls::default()));
-        let mut session = Session::new(FakeOutside(calls.clone()), Value::Bool(true), Vec::new());
+        let mut session = Session::new(
+            FakeOutside(calls.clone()),
+            test_car(),
+            0,
+            VideoCodec::H264,
+            Vec::new(),
+        );
         // Answered as any other request, and passed on.
         let reply = session.handle(&post_command("requestUI", Vec::new()));
         assert_eq!(reply.status, OK);
@@ -1984,19 +1996,82 @@ mod session_and_streams {
         }
     }
 
-    #[test]
-    fn the_session_answers_auth_setup_info_and_setup() {
-        let car = Announcement {
+    fn test_car() -> Announcement {
+        Announcement {
             name: "NavBridge-984B".into(),
             interface: "wlan0".into(),
             device_id: "88:A2:9E:53:85:17".into(),
             public_key: "ab".repeat(32),
             pairing_id: "6F1E0C2A-0000-4000-8000-000000000000".into(),
             bluetooth: Some("88:A2:9E:53:85:18".into()),
-        };
+        }
+    }
+
+    #[test]
+    fn hevc_requires_both_the_car_and_the_iphone() {
+        let get_info = request("GET", "/info", Vec::new());
+        let modern = dict([(
+            "features",
+            vec!["hevc".into(), "viewAreas".into(), "other".into()].into(),
+        )]);
+        let legacy = dict([("features", vec!["viewAreas".into()].into())]);
+        for (codec, margin, proposal, enabled) in [
+            (VideoCodec::H264, 0, &modern, None),
+            (VideoCodec::H265, 0, &dict([]), None),
+            (
+                VideoCodec::H265,
+                0,
+                &dict([("features", "hevc".into())]),
+                None,
+            ),
+            (VideoCodec::H265, 160, &legacy, None),
+            (VideoCodec::H265, 0, &modern, Some(vec!["hevc".into()])),
+            (
+                VideoCodec::H265,
+                160,
+                &modern,
+                Some(vec!["hevc".into(), "viewAreas".into()]),
+            ),
+        ] {
+            let mut session = Session::new(
+                FakeOutside(Rc::default()),
+                test_car(),
+                margin,
+                codec,
+                vec![9; 32],
+            );
+            let initial = bplist::decode(&session.handle(&get_info).body.bytes()).unwrap();
+            assert_eq!(
+                initial.get("hevcInfo"),
+                (codec == VideoCodec::H265).then(|| dict([])).as_ref()
+            );
+            let setup = request("SETUP", "rtsp://fe80::1/4242", bplist::encode(proposal));
+            let reply = session.handle(&setup);
+            assert_eq!(reply.status, OK);
+            let answer = bplist::decode(&reply.body.bytes()).unwrap();
+            let accepted = enabled.is_some();
+            assert_eq!(
+                answer.get("enabledFeatures"),
+                enabled.map(Value::Array).as_ref()
+            );
+            let after = bplist::decode(&session.handle(&get_info).body.bytes()).unwrap();
+            assert_eq!(after.get("hevcInfo").is_some(), accepted);
+            assert_eq!(after.get("displays"), initial.get("displays"));
+        }
+    }
+
+    #[test]
+    fn the_session_answers_auth_setup_info_and_setup() {
+        let car = test_car();
         let calls = Rc::new(RefCell::new(Calls::default()));
         let shared = vec![9u8; 32];
-        let mut session = Session::new(FakeOutside(calls.clone()), info(&car, 0), shared.clone());
+        let mut session = Session::new(
+            FakeOutside(calls.clone()),
+            car,
+            0,
+            VideoCodec::H264,
+            shared.clone(),
+        );
         let setup = |body: &Value| request("SETUP", "rtsp://fe80::1/4242", bplist::encode(body));
 
         // GET /info: the car, its screen and its input devices.
@@ -2431,7 +2506,7 @@ mod input_and_connections {
     use crate::services::carplay::session::{
         KNOB_DESCRIPTOR, KNOB_UID, MEDIA_UID, TELEPHONY_DESCRIPTOR, TELEPHONY_UID, TOUCH_UID,
     };
-    use navbridge_common::{NavigationKey, PhoneAction, TouchKind};
+    use navbridge_common::{NavigationKey, PhoneAction, TouchKind, VideoCodec};
 
     #[test]
     fn the_cars_keys_turn_and_press_the_knob() {
@@ -2589,7 +2664,7 @@ mod input_and_connections {
         };
         // As Android Auto's: the 800x480 screen, of which the iPhone draws
         // in the middle 640x480, 80 columns from each side.
-        let info = bplist::decode(&bplist::encode(&info(&car, 160))).unwrap();
+        let info = bplist::decode(&bplist::encode(&info(&car, 160, VideoCodec::H264))).unwrap();
         let display = &info.get("displays").and_then(Value::array).unwrap()[0];
         let number = |value: &Value, key: &str| value.get(key).and_then(Value::integer);
         assert_eq!(
@@ -2643,7 +2718,7 @@ mod input_and_connections {
             pairing_id: "6F1E0C2A-0000-4000-8000-000000000000".into(),
             bluetooth: None,
         };
-        let info = bplist::decode(&bplist::encode(&info(&car, 0))).unwrap();
+        let info = bplist::decode(&bplist::encode(&info(&car, 0, VideoCodec::H264))).unwrap();
         assert_eq!(info.get("oemIconVisible"), Some(&Value::Bool(true)));
         assert_eq!(
             info.get("oemIconLabel").and_then(Value::text),

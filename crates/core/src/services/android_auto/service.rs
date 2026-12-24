@@ -17,6 +17,7 @@ use crate::config::{AndroidAutoConfig, AudioConfig, DecoderChoice};
 use crate::services::events;
 use crate::services::frames::FrameSize;
 use crate::services::gnss::GnssUpdate;
+use crate::services::video::VideoCodecs;
 use crate::services::wifi::HOTSPOT_IP;
 use crate::settings::Settings;
 use navbridge_common::{
@@ -99,12 +100,15 @@ impl ProjectionService {
             frame_size.set(aspect_ratio.ui_width(), UI_HEIGHT);
         }
         let video_size = frame_size.clone();
+        let codecs = Arc::new(VideoCodecs::new(
+            config.projection.decoder == DecoderChoice::Auto,
+        ));
         let screen = ProjectionScreen {
             state: state.clone(),
             events: event_tx.clone(),
             frame_path: frame_path.clone(),
             frame_size: frame_size.clone(),
-            hardware: config.projection.decoder == DecoderChoice::Auto,
+            codecs: codecs.clone(),
             input: Arc::default(),
             carplay_end: Arc::default(),
         };
@@ -120,6 +124,7 @@ impl ProjectionService {
                 audio,
                 frame_path,
                 frame_size: video_size,
+                codecs,
                 bluetooth,
                 hotspot: listener,
                 carplay_end,
@@ -164,10 +169,9 @@ impl ProjectionService {
         }
         self.settings.update(|saved| saved.dpi = Some(dpi));
     }
-    /// Wake Android Auto to renegotiate a changed codec preference.
+    /// Renegotiate the active projection on a change of preference.
     pub fn set_codec(&self, codec: CodecChoice) {
-        let previous = std::mem::replace(&mut self.state.write().unwrap().projection.codec, codec);
-        if previous != codec {
+        if self.screen.change_codec(codec) {
             let _ = self.wake.try_send(());
         }
         self.settings

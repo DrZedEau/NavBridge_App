@@ -19,10 +19,11 @@ use super::bplist;
 use super::channel::{Opener, Sealer};
 use super::keys::{hex, LongTermKey};
 use super::pairing::{ChannelKeys, PairSetup, PairVerify, Progress};
-use super::session::{self, Session, PLIST_TYPE};
+use super::session::{Session, PLIST_TYPE};
 use super::streams::Streams;
 use super::CarPlayConfig;
 use crate::services::android_auto::ProjectionScreen;
+use navbridge_common::VideoCodec;
 use tracing::{debug, info, warn};
 use zbus::blocking::Connection;
 use zbus::zvariant::OwnedObjectPath;
@@ -462,8 +463,17 @@ fn follow_encrypted(
         phone,
         context.sound.clone(),
     );
-    let info = session::info(&context.announcement, margin);
-    let mut session = Session::new(streams, info, keys.shared.clone());
+    let codec = context
+        .screen
+        .as_ref()
+        .map_or(VideoCodec::H264, ProjectionScreen::preferred_codec);
+    let mut session = Session::new(
+        streams,
+        context.announcement.clone(),
+        margin,
+        codec,
+        keys.shared,
+    );
     let mut reader = BufReader::new(Opener::new(stream, keys.read));
     loop {
         let request = match read_request(&mut reader) {

@@ -27,6 +27,7 @@ use std::fmt;
 use std::io;
 use std::time::Duration;
 
+use navbridge_common::VideoCodec;
 use tracing::info;
 
 use super::bplist::{self, dict, Value};
@@ -363,17 +364,27 @@ pub fn command(request: &Request) -> Option<Command> {
 
 pub struct Session<O> {
     outside: O,
-    /// GET /info's answer.
-    info: Value,
+    car: Announcement,
+    margin: u32,
+    /// What GET /info offers. SETUP can narrow this to H.264.
+    codec: VideoCodec,
     /// pair-verify's secret, which the session's other keys come from.
     shared: Vec<u8>,
 }
 
 impl<O: Outside> Session<O> {
-    pub fn new(outside: O, info: Value, shared: Vec<u8>) -> Self {
+    pub fn new(
+        outside: O,
+        car: Announcement,
+        margin: u32,
+        codec: VideoCodec,
+        shared: Vec<u8>,
+    ) -> Self {
         Self {
             outside,
-            info,
+            car,
+            margin,
+            codec,
             shared,
         }
     }
@@ -385,7 +396,9 @@ impl<O: Outside> Session<O> {
             "SETUP" => self.setup(&request.body),
             "TEARDOWN" => self.teardown(&request.body),
             _ if path.ends_with("/auth-setup") => self.auth_setup(request),
-            _ if path.ends_with("/info") => Reply::ok(Body::Plist(self.info.clone())),
+            _ if path.ends_with("/info") => {
+                Reply::ok(Body::Plist(info(&self.car, self.margin, self.codec)))
+            }
             _ => {
                 if let Some(command) = command(request) {
                     self.outside.command(command);
@@ -449,10 +462,30 @@ impl<O: Outside> Session<O> {
             .and_then(|port| u16::try_from(port).ok())
             .filter(|port| *port != 0);
         let timing = self.outside.timing(iphone)?;
-        Ok(dict([
-            ("eventPort", events.into()),
-            ("timingPort", timing.into()),
-        ]))
+        let mut answer = vec![("eventPort", events.into()), ("timingPort", timing.into())];
+        // HEVC is optional. Only enable it if both sides offered it. Keep
+        // the legacy response for older phones and H.264-only sessions.
+        if self.codec == VideoCodec::H265 {
+            let features = request
+                .get("features")
+                .and_then(Value::array)
+                .unwrap_or_default();
+            let offered = |name| features.iter().any(|f| f.text() == Some(name));
+            if offered("hevc") {
+                let mut enabled = vec!["hevc".into()];
+                // Preserve the advertised 4:3 view when acknowledging features.
+                if self.margin > 0 && offered("viewAreas") {
+                    enabled.push("viewAreas".into());
+                }
+                answer.push(("enabledFeatures", enabled.into()));
+                info!("CarPlay: HEVC enabled, the iPhone can still send H.264");
+            } else {
+                // The iPhone may read /info again after SETUP.
+                self.codec = VideoCodec::H264;
+                info!("CarPlay: the iPhone did not offer HEVC, using H.264");
+            }
+        }
+        Ok(dict(answer))
     }
 
     /// SETUP with streams: each the car takes, with its ports.
@@ -583,7 +616,7 @@ pub fn auth_setup<R: Registers>(
 /// ask of the screen and audio (modes). The iPhone leaves `margin` columns of its
 /// screen black, half on each side, as Android Auto's margins: 160 on a 4:3
 /// panel, so that it draws in the middle 640x480.
-pub fn info(car: &Announcement, margin: u32) -> Value {
+pub fn info(car: &Announcement, margin: u32, codec: VideoCodec) -> Value {
     let mut entries = vec![
         ("sourceVersion", SOURCE_VERSION.into()),
         ("features", FEATURE_BITS.into()),
@@ -624,6 +657,10 @@ pub fn info(car: &Announcement, margin: u32) -> Value {
             .into(),
         ),
     ];
+    // The top-level dictionary advertises HEVC in addition to baseline AVC.
+    if codec == VideoCodec::H265 {
+        entries.push(("hevcInfo", dict([])));
+    }
     if let Some(bluetooth) = &car.bluetooth {
         entries.push(("bluetoothIDs", vec![bluetooth.as_str().into()].into()));
     }

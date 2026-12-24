@@ -171,9 +171,9 @@ impl Accessory {
     /// the next receiver on.
     pub fn show_on(self: &Arc<Self>, screen: ProjectionScreen) {
         // The screen keeps one callback across wireless off/on cycles.
-        // Look up the current receiver each time Android Auto takes over.
+        // Look up the current receiver for handovers and codec changes.
         let accessory = Arc::downgrade(self);
-        screen.when_taken_from_carplay(move || {
+        screen.on_carplay_end_request(move || {
             if let Some(accessory) = accessory.upgrade() {
                 if let Some(receiver) = &accessory.wireless.lock().unwrap().receiver {
                     receiver.end_sessions();

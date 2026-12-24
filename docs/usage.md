@@ -189,7 +189,7 @@ saved at once.
 | Audio | Mic | The microphone's level, in steps of 10% |
 | Audio | Calls | The caller's volume, from 0 to +10 dB, in steps of 1 dB |
 | Video | DPI | Android Auto text and icon size, 140 or 160. Changing DPI restarts an active USB or wireless Android Auto session immediately. CarPlay stays connected and keeps its scale. |
-| Video | Codec | H264, H265 or AUTO. Changing the codec restarts an active USB or wireless Android Auto session immediately. CarPlay stays connected. |
+| Video | Codec | H264, H265 or AUTO. Changing the preference immediately restarts active CarPlay or USB/wireless Android Auto. AUTO prefers hardware H.264, then hardware H.265, then software H.264. The phone can always use H.264. |
 | Video | Display | **16:9** or **4:3**, the screen's shape, at once: the phone's screen starts again in it |
 | GNSS | Fix, Sats, Lat, Lon | Whether the receiver has a fix (3D, 2D, No fix, No receiver…), satellites used/seen, and the position |
 | System | Pi, CPU, Temp, RAM | The Pi's model, CPU use, temperature and memory |

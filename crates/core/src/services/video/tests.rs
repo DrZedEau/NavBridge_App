@@ -438,41 +438,43 @@ fn a_drm_hwaccel_that_does_not_start_leaves_software_decoding() {
 }
 
 #[test]
+fn missing_hevc_decoder_falls_back_even_if_hardware_was_detected() {
+    let codecs = VideoCodecs {
+        found: OnceLock::from(vec![VideoCodec::H265]),
+        hevc: OnceLock::from(false),
+        ..VideoCodecs::default()
+    };
+    for choice in [CodecChoice::Auto, CodecChoice::H265, CodecChoice::H264] {
+        assert_eq!(codecs.preferred(choice), VideoCodec::H264);
+    }
+}
+
+#[test]
 fn auto_picks_a_codec_whose_hardware_decoder_opens() {
     ffmpeg::init().unwrap();
-    let pipeline = |candidates: Vec<(VideoCodec, Hardware)>| {
-        let (tx, _) = mpsc::sync_channel(1);
-        VideoPipeline {
-            tx: Some(tx),
-            worker: None,
-            counters: VideoCounters::default(),
-            wait_for_keyframe: Arc::new(AtomicBool::new(false)),
-            frame_path: PathBuf::new(),
-            generation: Arc::new(Mutex::new(0)),
-            decoder: DecoderInfo::default(),
-            codec: Cell::new(VideoCodec::H264),
-            hardware: HardwareCodecs {
-                candidates,
-                found: OnceCell::new(),
-            },
-        }
+    let codecs = |candidates| VideoCodecs {
+        candidates,
+        ..VideoCodecs::default()
     };
     // FFmpeg's software decoders stand in for hardware ones that open.
     let (h264, hevc) = (Hardware::Decoder("h264"), Hardware::Decoder("hevc"));
     let missing = Hardware::Decoder("no_such_decoder");
     // A Pi 4: H.264 first, as every phone sends it.
-    let both = pipeline(vec![(VideoCodec::H264, h264), (VideoCodec::H265, hevc)]);
-    assert_eq!(both.hardware_codec(), Some(VideoCodec::H264));
+    let both = codecs(vec![(VideoCodec::H264, h264), (VideoCodec::H265, hevc)]);
+    assert_eq!(both.preferred(CodecChoice::Auto), VideoCodec::H264);
     // A Pi 5: no H.264 decoder, so H.265.
-    let pi5 = pipeline(vec![(VideoCodec::H264, missing), (VideoCodec::H265, hevc)]);
-    assert_eq!(pi5.hardware_codec(), Some(VideoCodec::H265));
+    let pi5 = codecs(vec![(VideoCodec::H264, missing), (VideoCodec::H265, hevc)]);
+    assert_eq!(pi5.preferred(CodecChoice::Auto), VideoCodec::H265);
+    assert_eq!(pi5.preferred(CodecChoice::H264), VideoCodec::H264);
     // Once H.265's fails while decoding, none: Auto asks for H.264.
-    pi5.decoder.software_only(VideoCodec::H265);
-    assert_eq!(pi5.hardware_codec(), None);
+    pi5.software_only.lock().unwrap().push(VideoCodec::H265);
+    assert_eq!(pi5.preferred(CodecChoice::Auto), VideoCodec::H264);
     // `decoder = "software"`, or a board without any.
-    assert_eq!(pipeline(Vec::new()).hardware_codec(), None);
+    let software = VideoCodecs::new(false);
+    assert_eq!(software.preferred(CodecChoice::Auto), VideoCodec::H264);
+    assert_eq!(software.preferred(CodecChoice::H265), VideoCodec::H265);
     assert_eq!(
-        pipeline(vec![(VideoCodec::H264, missing)]).hardware_codec(),
+        codecs(vec![(VideoCodec::H264, missing)]).hardware_codec(),
         None
     );
 }
@@ -493,7 +495,6 @@ fn a_new_decoder_asks_the_phone_for_a_keyframe() {
         generation: Arc::new(Mutex::new(0)),
         decoder: decoder.clone(),
         codec: Cell::new(VideoCodec::H264),
-        hardware: HardwareCodecs::default(),
     };
     decoder.keyframe_wanted.store(true, Ordering::Relaxed);
     let picture = [0, 0, 0, 1, 0x41];
@@ -575,7 +576,6 @@ fn a_full_queue_asks_once_for_a_keyframe_then_waits_for_one() {
         generation: Arc::new(Mutex::new(0)),
         decoder: DecoderInfo::default(),
         codec: Cell::new(VideoCodec::H264),
-        hardware: HardwareCodecs::default(),
     };
     let (keyframe, frame): (&[u8], &[u8]) = (&[0, 0, 0, 1, 0x65], &[0, 0, 0, 1, 0x41]);
     assert_eq!(pipeline.push(frame), PushResult::Accepted);
@@ -596,7 +596,8 @@ fn the_logged_counters_see_every_frame() {
         std::process::id()
     ));
     // Software, as this test expects each frame before the next unit.
-    let pipeline = VideoPipeline::start(&path, false, FrameSize::default()).unwrap();
+    let pipeline =
+        VideoPipeline::start(&path, &VideoCodecs::default(), FrameSize::default()).unwrap();
     let counters = pipeline.counters.clone();
     // One unit at a time, so the shallow queue never overflows.
     for (index, unit) in access_units().into_iter().enumerate() {
@@ -619,7 +620,8 @@ fn the_logged_counters_see_every_frame() {
 fn the_decoder_follows_the_codec_the_phone_chose() {
     let path =
         std::env::temp_dir().join(format!("navbridge-codec-test-{}.rgba", std::process::id()));
-    let pipeline = VideoPipeline::start(&path, false, FrameSize::default()).unwrap();
+    let pipeline =
+        VideoPipeline::start(&path, &VideoCodecs::default(), FrameSize::default()).unwrap();
     let counters = pipeline.counters.clone();
     assert!(pipeline.decoder().ends_with(" h264 (software)"));
     pipeline.decoder_changed();
@@ -670,7 +672,6 @@ fn a_decoder_thread_that_gave_up_is_reported() {
         generation: Arc::new(Mutex::new(0)),
         decoder: DecoderInfo::default(),
         codec: Cell::new(VideoCodec::H264),
-        hardware: HardwareCodecs::default(),
     };
     assert!(pipeline.stopped());
     assert_eq!(pipeline.push(&[0, 0, 0, 1, 0x65]), PushResult::Stopped);
@@ -692,7 +693,6 @@ fn reset_invalidates_full_queue_and_in_flight_decoder() {
         generation: generation.clone(),
         decoder: DecoderInfo::default(),
         codec: Cell::new(VideoCodec::H264),
-        hardware: HardwareCodecs::default(),
     };
     assert_eq!(pipeline.push(&[0, 0, 0, 1, 0x65]), PushResult::Accepted);
     fs::write(&path, b"old frame").unwrap();

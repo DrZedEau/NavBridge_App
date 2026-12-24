@@ -14,11 +14,11 @@ use super::service::CarBluetooth;
 use super::transport::Transport;
 use super::turns::{AndroidPhone, Arrival};
 use super::{session, usb, Command, EventSender, Inbox, State};
-use crate::config::{AndroidAutoConfig, AudioConfig, DecoderChoice};
+use crate::config::{AndroidAutoConfig, AudioConfig};
 use crate::services::audio::AudioPipeline;
 use crate::services::frames::FrameSize;
-use crate::services::video::{PushResult, VideoPipeline};
-use navbridge_common::{ProjectionEvent, ProjectionPhase, VideoCodec};
+use crate::services::video::{PushResult, VideoCodecs, VideoPipeline};
+use navbridge_common::{ProjectionEvent, ProjectionPhase};
 use tracing::{info, warn};
 
 /// Upper bound on the session thread's sleep, so pings and timeouts stay on time.
@@ -32,6 +32,7 @@ pub(super) struct Setup {
     pub(super) audio: AudioConfig,
     pub(super) frame_path: PathBuf,
     pub(super) frame_size: FrameSize,
+    pub(super) codecs: Arc<VideoCodecs>,
     pub(super) bluetooth: CarBluetooth,
     pub(super) hotspot: Arc<WirelessListener>,
     /// Ends CarPlay's sessions, for a phone that takes the projection.
@@ -112,6 +113,7 @@ pub(super) fn runner(
         audio,
         frame_path,
         frame_size,
+        codecs,
         bluetooth,
         hotspot,
         carplay_end,
@@ -127,11 +129,7 @@ pub(super) fn runner(
         );
         thread::sleep(Duration::from_secs(1));
     }
-    let video = VideoPipeline::start(
-        frame_path,
-        config.projection.decoder == DecoderChoice::Auto,
-        frame_size.clone(),
-    )?;
+    let video = VideoPipeline::start(frame_path, &codecs, frame_size.clone())?;
     video.decoder_changed();
     state.write().unwrap().projection.decoder = video.decoder();
     let audio = AudioPipeline::start(&audio, inbox.wake.clone())
@@ -252,30 +250,7 @@ pub(super) fn runner(
                 s.projection.codec,
             )
         };
-        // Auto: the codec this board decodes in hardware, else H.264.
-        let codec = choice.codec(|| {
-            let hardware = video.hardware_codec();
-            match hardware {
-                Some(codec) => {
-                    info!(
-                        ?codec,
-                        "Auto asks the phone for the codec this board decodes in hardware"
-                    )
-                }
-                None => info!("Auto asks the phone for H.264: no hardware video decoder"),
-            }
-            hardware
-        });
-        // Without FFmpeg's H.265 decoder, the phone is asked for H.264.
-        let codec = if video.decodes(codec) {
-            codec
-        } else {
-            warn!(
-                ?codec,
-                "FFmpeg cannot decode this codec; asking the phone for H.264"
-            );
-            VideoCodec::H264
-        };
+        let codec = codecs.preferred(choice);
         let result = (|| -> Result<(), String> {
             let config = {
                 let mut config = config.clone();

@@ -16,8 +16,8 @@
    draws at 640x480. Android Auto negotiates DPI (default 160), margins and
    video codec during setup. Changing any of these preferences restarts the
    active USB or wireless session. CarPlay uses the same margins and reports
-   an 800x480 display measuring 141 by 85 mm. Android Auto DPI and codec
-   choices leave CarPlay alone.
+   an 800x480 display measuring 141 by 85 mm. Changing the codec restarts
+   CarPlay through the existing receiver. DPI applies only to Android Auto.
 6. Video is H.264, or H.265 when chosen, decoded with FFmpeg: H.264 on the
    board's hardware decoder where there is one (Pi 4 / CM4), in software
    otherwise (Pi 5 / CM5); H.265 on the HEVC hardware of the Pi 4 and 5, in
@@ -504,9 +504,17 @@ session ends before the screen shows. After auth-setup come GET /info,
 SETUP's event channel and timing, then SETUP's streams (`carplay::streams`),
 each with a key from pair-verify's secret and its stream connection
 identifier. The car answers the event
-channel's requests and sends its own there (forceKeyFrame). The main screen's
-H.264 (an avcC record, then frames whose NAL units are length-prefixed) becomes
-Annex B's and goes to a `VideoPipeline` of its own, which publishes into the
+channel's requests and sends its own there (forceKeyFrame).
+
+Android Auto and CarPlay share the decoder probe and codec preference.
+When the board can decode the selected H.265, the receiver adds an empty
+top-level `hevcInfo` dictionary to GET /info. If the iPhone proposes `hevc`
+in the initial SETUP's `features`, the receiver acknowledges it in
+`enabledFeatures`. Otherwise the receiver drops `hevcInfo` from later replies.
+The screen's actual configuration record determines the decoder, either
+`avcC` for H.264 or `hvcC` for HEVC. This allows H.264 even after HEVC
+negotiation. The receiver converts length-prefixed NAL units to Annex B
+and sends them to a `VideoPipeline` of its own, which publishes into the
 projection's view: `android_auto::ProjectionScreen` lends the view and its
 state, so the UI sees a phone that connects, streams and leaves, while no
 Android phone has it. While it is lent, the UI's keys, touches and home key go

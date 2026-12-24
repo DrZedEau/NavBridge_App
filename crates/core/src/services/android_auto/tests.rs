@@ -79,16 +79,13 @@ fn wireless_off_releases_the_port_and_retires_only_the_old_wifi_session() {
     assert_eq!(&received, b"ok");
 }
 
-#[test]
-fn the_view_is_lent_to_one_phone_at_a_time() {
+fn test_screen() -> (super::ProjectionScreen, super::EventReceiver) {
     use std::sync::{Arc, RwLock};
 
-    use super::{LentInput, ProjectionScreen, State};
+    use super::{ProjectionScreen, State};
     use crate::services::events;
     use crate::services::frames::FrameSize;
-    use navbridge_common::{
-        NavigationKey, ProjectionEvent, ProjectionPhase, ProjectionSnapshot, TouchKind,
-    };
+    use navbridge_common::ProjectionSnapshot;
 
     let state = Arc::new(RwLock::new(State {
         projection: ProjectionSnapshot {
@@ -111,10 +108,44 @@ fn the_view_is_lent_to_one_phone_at_a_time() {
         frame_path: std::env::temp_dir()
             .join(format!("navbridge-lent-test-{}.rgba", std::process::id())),
         frame_size: FrameSize::default(),
-        hardware: false,
+        codecs: Arc::default(),
         input: Arc::default(),
         carplay_end: Arc::default(),
     };
+    (screen, received)
+}
+
+#[test]
+fn only_a_new_codec_preference_restarts_active_carplay() {
+    use navbridge_common::{CodecChoice, VideoCodec};
+    let (screen, _events) = test_screen();
+    let (end, ended) = std::sync::mpsc::channel();
+    screen.on_carplay_end_request(move || end.send(()).unwrap());
+    assert!(screen.change_codec(CodecChoice::H264));
+    assert!(ended.try_recv().is_err());
+    let turn = screen.carplay_turn("iPhone");
+    assert_eq!(screen.preferred_codec(), VideoCodec::H264);
+    // Auto resolves to H.264 here, but the menu preference changed.
+    assert!(screen.change_codec(CodecChoice::Auto));
+    ended.try_recv().unwrap();
+    drop(turn);
+    let _next = screen.carplay_turn("iPhone");
+    assert_eq!(screen.preferred_codec(), VideoCodec::H264);
+    assert!(!screen.change_codec(CodecChoice::Auto));
+    assert!(ended.try_recv().is_err());
+    assert!(screen.change_codec(CodecChoice::H265));
+    ended.try_recv().unwrap();
+    assert_eq!(screen.preferred_codec(), VideoCodec::H265);
+    assert!(!screen.change_codec(CodecChoice::H265));
+    assert!(ended.try_recv().is_err());
+}
+
+#[test]
+fn the_view_is_lent_to_one_phone_at_a_time() {
+    use super::LentInput;
+    use navbridge_common::{NavigationKey, ProjectionEvent, ProjectionPhase, TouchKind};
+    let (screen, received) = test_screen();
+    let state = screen.state.clone();
     // Not lent: the input is Android Auto's.
     assert!(!screen.give(LentInput::Key(NavigationKey::Select, true)));
     let mut lent = screen.lend("iPhone", "CarPlay").unwrap();
