@@ -28,6 +28,6 @@ wireless_android_auto = true
 call_volume_db = 0 # -12..18
 
 # Optional overrides for core.toml's projection settings and frontend.toml's width.
-# ui_size = "normal" # the phone's interface in Android Auto: or "small", or "large"
+# ui_size = "normal" # the phone's interface, or "small"
 # video_codec = "auto" # or "h264", or "h265"
 # aspect_ratio = "4:3"

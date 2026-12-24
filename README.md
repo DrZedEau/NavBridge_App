@@ -191,14 +191,22 @@ created earlier moves to a changed interface or channel at its next start,
 keeping its name and password; the core logs `the hotspot follows core.toml`.
 
 `[projection]` sets `codec` and `decoder` for both Android Auto and CarPlay.
-`dpi` and `left_hand_drive` apply to Android Auto. Older versions of
+`left_hand_drive` applies to Android Auto. Older versions of
 core.toml have these keys in `[android_auto]`,
 where they are still read, and the core logs that they now go in
 `[projection]`; a key set in both takes `[projection]`'s.
 
-`dpi` sets how large Android Auto draws its interface; the video stays 800x480.
+`dpi` sets how large the phone draws its interface; the video stays 800x480.
 `ui_size` in settings.toml, which **Video → UI size** in the menu sets,
-overrides it: `"small"` asks for 140 DPI, `"normal"` 160 and `"large"` 180. A
+overrides it:
+
+| `ui_size` | Android Auto | The size CarPlay's screen is said to have |
+| --- | --- | --- |
+| `"small"` | 140 DPI | 172 x 103 mm |
+| `"normal"` | 160 DPI | 151 x 91 mm |
+
+CarPlay takes no DPI: it draws its interface smaller on a larger screen. The
+core logs `CarPlay: the screen's size, by the UI size` when the iPhone asks. A
 settings.toml from before `ui_size` has `dpi` instead, still read until a size
 is chosen.
 
@@ -235,7 +243,7 @@ every 5 seconds, start with `NAVBRIDGE_FRAME_STATS=1 ./scripts/run_kms.sh`.
 
 Restart after editing projection settings in core.toml. Changing **Video → Codec**
 in the menu immediately restarts the active CarPlay or Android Auto session
-to renegotiate video. Changing **Video → UI size** only restarts Android Auto.
+to renegotiate video, and so does changing **Video → UI size**.
 NavBridge saves both preferences for future connections.
 
 Audio defaults use the stable
@@ -614,7 +622,7 @@ the board sends `value=Next`, and the core picks the next of its own choices:
 | --- | --- |
 | SETTINGS | `REVERSE` (`reverse_view`), `BODY_TYPE` (`car_model`), `AUTO_SWITCH`, `GNSS_RATE` (`gnss_rate_hz`: 1, 2, 5 or 10 Hz) |
 | AUDIO | `SPEAKERS` and `MIC` (`volume`, `microphone`), `CALLS` (`call_volume_db`) |
-| VIDEO | `UI_SIZE` (`ui_size`: `Small`, `Normal` or `Large`; as `DPI` with a firmware from before it), `CODEC` (`H264`, `H265` or `AUTO`), `FORMAT` (`aspect_ratio`) |
+| VIDEO | `UI_SIZE` (`ui_size`: `Small` or `Normal`; as `DPI` with a firmware from before it), `CODEC` (`H264`, `H265` or `AUTO`), `FORMAT` (`aspect_ratio`) |
 | GNSS | `FIX`, `SATS`, `LAT`, `LON` |
 | SYSTEM | `MODEL`, `CPU`, `TEMP`, `RAM` |
 | PHONES | `PAIRING` (seconds left, `On` opens pairing, `Off` closes it), `PHONE1` to `PHONE4` (paired phones, `Disconnect`, or `Forget` to unpair) |

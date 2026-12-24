@@ -809,15 +809,15 @@ fn a_firmware_from_before_ui_size_gets_it_as_dpi() {
             value: "Next".into()
         }]
     );
-    ibus.menu_value("UI_SIZE", "Large");
-    assert_eq!(sent_to_board(&mut board, 1), ["MENU VALUE DPI Large"]);
+    ibus.menu_value("UI_SIZE", "Small");
+    assert_eq!(sent_to_board(&mut board, 1), ["MENU VALUE DPI Small"]);
     // The old one refused too: the next value tries the new one again.
     board
         .write_all(b"ERR MENU range\nEVT IGN state=acc\n")
         .unwrap();
     wait_for(&ibus, |v| v.ignition == Some(Ignition::Accessory));
-    ibus.menu_value("UI_SIZE", "Large");
-    assert_eq!(sent_to_board(&mut board, 1), ["MENU VALUE UI_SIZE Large"]);
+    ibus.menu_value("UI_SIZE", "Small");
+    assert_eq!(sent_to_board(&mut board, 1), ["MENU VALUE UI_SIZE Small"]);
 }
 
 #[test]

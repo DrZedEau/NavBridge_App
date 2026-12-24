@@ -37,7 +37,7 @@ enum Choice {
     Volume(u8),
     Microphone(u8),
     CallVolume(i8),
-    /// How large the phone draws its interface: Android Auto starts again in
+    /// How large the phone draws its interface: its session starts again in
     /// it.
     UiSize(UiSize),
     VideoCodec(CodecChoice),
@@ -522,8 +522,8 @@ mod tests {
         assert_eq!(choice("CALLS", "+3 dB"), Some(Choice::CallVolume(3)));
         assert_eq!(choice("CALLS", "0 dB"), Some(Choice::CallVolume(0)));
         assert_eq!(
-            choice("UI_SIZE", "Large"),
-            Some(Choice::UiSize(UiSize::Large))
+            choice("UI_SIZE", "Small"),
+            Some(Choice::UiSize(UiSize::Small))
         );
         assert_eq!(
             choice("CODEC", "H265"),
@@ -684,11 +684,10 @@ mod tests {
         // A rate of the receiver's own that the menu does not list.
         assert_eq!(next("GNSS_RATE", "4Hz"), "1Hz");
         assert_eq!(next("UI_SIZE", &ui_size(140)), "Normal");
-        assert_eq!(next("UI_SIZE", &ui_size(160)), "Large");
-        assert_eq!(next("UI_SIZE", &ui_size(180)), "Small");
+        assert_eq!(next("UI_SIZE", &ui_size(160)), "Small");
         // A DPI of core.toml's that no size has.
-        assert_eq!(ui_size(120), "120");
-        assert_eq!(next("UI_SIZE", "120"), "Small");
+        assert_eq!(ui_size(180), "180");
+        assert_eq!(next("UI_SIZE", "180"), "Small");
         assert_eq!(next("CODEC", "H264"), "H265");
         assert_eq!(next("CODEC", "H265"), "AUTO");
         assert_eq!(next("CODEC", "AUTO"), "H264");

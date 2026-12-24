@@ -189,13 +189,12 @@ mod tests {
             ("", 200),
             ("ui_size = \"small\"", 140),
             ("ui_size = \"normal\"", 160),
-            ("ui_size = \"large\"", 180),
             // A file from before ui_size, whatever its DPI.
             ("dpi = 140", 140),
             ("dpi = 120", 120),
             ("dpi = 0", 200),
             ("dpi = 1001", 200),
-            ("dpi = 120\nui_size = \"large\"", 180),
+            ("dpi = 120\nui_size = \"small\"", 140),
         ] {
             let saved: Saved = toml::from_str(file).unwrap();
             assert_eq!(saved.effective_dpi(200), expected, "{file}");
@@ -230,7 +229,7 @@ mod tests {
         let settings = Settings::new(&path);
         assert_eq!(settings.saved(), Saved::default());
         settings.update(|saved| saved.wireless_android_auto = true);
-        settings.update(|saved| saved.ui_size = Some(UiSize::Large));
+        settings.update(|saved| saved.ui_size = Some(UiSize::Small));
         settings.update(|saved| saved.video_codec = Some(CodecChoice::Auto));
         settings.update(|saved| saved.volume = Some(70));
         settings.update(|saved| saved.theme = Theme::Blue);
@@ -245,7 +244,7 @@ mod tests {
             settings.saved(),
             Saved {
                 wireless_android_auto: true,
-                ui_size: Some(UiSize::Large),
+                ui_size: Some(UiSize::Small),
                 dpi: None,
                 video_codec: Some(CodecChoice::Auto),
                 volume: Some(70),
@@ -266,7 +265,7 @@ mod tests {
         assert!(file.contains("theme = \"blue\""));
         assert!(file.contains("reverse_view = \"pdc\""));
         assert!(file.contains("car_model = \"e39\""));
-        assert!(file.contains("ui_size = \"large\""));
+        assert!(file.contains("ui_size = \"small\""));
         assert!(file.contains("video_codec = \"auto\""));
         assert!(file.contains("aspect_ratio = \"4:3\""));
         assert!(file.contains("gnss_rate_hz = 5"));

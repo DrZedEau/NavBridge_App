@@ -188,7 +188,7 @@ saved at once.
 | Audio | Speakers | NavBridge's volume, in steps of 10% |
 | Audio | Mic | The microphone's level, in steps of 10% |
 | Audio | Calls | The caller's volume, from 0 to +10 dB, in steps of 1 dB |
-| Video | UI size | How large Android Auto draws its text and icons: **Small** (more fits), **Normal** or **Large**. A change restarts an active USB or wireless Android Auto session immediately. CarPlay stays connected and keeps its scale. Older board firmware names this row DPI |
+| Video | UI size | How large the phone draws its text and icons: **Normal** or **Small** (more fits), in Android Auto and CarPlay. A change restarts the active session immediately. Older board firmware names this row DPI |
 | Video | Codec | H264, H265 or AUTO. Changing the preference immediately restarts active CarPlay or USB/wireless Android Auto. AUTO prefers hardware H.264, then hardware H.265, then software H.264. The phone can always use H.264. |
 | Video | Display | **16:9** or **4:3**, the screen's shape, at once: the phone's screen starts again in it |
 | GNSS | Fix, Sats, Lat, Lon | Whether the receiver has a fix (3D, 2D, No fix, No receiver…), satellites used/seen, and the position |

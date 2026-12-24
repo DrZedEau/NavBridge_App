@@ -27,7 +27,7 @@ use std::fmt;
 use std::io;
 use std::time::Duration;
 
-use navbridge_common::VideoCodec;
+use navbridge_common::{VideoCodec, MEDIA_DPI, MEDIA_HEIGHT, MEDIA_WIDTH};
 use tracing::info;
 
 use super::bplist::{self, dict, Value};
@@ -54,11 +54,16 @@ pub const AUTH_VERSION: u8 = 0x01;
 /// auth-setup's X-Apple-AT for MFi4's mutual authentication.
 const MUTUAL_AUTHENTICATION: &str = "32";
 
-/// The screen CarPlay draws: Android Auto's size, on the car's 6.5-inch
-/// display.
+/// The screen CarPlay draws: Android Auto's size, whatever the UI size.
 pub const SCREEN_PIXELS: (u16, u16) = (800, 480);
-/// Its size in millimetres.
-const SCREEN_MILLIMETRES: (i32, i32) = (141, 85);
+/// The points iOS 26 best fits on the car's screen: 2.655 a millimetre, as
+/// others found in its CarKit (CROptimalPointsPerMM). It draws a screen of
+/// these pixels at 2 a point.
+const POINTS_PER_METRE: u32 = 2655;
+const PIXELS_PER_POINT: u32 = 2;
+/// The widths the screen can be said to have, in millimetres: iPhones showed
+/// nothing on some wider than 400, as OpenAutoLink found.
+const WIDTH_MILLIMETRES: std::ops::RangeInclusive<u32> = 100..=400;
 /// As Android Auto is asked for.
 const SCREEN_FPS: i32 = 60;
 /// The screen's identifier, which the input devices name.
@@ -362,10 +367,35 @@ pub fn command(request: &Request) -> Option<Command> {
     }
 }
 
+/// The display as it stays throughout a CarPlay session.
+#[derive(Clone, Copy)]
+pub struct Display {
+    /// The columns the iPhone leaves black, half on each side.
+    pub margin: u32,
+    /// The UI size, as Android Auto's DPI on the same pixels.
+    pub dpi: u32,
+}
+
+impl Display {
+    /// The size to give the iPhone, which takes no DPI: on a larger screen it
+    /// draws its interface smaller. At MEDIA_DPI it is the one iOS best fits
+    /// with 2 pixels a point, and the others follow, so that CarPlay changes as
+    /// Android Auto does. It is the whole screen's, whatever the margin, and
+    /// in its shape: iOS stretches the picture of any other.
+    pub fn millimetres(self) -> (u32, u32) {
+        let dpi = if self.dpi == 0 { MEDIA_DPI } else { self.dpi };
+        let millipoints = MEDIA_WIDTH * MEDIA_DPI * 1000 / (PIXELS_PER_POINT * dpi);
+        let width = ((millipoints + POINTS_PER_METRE / 2) / POINTS_PER_METRE)
+            .clamp(*WIDTH_MILLIMETRES.start(), *WIDTH_MILLIMETRES.end());
+        let height = (width * MEDIA_HEIGHT + MEDIA_WIDTH / 2) / MEDIA_WIDTH;
+        (width, height)
+    }
+}
+
 pub struct Session<O> {
     outside: O,
     car: Announcement,
-    margin: u32,
+    display: Display,
     /// What GET /info offers. SETUP can narrow this to H.264.
     codec: VideoCodec,
     /// pair-verify's secret, which the session's other keys come from.
@@ -376,14 +406,14 @@ impl<O: Outside> Session<O> {
     pub fn new(
         outside: O,
         car: Announcement,
-        margin: u32,
+        display: Display,
         codec: VideoCodec,
         shared: Vec<u8>,
     ) -> Self {
         Self {
             outside,
             car,
-            margin,
+            display,
             codec,
             shared,
         }
@@ -397,7 +427,7 @@ impl<O: Outside> Session<O> {
             "TEARDOWN" => self.teardown(&request.body),
             _ if path.ends_with("/auth-setup") => self.auth_setup(request),
             _ if path.ends_with("/info") => {
-                Reply::ok(Body::Plist(info(&self.car, self.margin, self.codec)))
+                Reply::ok(Body::Plist(info(&self.car, self.display, self.codec)))
             }
             _ => {
                 if let Some(command) = command(request) {
@@ -474,7 +504,7 @@ impl<O: Outside> Session<O> {
             if offered("hevc") {
                 let mut enabled = vec!["hevc".into()];
                 // Preserve the advertised 4:3 view when acknowledging features.
-                if self.margin > 0 && offered("viewAreas") {
+                if self.display.margin > 0 && offered("viewAreas") {
                     enabled.push("viewAreas".into());
                 }
                 answer.push(("enabledFeatures", enabled.into()));
@@ -613,10 +643,10 @@ pub fn auth_setup<R: Registers>(
 
 /// GET /info's answer for `car`, with LIVI's keys: the car and its tile,
 /// its screen and input devices, the audio it takes, and what CarPlay may
-/// ask of the screen and audio (modes). The iPhone leaves `margin` columns of its
+/// ask of the screen and audio (modes). The iPhone leaves `display.margin` columns of its
 /// screen black, half on each side, as Android Auto's margins: 160 on a 4:3
 /// panel, so that it draws in the middle 640x480.
-pub fn info(car: &Announcement, margin: u32, codec: VideoCodec) -> Value {
+pub fn info(car: &Announcement, display: Display, codec: VideoCodec) -> Value {
     let mut entries = vec![
         ("sourceVersion", SOURCE_VERSION.into()),
         ("features", FEATURE_BITS.into()),
@@ -637,7 +667,7 @@ pub fn info(car: &Announcement, margin: u32, codec: VideoCodec) -> Value {
             "extendedFeatures",
             vec!["vocoderInfo".into(), "enhancedRequestCarUI".into()].into(),
         ),
-        ("displays", vec![screen(margin)].into()),
+        ("displays", vec![screen(display)].into()),
         (
             "hidDevices",
             vec![
@@ -781,9 +811,14 @@ fn audio_formats() -> Value {
 /// The screen; with a `margin`, the view area the iPhone draws in: the
 /// middle of the screen, between the margin's halves, as LIVI describes a
 /// view area.
-fn screen(margin: u32) -> Value {
+fn screen(display: Display) -> Value {
+    let Display { margin, dpi } = display;
     let (width, height) = SCREEN_PIXELS;
-    let (width_mm, height_mm) = SCREEN_MILLIMETRES;
+    let (width_mm, height_mm) = display.millimetres();
+    info!(
+        dpi,
+        width_mm, height_mm, "CarPlay: the screen's size, by the UI size"
+    );
     let mut entries = vec![
         ("uuid", SCREEN_UUID.into()),
         ("type", MAIN_SCREEN.into()),

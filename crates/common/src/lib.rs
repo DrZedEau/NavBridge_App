@@ -167,33 +167,32 @@ impl Default for ProjectionSnapshot {
 }
 
 /// How large the phone draws its interface, as settings.toml's ui_size or the
-/// CD changer menu chooses it. The video stays 800x480.
+/// CD changer menu chooses it, for Android Auto and CarPlay. The video stays
+/// 800x480.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UiSize {
     Small,
     Normal,
-    Large,
 }
 
 impl UiSize {
     /// The CD changer menu's order.
-    pub const ALL: [UiSize; 3] = [UiSize::Small, UiSize::Normal, UiSize::Large];
+    pub const ALL: [UiSize; 2] = [UiSize::Small, UiSize::Normal];
 
     pub fn name(self) -> &'static str {
         match self {
             UiSize::Small => "Small",
             UiSize::Normal => "Normal",
-            UiSize::Large => "Large",
         }
     }
 
-    /// The DPI Android Auto is asked for: an eighth less or more than Normal.
+    /// The DPI Android Auto is asked for: an eighth less than Normal for Small.
+    /// CarPlay gets a screen size in millimetres from it.
     pub fn dpi(self) -> u32 {
         match self {
             UiSize::Small => 140,
             UiSize::Normal => MEDIA_DPI,
-            UiSize::Large => 180,
         }
     }
 

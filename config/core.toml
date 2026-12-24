@@ -5,8 +5,9 @@ snapshot_interval_ms = 500
 # core.toml from before has these keys in [android_auto], where they are still
 # read; a key set here too wins.
 [projection]
-# Android Auto display density, as an exact DPI: 160 is the menu's Normal. A
-# ui_size in settings.toml overrides it.
+# How large the phone draws its interface, as an exact DPI: 160 is the menu's
+# Normal. CarPlay gets a screen size in millimetres from it. A ui_size in
+# settings.toml overrides it.
 dpi = 160
 # Android Auto and CarPlay share this preference. "auto" prefers hardware
 # H.264 (Pi 4 / CM4), then hardware HEVC (Pi 5 / CM5), then software H.264.

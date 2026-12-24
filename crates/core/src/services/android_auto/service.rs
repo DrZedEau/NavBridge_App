@@ -164,9 +164,7 @@ impl ProjectionService {
     /// latest setting survives a full command queue and is also used on the
     /// next connection.
     pub fn set_ui_size(&self, size: UiSize) {
-        let dpi = size.dpi();
-        let previous = std::mem::replace(&mut self.state.write().unwrap().projection.dpi, dpi);
-        if previous != dpi {
+        if self.screen.change_dpi(size.dpi()) {
             let _ = self.wake.try_send(());
         }
         self.settings.update(|saved| {
