@@ -168,6 +168,10 @@ impl Restart {
     }
 }
 
+/// Give the iPhone time to tear down its old display before asking it to
+/// negotiate the new settings. Keep servicing iAP2 throughout the pause.
+const DISPLAY_SETTLE: Duration = Duration::from_secs(2);
+
 /// Allow time for the Wi-Fi connection to arrive after an unsolicited start.
 /// Only a fresh availability message from the phone can trigger a retry.
 const START_GRACE: Duration = Duration::from_secs(2);
@@ -238,6 +242,8 @@ pub struct Controller<R> {
     /// How many times CarPlayStartSession went on this link.
     starts: u32,
     restart: Restart,
+    /// Starts counting only once both the receiver and the view are idle.
+    restart_ready_at: Option<Instant>,
     /// Coalesce an availability notification that crosses a display restart.
     /// A later request still works if the phone ignored our first start.
     restarting_until: Option<Instant>,
@@ -265,6 +271,7 @@ impl<R: Registers> Controller<R> {
             bluetooth,
             starts: 0,
             restart: Restart::default(),
+            restart_ready_at: None,
             restarting_until: None,
             waiting: false,
             offer,
@@ -368,6 +375,12 @@ impl<R: Registers> Controller<R> {
             // The iPhone says so when it has no session: at first, and
             // again once one has ended, refused or lost, on the same link.
             CARPLAY_AVAILABILITY if wireless_available(message) => {
+                // Only poll can send a pending display restart. An early
+                // availability must neither skip the pause nor queue a retry.
+                if self.restart.pending() {
+                    self.waiting = false;
+                    return Ok((None, Note::SessionStarting));
+                }
                 if self
                     .restarting_until
                     .is_some_and(|until| Instant::now() < until)
@@ -383,8 +396,7 @@ impl<R: Registers> Controller<R> {
                     (None, Note::SessionWaits)
                 } else {
                     self.waiting = false;
-                    let restarting = self.restart.take();
-                    self.start(hotspot, restarting)
+                    self.start(hotspot, false)
                 }
             }
             _ => (None, Note::Other(describe(message))),
@@ -395,29 +407,51 @@ impl<R: Registers> Controller<R> {
     /// even if the phone has not repeated CarPlayAvailability. Wait until
     /// the old connection has dropped its streams and released the view.
     pub fn poll(&mut self, hotspot: &impl Hotspot) -> Option<(Option<Message>, Note)> {
+        self.poll_at(hotspot, Instant::now())
+    }
+
+    pub(crate) fn poll_at(
+        &mut self,
+        hotspot: &impl Hotspot,
+        now: Instant,
+    ) -> Option<(Option<Message>, Note)> {
+        let restarting = self.restart.pending();
         if let Some(until) = self.restarting_until {
             if hotspot.busy() {
                 self.waiting = false;
-            } else if Instant::now() < until && !self.restart.pending() {
+            } else if now < until && !restarting {
                 return None;
             }
             self.restarting_until = None;
         }
-        if !self.waiting && !self.restart.pending() {
-            return None;
+        if restarting {
+            self.waiting = false;
+        } else {
+            self.restart_ready_at = None;
+            if !self.waiting {
+                return None;
+            }
         }
         if hotspot.held() {
+            self.restart_ready_at = None;
             self.restart.cancel();
             return None;
         }
         if hotspot.busy() {
+            self.restart_ready_at = None;
             return None;
         }
-        // A takeover, Disconnect, or a spontaneous reconnection may have
-        // cancelled the restart while we checked the receiver.
-        let restarting = self.restart.take();
-        if !self.waiting && !restarting {
-            return None;
+        if restarting {
+            let ready = self.restart_ready_at.get_or_insert(now + DISPLAY_SETTLE);
+            if now < *ready {
+                return None;
+            }
+            self.restart_ready_at = None;
+            // Takeover, Disconnect or a spontaneous connection can cancel
+            // the request even while we check the receiver.
+            if !self.restart.take() {
+                return None;
+            }
         }
         self.waiting = false;
         Some(self.start(hotspot, restarting))

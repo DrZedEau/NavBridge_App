@@ -232,7 +232,7 @@ fn log(phone: &str, note: Note) {
             %phone,
             "CarPlay: the iPhone asks for a session while one still runs at the receiver; it starts once that ends"
         ),
-        Note::SessionStarting => debug!(%phone, "CarPlay: display restart already sent"),
+        Note::SessionStarting => debug!(%phone, "CarPlay: display restart in progress"),
         Note::SessionHeld => info!(
             %phone,
             "CarPlay: an Android phone took the projection; the iPhone's session starts once it leaves"

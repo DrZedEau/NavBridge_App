@@ -529,11 +529,13 @@ middle 640x480 of the 800x480 (`originXPixels` 80), which the iPhone draws in,
 as LIVI describes a view area; the decoder publishes that part, and touches
 land there, 80 columns in. When the UI reports new margins or the user changes
 the codec or UI size, the receiver closes the current projection connection.
-It keeps that connection registered until its streams have shut down. The
-iAP2 controller that started the projection then sends one new
+It keeps that connection registered until its streams have shut down. Once
+the receiver and view have both been idle for two seconds, the iAP2
+controller that started the projection sends one new
 `CarPlayStartSession` over the same Bluetooth link without waiting for
 `CarPlayAvailability`. The start log includes `display_change=true`.
-If an availability message arrives during that start,
+An availability message during the pause cannot trigger an earlier start.
+If an availability message arrives after the start,
 the controller gives the new connection two seconds to arrive before acting
 on the message. An Android takeover, a menu disconnect or turning wireless
 mode off cancels the pending display restart.

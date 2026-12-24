@@ -243,9 +243,10 @@ every 5 seconds, start with `NAVBRIDGE_FRAME_STATS=1 ./scripts/run_kms.sh`.
 
 Restart after editing projection settings in core.toml. Changing **Video → Codec**,
 **Video → Format** or **Video → UI size** in the menu restarts the active
-projection and saves the preference. For CarPlay, NavBridge requests a new
-session over the iPhone's existing Bluetooth link as soon as the old streams
-close. The iPhone determines how quickly video resumes.
+projection and saves the preference. For CarPlay, NavBridge waits two seconds
+after the old streams close and the screen is released, then requests a new
+session over the iPhone's existing Bluetooth link. The iPhone determines how
+quickly video resumes.
 
 Audio defaults use the stable
 ALSA card name `CODEC`: 48 kHz stereo music, 16 kHz mono speech/system streams

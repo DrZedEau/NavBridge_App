@@ -3449,7 +3449,15 @@ fn display_restart_uses_the_same_iap2_link_without_new_availability() {
     );
     hotspot.view_busy.set(false);
     assert_eq!(other.poll(&hotspot), None);
-    let (reply, note) = link.poll(&hotspot).unwrap();
+    // Measure the pause from when the view returns, even if shutdown was slow.
+    let idle = Instant::now();
+    let ready = idle + Duration::from_secs(2);
+    assert_eq!(link.poll_at(&hotspot, idle), None);
+    assert_eq!(
+        link.poll_at(&hotspot, ready - Duration::from_millis(1)),
+        None
+    );
+    let (reply, note) = link.poll_at(&hotspot, ready).unwrap();
     assert_eq!(reply, Some(original));
     assert!(matches!(
         note,
@@ -3477,23 +3485,37 @@ fn display_restart_uses_the_same_iap2_link_without_new_availability() {
     hotspot.receiver.restart_session();
     wait_for(0);
     drop(old);
+    let idle = Instant::now();
+    assert_eq!(link.poll_at(&hotspot, idle), None);
+    // Even an explicit availability from the iPhone must respect the pause.
+    assert_eq!(
+        link.handle(&available, &hotspot).unwrap(),
+        (None, Note::SessionStarting)
+    );
+    assert_eq!(link.poll_at(&hotspot, idle + Duration::from_secs(1)), None);
     let replacement = connect();
     assert_eq!(link.poll(&hotspot), None);
     drop(replacement);
     wait_for(0);
-    assert_eq!(link.poll(&hotspot), None);
+    assert_eq!(link.poll_at(&hotspot, idle + Duration::from_secs(3)), None);
 
     // A takeover or menu disconnect cancels an outstanding display restart.
     for takeover in [true, false] {
         let _stream = connect();
         hotspot.receiver.restart_session();
+        wait_for(0);
+        let idle = Instant::now();
+        assert_eq!(link.poll_at(&hotspot, idle), None);
+        assert_eq!(
+            link.handle(&available, &hotspot).unwrap(),
+            (None, Note::SessionStarting)
+        );
         if takeover {
             hotspot.receiver.end_sessions();
         } else {
             assert!(hotspot.receiver.end_session_of("phone"));
         }
-        wait_for(0);
-        assert_eq!(link.poll(&hotspot), None);
+        assert_eq!(link.poll_at(&hotspot, idle + Duration::from_secs(3)), None);
     }
     drop(hotspot);
     fs::remove_dir_all(dir).unwrap();
