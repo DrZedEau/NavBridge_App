@@ -13,8 +13,10 @@
    by settings.toml's `aspect_ratio`); in a PC window, frontend.toml's `scale = 2` draws
    it twice as large. Android Auto runs at
    **800x480**, between margins of 80 columns on a 4:3 panel, so that the phone
-   draws at 640x480; its DPI is configurable (default 160). CarPlay's iPhone
-   draws on the same 800x480, in a view area between the same margins.
+   draws at 640x480. Android Auto negotiates DPI (default 160) and margins
+   during discovery. A change to either restarts the active USB or wireless
+   session. CarPlay uses the same margins and reports an 800x480 display
+   measuring 141 by 85 mm. The Android Auto DPI setting leaves CarPlay alone.
 6. Video is H.264, or H.265 when chosen, decoded with FFmpeg: H.264 on the
    board's hardware decoder where there is one (Pi 4 / CM4), in software
    otherwise (Pi 5 / CM5); H.265 on the HEVC hardware of the Pi 4 and 5, in

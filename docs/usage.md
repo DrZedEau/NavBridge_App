@@ -188,7 +188,7 @@ saved at once.
 | Audio | Speakers | NavBridge's volume, in steps of 10% |
 | Audio | Mic | The microphone's level, in steps of 10% |
 | Audio | Calls | The caller's volume, from 0 to +10 dB, in steps of 1 dB |
-| Video | DPI | The size of the phone's text and icons, 140 or 160, from the phone's next connection |
+| Video | DPI | Android Auto text and icon size, 140 or 160. Changing DPI restarts an active USB or wireless Android Auto session immediately. CarPlay stays connected and keeps its scale. |
 | Video | Codec | H264, H265 or AUTO, from the phone's next connection |
 | Video | Display | **16:9** or **4:3**, the screen's shape, at once: the phone's screen starts again in it |
 | GNSS | Fix, Sats, Lat, Lon | Whether the receiver has a fix (3D, 2D, No fix, No receiver…), satellites used/seen, and the position |

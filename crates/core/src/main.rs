@@ -54,9 +54,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = CoreConfig::load(&args.config)?;
     // Before any thread starts, so that every thread inherits the blocked signals.
     let stop = stop_requests()?;
-    let mut server = IpcServer::bind(&config.socket_path, config.projection.dpi)?;
     let settings = Arc::new(Settings::load(args.settings.as_deref())?);
     let saved = settings.saved();
+    let mut server = IpcServer::bind(
+        &config.socket_path,
+        saved.effective_dpi(config.projection.dpi),
+    )?;
     server.set_aspect_ratio(saved.aspect_ratio);
     // Before anything plays: the codec's input starts only then.
     let _input = config

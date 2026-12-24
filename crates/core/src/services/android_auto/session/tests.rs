@@ -425,6 +425,42 @@ fn discovery_asks_for_60_frames_a_second() {
     assert_eq!(video.video_fps(), 1);
 }
 #[test]
+fn dpi_changes_restart_android_auto_and_reach_the_next_discovery() {
+    for (old, new) in [(160, 140), (140, 160)] {
+        for margin in [0, 160] {
+            let connect = |dpi| {
+                let mut config = AndroidAutoConfig::default();
+                config.projection.dpi = dpi;
+                config.margin_width = margin;
+                let mut session = Session::new(config, false, false, false).unwrap();
+                let (tls, mut phone) = super::super::tls::tests::pair();
+                session.tls = tls;
+                session.outgoing.clear();
+                session
+                    .message(0, msg::control::SERVICE_DISCOVERY_REQUEST, &[])
+                    .unwrap();
+                let replies = sent(&mut session, &mut phone);
+                assert_eq!(replies[0].0, msg::control::SERVICE_DISCOVERY_RESPONSE);
+                let response = parse::<p::Discovery>(&replies[0].1).unwrap();
+                let video = &response.channels[VIDEO as usize - 1]
+                    .av_channel
+                    .as_ref()
+                    .unwrap()
+                    .video_configs[0];
+                assert_eq!((video.dpi(), video.margin_width()), (dpi, margin));
+                session
+            };
+            let active = connect(old);
+            assert!(active.check_display(old, margin).is_ok());
+            assert!(active.check_display(new, margin).is_err());
+            let restarted = connect(new);
+            assert!(restarted.check_display(new, margin).is_ok());
+            assert!(restarted.check_display(new, 160 - margin).is_err());
+        }
+    }
+}
+
+#[test]
 fn a_4_3_ui_has_the_phone_draw_between_margins() {
     let decode = |config: &AndroidAutoConfig| {
         let bytes = discovery(config, false, false, None)

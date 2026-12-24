@@ -41,6 +41,15 @@ pub struct Saved {
     pub default_phone: Option<String>,
 }
 
+impl Saved {
+    /// Keep Android Auto discovery and the UI greeting on the same valid DPI.
+    pub fn effective_dpi(&self, configured: u32) -> u32 {
+        self.dpi
+            .filter(|dpi| (1..=1000).contains(dpi))
+            .unwrap_or(configured)
+    }
+}
+
 pub struct Settings {
     path: PathBuf,
     /// What is saved, read from the file once; one change at a time, so that
@@ -167,6 +176,22 @@ mod tests {
             (saved.aspect_ratio, saved.dpi, saved.video_codec),
             (None, None, None)
         );
+    }
+
+    #[test]
+    fn saved_dpi_overrides_the_config_only_when_valid() {
+        for (dpi, expected) in [
+            (None, 160),
+            (Some(140), 140),
+            (Some(0), 160),
+            (Some(1001), 160),
+        ] {
+            let saved = Saved {
+                dpi,
+                ..Default::default()
+            };
+            assert_eq!(saved.effective_dpi(160), expected);
+        }
     }
 
     #[test]

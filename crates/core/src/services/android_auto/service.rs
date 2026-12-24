@@ -68,7 +68,7 @@ impl ProjectionService {
         let saved = settings.saved();
         let state = Arc::new(RwLock::new(State {
             projection: ProjectionSnapshot {
-                dpi: saved.dpi.unwrap_or(config.projection.dpi),
+                dpi: saved.effective_dpi(config.projection.dpi),
                 codec: saved.video_codec.unwrap_or(config.projection.codec),
                 ..Default::default()
             },
@@ -155,12 +155,16 @@ impl ProjectionService {
     pub fn resume_session(&self) {
         self.command(Command::Resume)
     }
-    /// For the next phone that connects: the DPI is part of its session setup.
+    /// Wake the session to renegotiate display density. The latest setting
+    /// survives a full command queue and is also used on the next connection.
     pub fn set_dpi(&self, dpi: u32) {
-        self.state.write().unwrap().projection.dpi = dpi;
+        let previous = std::mem::replace(&mut self.state.write().unwrap().projection.dpi, dpi);
+        if previous != dpi {
+            let _ = self.wake.try_send(());
+        }
         self.settings.update(|saved| saved.dpi = Some(dpi));
     }
-    /// For the next phone that connects, as the DPI is.
+    /// A codec choice waits for the next connection.
     pub fn set_codec(&self, codec: CodecChoice) {
         self.state.write().unwrap().projection.codec = codec;
         self.settings

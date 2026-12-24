@@ -95,6 +95,20 @@ pub struct Session {
 }
 
 impl Session {
+    /// Android Auto learns both values during discovery. A mismatch ends
+    /// this session through the runner's USB or TCP reset path.
+    pub(super) fn check_display(&self, dpi: u32, margin_width: u32) -> Result<(), String> {
+        if self.config.margin_width != margin_width {
+            return Err("the UI's shape changed: the phone starts again".into());
+        }
+        if self.config.projection.dpi != dpi {
+            return Err(format!(
+                "Android Auto DPI changed to {dpi}, restarting the session"
+            ));
+        }
+        Ok(())
+    }
+
     pub fn new(
         config: AndroidAutoConfig,
         night: bool,

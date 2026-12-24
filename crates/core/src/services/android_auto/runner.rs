@@ -276,13 +276,12 @@ pub(super) fn runner(
             );
             VideoCodec::H264
         };
-        let margin_width = frame_size.margin_width();
         let result = (|| -> Result<(), String> {
             let config = {
                 let mut config = config.clone();
                 config.projection.dpi = dpi;
                 config.video_codec = codec;
-                config.margin_width = margin_width;
+                config.margin_width = frame_size.margin_width();
                 config
             };
             // Asked of BlueZ at each phone, as bluez-alsa may have started.
@@ -331,18 +330,18 @@ pub(super) fn runner(
                 if video.stopped() {
                     return Err(DECODER_STOPPED.into());
                 }
+                let (must_yield, requested_dpi) = {
+                    let s = state.read().unwrap();
+                    (s.turns.android_must_yield(), s.projection.dpi)
+                };
                 // An iPhone that connected since takes the projection.
-                if state.read().unwrap().turns.android_must_yield() {
+                if must_yield {
                     info!(
                         "ending Android Auto's session: an iPhone's CarPlay takes the projection"
                     );
                     return close_session(&mut session, &transport, &inbox.woken);
                 }
-                // A phone can connect before a 4:3 UI has said its size: it
-                // is asked again, with the margins that shape needs.
-                if frame_size.margin_width() != margin_width {
-                    return Err("the UI's shape changed: the phone starts again".into());
-                }
+                session.check_display(requested_dpi, frame_size.margin_width())?;
                 if video.decoder_changed() {
                     state.write().unwrap().projection.decoder = video.decoder();
                 }

@@ -221,7 +221,12 @@ Measured animation rates can be below the requested maximum, especially when
 the phone reduces updates for static screens. For a frontend update-rate log
 every 5 seconds, start with `NAVBRIDGE_FRAME_STATS=1 ./scripts/run_kms.sh`.
 
-Restart after changing projection settings in core.toml. DPI controls logical UI density. Audio defaults use the stable
+Restart after editing projection settings in core.toml. Changing **Video → DPI**
+in the menu restarts an active Android Auto session immediately, over USB
+or Wi-Fi. The new density is saved for future connections. CarPlay keeps its
+current scale and session.
+
+Audio defaults use the stable
 ALSA card name `CODEC`: 48 kHz stereo music, 16 kHz mono speech/system streams
 and 16 kHz mono microphone. ALSA `plug` performs conversion and `dmix` mixes
 playback. HDMI card numbering does not affect selection. Acoustic echo

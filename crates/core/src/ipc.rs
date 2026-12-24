@@ -67,6 +67,10 @@ impl IpcServer {
             socket_path: socket_path.into(),
         })
     }
+    /// Report the current Android Auto density to newly connected UIs.
+    pub fn set_media_dpi(&mut self, dpi: u32) {
+        self.media_dpi = dpi;
+    }
     /// The UI's shape as settings.toml or the CD changer menu chose it, sent in
     /// each hello from now on.
     pub fn set_aspect_ratio(&mut self, aspect_ratio: Option<AspectRatio>) {
@@ -238,26 +242,31 @@ mod tests {
         server.flush_pending();
     }
     #[test]
-    fn each_hello_has_the_shape_settings_last_chose() {
+    fn each_hello_has_the_current_display_settings() {
         use std::io::{BufRead, BufReader};
-        fn hello(server: &mut IpcServer, path: &str) -> Option<AspectRatio> {
+        fn hello(server: &mut IpcServer, path: &str) -> (Option<AspectRatio>, u32) {
             let client = UnixStream::connect(path).unwrap();
             server.accept_pending();
             server.flush_pending();
             let mut line = String::new();
             BufReader::new(client).read_line(&mut line).unwrap();
             match serde_json::from_str(&line).unwrap() {
-                ServerEvent::Hello { aspect_ratio, .. } => aspect_ratio,
+                ServerEvent::Hello {
+                    aspect_ratio,
+                    media_dpi,
+                    ..
+                } => (aspect_ratio, media_dpi),
                 other => panic!("unexpected {other:?}"),
             }
         }
         let path = format!("/tmp/navbridge-ipc-shape-{}.sock", std::process::id());
         let mut server = IpcServer::bind(&path, 160).unwrap();
-        assert_eq!(hello(&mut server, &path), None);
+        assert_eq!(hello(&mut server, &path), (None, 160));
+        server.set_media_dpi(140);
         server.set_aspect_ratio(Some(AspectRatio::FourThree));
         assert_eq!(
             hello(&mut server, &path),
-            Some(AspectRatio::FourThree),
+            (Some(AspectRatio::FourThree), 140),
             "a UI that restarts keeps the choice"
         );
     }
