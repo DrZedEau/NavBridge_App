@@ -189,22 +189,20 @@ fn core_hello_applies_the_configured_aspect_ratio() {
         Ok(ClientCommand::SetFrameSize { width, height }) => (width, height),
         other => panic!("unexpected {other:?}"),
     };
-    // Nothing chosen yet: frontend.toml's, whichever it is.
-    let mut state = UiState {
-        frame_size: (320, 240),
-        ..UiState::default()
-    };
-    core_hello(&mut state, None, &tx);
+    // Settings' choice replaces the wide layout the UI starts in, with no
+    // frames asked in the old shape.
+    let mut state = UiState::default();
+    assert_eq!(state.frame_size, (400, 240));
+    core_hello(&mut state, FourThree, &tx);
     assert_eq!((state.frame_size, size(&rx)), ((320, 240), (320, 240)));
-    // Settings' choice replaces it, once, with no frames asked in the old shape.
-    core_hello(&mut state, Some(Wide), &tx);
-    assert_eq!((state.frame_size, size(&rx)), ((400, 240), (400, 240)));
     assert!(rx.try_recv().is_err());
+    core_hello(&mut state, Wide, &tx);
+    assert_eq!((state.frame_size, size(&rx)), ((400, 240), (400, 240)));
     let mut state = UiState {
         frame_size: (800, 480),
         ..UiState::default()
     };
-    core_hello(&mut state, Some(FourThree), &tx);
+    core_hello(&mut state, FourThree, &tx);
     assert_eq!((state.frame_size, size(&rx)), ((640, 480), (640, 480)));
 }
 

@@ -277,8 +277,6 @@ impl Core {
         let none = || "-".to_string();
         match key {
             "REVERSE" => saved.reverse_view.name().into(),
-            // Without a choice, frontend.toml's width, which the core does
-            // not know: shown as the default.
             "FORMAT" => saved.aspect_ratio.unwrap_or_default().name().into(),
             "AUTO_SWITCH" => on_off(saved.auto_switch).into(),
             "BODY_TYPE" => saved.car_model.name().into(),

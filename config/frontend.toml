@@ -4,12 +4,6 @@
 
 # --- Screen -----------------------------------------------------------------
 
-# Layout width in logical pixels. Both layouts are 240 pixels high.
-#   400  Wide display ("16:9" in the menu)
-#   320  Standard display ("4:3" in the menu)
-# An aspect_ratio in settings.toml takes priority.
-width = 400
-
 # Display scale
 #   1  Use the panel's normal size
 #   2  Double both dimensions for desktop testing (800 x 480 or 640 x 480)

@@ -9,8 +9,8 @@
 3. Control and state travel over a Unix domain socket as newline-delimited JSON.
 4. Projection frames travel through tmpfs, never through the JSON socket.
 5. The NavBridge UI is laid out at **400x240**, the panel's size, or at
-   **320x240** for a 4:3 panel (frontend.toml's `width`, optionally overridden
-   by settings.toml's `aspect_ratio`); in a PC window, frontend.toml's `scale = 2` draws
+   **320x240** for a 4:3 panel (settings.toml's `aspect_ratio`, which the core
+   tells the UI as it connects); in a PC window, frontend.toml's `scale = 2` draws
    it twice as large. Android Auto runs at
    **800x480**, between margins of 80 columns on a 4:3 panel, so that the phone
    draws at 640x480. Android Auto negotiates the UI size (as a DPI, default 160), margins and

@@ -33,7 +33,7 @@ pub struct Saved {
     pub reverse_view: ReverseView,
     /// The car the PDC's page draws.
     pub car_model: CarModel,
-    /// The UI's shape, instead of frontend.toml's width.
+    /// The UI's shape; without one, 16:9.
     pub aspect_ratio: Option<AspectRatio>,
     /// The fixes per second the GNSS receiver is set to; without one, its own.
     pub gnss_rate_hz: Option<u32>,

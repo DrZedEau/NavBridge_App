@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use navbridge_common::{DEFAULT_SOCKET_PATH, UI_WIDTH, UI_WIDTH_4_3};
+use navbridge_common::{DEFAULT_SOCKET_PATH, UI_WIDTH};
 
 // Unknown keys are rejected so that a typo stops the UI instead of being
 // ignored, as in core.toml.
@@ -13,9 +13,9 @@ pub struct UiConfig {
     pub socket_path: String,
     pub fullscreen: bool,
     pub reconnect_ms: u64,
-    /// The UI's width until Settings' Aspect ratio chooses one: 400, or 320 for
-    /// a 4:3 panel. It is 240 high either way.
-    pub width: u32,
+    /// No longer read: settings.toml's aspect_ratio replaces it. A
+    /// frontend.toml from before still loads.
+    width: Option<u32>,
     /// 1 for the panel's own size; 2 draws the UI twice as large on a PC, with
     /// Android Auto's video at its full size.
     pub scale: u32,
@@ -31,7 +31,7 @@ impl Default for UiConfig {
             socket_path: DEFAULT_SOCKET_PATH.into(),
             fullscreen: false,
             reconnect_ms: 1_000,
-            width: UI_WIDTH,
+            width: None,
             scale: 1,
             pdc_car: None,
         }
@@ -43,16 +43,16 @@ impl UiConfig {
         Self::parse(&fs::read_to_string(path)?)
     }
 
-    /// frontend.toml's text, whose keys must all be known and whose width and
-    /// scale must be ones the UI has.
+    /// frontend.toml's text, whose keys must all be known and whose scale must
+    /// be one the UI has.
     pub fn parse(raw: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let config: Self = toml::from_str(raw)?;
-        if ![UI_WIDTH, UI_WIDTH_4_3].contains(&config.width) {
-            return Err(format!(
-                "width must be {UI_WIDTH} or {UI_WIDTH_4_3}, not {}",
-                config.width
-            )
-            .into());
+        if let Some(width) = config.width.filter(|width| *width != UI_WIDTH) {
+            tracing::warn!(
+                width,
+                "frontend.toml's width is no longer read: Video > Display in the menu, or \
+                 settings.toml's aspect_ratio, sets the screen's layout"
+            );
         }
         if !matches!(config.scale, 1 | 2) {
             return Err(format!("scale must be 1 or 2, not {}", config.scale).into());

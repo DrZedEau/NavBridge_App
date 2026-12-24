@@ -30,9 +30,10 @@ buttons, see [Using NavBridge in the car](docs/usage.md).
 
 ## A 4:3 panel
 
-Set `width = 320` in frontend.toml for a 320x240 panel. An explicit
-`aspect_ratio` in settings.toml overrides that width. The panel timing is
-configured in the Pi's `/boot/firmware/config.txt`.
+For a 320x240 panel, choose **Video → Display** in the menu, or set
+`aspect_ratio = "4:3"` in settings.toml; without one, it is 16:9. A `width` in
+frontend.toml, from before, is no longer read. The panel timing is configured
+in the Pi's `/boot/firmware/config.txt`.
 
 At 4:3, every screen is laid out 320 wide. Android Auto is asked for margins of
 160 columns, 80 on each side of its 800x480 picture, so that the phone draws in
@@ -120,7 +121,8 @@ through the desktop's default device; `--codec` uses core.toml's USB codec
 instead. `--800x480` draws the UI twice as large, at 800x480, and the core then
 publishes Android Auto's video at its full 800x480 instead of downscaling it
 (frontend.toml's `scale = 2`; the panel keeps `scale = 1`). `--320x240` lays the
-UI out for a 4:3 panel, and `--640x480` draws that twice as large. A phone plugged into
+UI out for a 4:3 panel, and `--640x480` draws that twice as large; either runs
+with a copy of settings.toml, so settings changed then are not kept. A phone plugged into
 the PC starts Android Auto as on the Pi. Wireless mode switches `wlan0`
 (core.toml's `[wireless] interface`), which most PCs do not have. `run_kms.sh` refuses to start inside the desktop,
 which owns the display, and `install_systemd.sh` refuses to take tty1 from a
@@ -149,7 +151,7 @@ writes the file again.
 | --- | --- | --- |
 | `config/settings.toml` | `/var/lib/navbridge/settings.toml` | Reverse view, PDC car and colours, automatic board display selection, wireless mode, preferred paired phone, audio levels, and the projection's UI size, codec and aspect ratio |
 | `config/core.toml` | `/opt/navbridge/config/core.toml` | Projection, hardware devices, I-Bus buttons, shutdown and car clock, and hotspot interface |
-| `config/frontend.toml` | `/opt/navbridge/config/frontend.toml` | Display width, scale, fullscreen and optional PDC artwork |
+| `config/frontend.toml` | `/opt/navbridge/config/frontend.toml` | Display scale, fullscreen and optional PDC artwork |
 | `config/keyboard.toml` | `/opt/navbridge/config/keyboard.toml` | Keyboard bindings |
 
 Both source launchers use the checkout's settings.toml. The installer preserves
@@ -240,7 +242,7 @@ the phone reduces updates for static screens. For a frontend update-rate log
 every 5 seconds, start with `NAVBRIDGE_FRAME_STATS=1 ./scripts/run_kms.sh`.
 
 Restart after editing projection settings in core.toml. Changing **Video → Codec**,
-**Video → Format** or **Video → UI size** in the menu restarts the active
+**Video → Display** or **Video → UI size** in the menu restarts the active
 projection and saves the preference. For CarPlay, NavBridge waits two seconds
 after the old streams close and the screen is released, then requests a new
 session over the iPhone's existing Bluetooth link. The iPhone determines how

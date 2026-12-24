@@ -57,7 +57,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let settings = Arc::new(Settings::load(args.settings.as_deref())?);
     let saved = settings.saved();
     let mut server = IpcServer::bind(&config.socket_path, saved.effective_dpi())?;
-    server.set_aspect_ratio(saved.aspect_ratio);
+    server.set_aspect_ratio(saved.aspect_ratio.unwrap_or_default());
     // Before anything plays: the codec's input starts only then.
     let _input = config
         .audio

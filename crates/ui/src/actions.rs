@@ -17,14 +17,8 @@ pub(crate) fn navigation_key(action: KeyAction) -> Option<NavigationKey> {
     }
 }
 
-pub(crate) fn core_hello(
-    state: &mut UiState,
-    aspect_ratio: Option<AspectRatio>,
-    commands: &Commands,
-) {
-    if let Some(aspect_ratio) = aspect_ratio {
-        state.set_aspect_ratio(aspect_ratio);
-    }
+pub(crate) fn core_hello(state: &mut UiState, aspect_ratio: AspectRatio, commands: &Commands) {
+    state.set_aspect_ratio(aspect_ratio);
     let (width, height) = state.frame_size;
     let _ = commands.send(ClientCommand::SetFrameSize { width, height });
 }
@@ -38,7 +32,7 @@ pub(crate) fn core_aspect_ratio(
     commands: &Commands,
 ) {
     release_navigation(state, commands);
-    core_hello(state, Some(aspect_ratio), commands);
+    core_hello(state, aspect_ratio, commands);
 }
 
 /// Releases a key or a finger the phone still holds.

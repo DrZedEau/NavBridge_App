@@ -11,7 +11,7 @@
 #   "amber" | "green" | "blue"
 theme = "amber"
 
-# Screen layout. Leave commented to use width in frontend.toml.
+# Screen layout. Leave commented for 16:9.
 #   "16:9"  Wide layout (400 x 240)
 #   "4:3"   Standard layout (320 x 240)
 # aspect_ratio = "4:3"

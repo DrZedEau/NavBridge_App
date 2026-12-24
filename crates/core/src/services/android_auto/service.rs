@@ -96,9 +96,7 @@ impl ProjectionService {
         // In settings.toml's shape, so that a phone that connects before
         // the UI gets its margins at once.
         let frame_size = FrameSize::default();
-        if let Some(aspect_ratio) = saved.aspect_ratio {
-            frame_size.set(aspect_ratio.ui_width(), UI_HEIGHT);
-        }
+        frame_size.set(saved.aspect_ratio.unwrap_or_default().ui_width(), UI_HEIGHT);
         let video_size = frame_size.clone();
         let codecs = Arc::new(VideoCodecs::new(
             config.projection.decoder == DecoderChoice::Auto,

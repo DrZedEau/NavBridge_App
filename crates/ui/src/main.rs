@@ -61,10 +61,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if ui_config.scale > 1 {
         env::set_var("SLINT_SCALE_FACTOR", ui_config.scale.to_string());
     }
-    let frame_size = (
-        ui_config.width * ui_config.scale,
-        UI_HEIGHT * ui_config.scale,
-    );
+    // The wide layout, until the core says which settings.toml has.
+    let frame_size = (UI_WIDTH * ui_config.scale, UI_HEIGHT * ui_config.scale);
 
     let ui = AppWindow::new()?;
     ui.window().set_fullscreen(ui_config.fullscreen);
@@ -299,7 +297,7 @@ fn parse_args() -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {
             "--keyboard" => keyboard = PathBuf::from(args.next().ok_or("--keyboard needs a path")?),
             "-h" | "--help" => {
                 println!(
-                    "NavBridge UI\n\nUsage: navbridge-ui [--config PATH] [--keyboard PATH]\n\nUI: 400x240, or 320x240 by configured aspect ratio or frontend.toml's width; media session: 800x480; DPI from settings.toml's ui_size"
+                    "NavBridge UI\n\nUsage: navbridge-ui [--config PATH] [--keyboard PATH]\n\nUI: 400x240, or 320x240 by settings.toml's aspect_ratio; media session: 800x480; DPI from settings.toml's ui_size"
                 );
                 std::process::exit(0);
             }

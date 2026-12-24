@@ -40,7 +40,7 @@ fn append_commands(input: &mut Vec<u8>, bytes: &[u8], commands: &mut Vec<ClientC
 
 pub struct IpcServer {
     media_dpi: u32,
-    aspect_ratio: Option<AspectRatio>,
+    aspect_ratio: AspectRatio,
     listener: UnixListener,
     clients: Vec<Client>,
     socket_path: String,
@@ -61,7 +61,7 @@ impl IpcServer {
         info!(socket = socket_path, "IPC server listening");
         Ok(Self {
             media_dpi,
-            aspect_ratio: None,
+            aspect_ratio: AspectRatio::default(),
             listener,
             clients: Vec::new(),
             socket_path: socket_path.into(),
@@ -73,13 +73,13 @@ impl IpcServer {
     }
     /// The UI's shape as settings.toml or the CD changer menu chose it, sent in
     /// each hello from now on.
-    pub fn set_aspect_ratio(&mut self, aspect_ratio: Option<AspectRatio>) {
+    pub fn set_aspect_ratio(&mut self, aspect_ratio: AspectRatio) {
         self.aspect_ratio = aspect_ratio;
     }
     /// The shape the CD changer menu chose: in each hello from now on, and
     /// to the UIs connected now, which take it at once.
     pub fn choose_aspect_ratio(&mut self, aspect_ratio: AspectRatio) {
-        self.set_aspect_ratio(Some(aspect_ratio));
+        self.set_aspect_ratio(aspect_ratio);
         self.broadcast_event(ServerEvent::AspectRatio { aspect_ratio });
     }
     pub fn accept_pending(&mut self) {
@@ -244,7 +244,7 @@ mod tests {
     #[test]
     fn each_hello_has_the_current_display_settings() {
         use std::io::{BufRead, BufReader};
-        fn hello(server: &mut IpcServer, path: &str) -> (Option<AspectRatio>, u32) {
+        fn hello(server: &mut IpcServer, path: &str) -> (AspectRatio, u32) {
             let client = UnixStream::connect(path).unwrap();
             server.accept_pending();
             server.flush_pending();
@@ -261,12 +261,12 @@ mod tests {
         }
         let path = format!("/tmp/navbridge-ipc-shape-{}.sock", std::process::id());
         let mut server = IpcServer::bind(&path, 160).unwrap();
-        assert_eq!(hello(&mut server, &path), (None, 160));
+        assert_eq!(hello(&mut server, &path), (AspectRatio::Wide, 160));
         server.set_media_dpi(140);
-        server.set_aspect_ratio(Some(AspectRatio::FourThree));
+        server.set_aspect_ratio(AspectRatio::FourThree);
         assert_eq!(
             hello(&mut server, &path),
-            (Some(AspectRatio::FourThree), 140),
+            (AspectRatio::FourThree, 140),
             "a UI that restarts keeps the choice"
         );
     }
@@ -284,7 +284,7 @@ mod tests {
         assert!(matches!(
             next().unwrap(),
             ServerEvent::Hello {
-                aspect_ratio: None,
+                aspect_ratio: AspectRatio::Wide,
                 ..
             }
         ));
@@ -294,7 +294,7 @@ mod tests {
                 aspect_ratio: AspectRatio::FourThree
             }
         ));
-        assert_eq!(server.aspect_ratio, Some(AspectRatio::FourThree));
+        assert_eq!(server.aspect_ratio, AspectRatio::FourThree);
     }
     fn woke_early(server: &IpcServer, wake: &[BorrowedFd<'_>]) -> bool {
         let started = std::time::Instant::now();

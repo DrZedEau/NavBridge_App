@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 /// Physical/logical dimensions of the NavBridge shell UI.
 pub const UI_WIDTH: u32 = 400;
 pub const UI_HEIGHT: u32 = 240;
-/// The UI's width on a 4:3 panel, which settings.toml or frontend.toml can
-/// choose: the same height.
+/// The UI's width on a 4:3 panel, which settings.toml can choose: the same
+/// height.
 pub const UI_WIDTH_4_3: u32 = 320;
 
 /// Dimensions advertised to Android Auto and used by the media pipeline.
@@ -702,9 +702,8 @@ pub enum ServerEvent {
         media_width: u32,
         media_height: u32,
         media_dpi: u32,
-        /// The UI's shape as settings.toml or the CD changer menu chose it;
-        /// without one, frontend.toml's.
-        aspect_ratio: Option<AspectRatio>,
+        /// The UI's shape as settings.toml or the CD changer menu chose it.
+        aspect_ratio: AspectRatio,
     },
     /// The UI's shape, as the CD changer menu just chose it: the UI lays
     /// itself out in it at once and says its new size, which starts the

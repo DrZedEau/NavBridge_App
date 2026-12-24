@@ -99,7 +99,7 @@ systemctl status navbridge-core navbridge-ui
 journalctl -u navbridge-core -u navbridge-ui -f
 ```
 
-For a 320x240 panel, set `width = 320` in `/opt/navbridge/config/frontend.toml` or `aspect_ratio = "4:3"` in settings.toml. Dry runs do not install or activate anything. Without `--start` the app is enabled for the next boot, and processes already running keep their old binaries until then; GPSD's socket is still enabled immediately. `--start` stops and starts the services at once, over SSH too: with wireless mode on, a session over the home Wi-Fi then drops. Stop manually launched apps before starting services. `--no-start`, the former option, is still taken and changes nothing. Optional Slint display settings belong in `/opt/navbridge/config/display.env`.
+For a 320x240 panel, choose **Video → Display** in the menu or set `aspect_ratio = "4:3"` in `/var/lib/navbridge/settings.toml`. Dry runs do not install or activate anything. Without `--start` the app is enabled for the next boot, and processes already running keep their old binaries until then; GPSD's socket is still enabled immediately. `--start` stops and starts the services at once, over SSH too: with wireless mode on, a session over the home Wi-Fi then drops. Stop manually launched apps before starting services. `--no-start`, the former option, is still taken and changes nothing. Optional Slint display settings belong in `/opt/navbridge/config/display.env`.
 
 To restore the tty1 login console:
 
