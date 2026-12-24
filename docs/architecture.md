@@ -512,8 +512,9 @@ top-level `hevcInfo` dictionary to GET /info. If the iPhone proposes `hevc`
 in the initial SETUP's `features`, the receiver acknowledges it in
 `enabledFeatures`. Otherwise the receiver drops `hevcInfo` from later replies.
 The screen's actual configuration record determines the decoder, either
-`avcC` for H.264 or `hvcC` for HEVC. This allows H.264 even after HEVC
-negotiation. The receiver converts length-prefixed NAL units to Annex B
+`avcC` for H.264 or `hvcC` for HEVC, by itself or inside its MP4 sample entry
+(`hvc1`, as an iPhone Air on iOS 27.2.1 sends it). This allows H.264 even after
+HEVC negotiation. The receiver converts length-prefixed NAL units to Annex B
 and sends them to a `VideoPipeline` of its own, which publishes into the
 projection's view: `android_auto::ProjectionScreen` lends the view and its
 state, so the UI sees a phone that connects, streams and leaves, while no

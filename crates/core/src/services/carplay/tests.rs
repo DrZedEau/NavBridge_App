@@ -2435,6 +2435,68 @@ mod session_and_streams {
         0x04, 0x28, 0xEE, 0x3C, 0xB0, 0x02, 0x00, 0x00, 0x00,
     ];
 
+    /// An iPhone Air's, on iOS 27.2.1, as it sent it: H.265's Main profile at
+    /// level 3.1, 800x480, in hvc1's sample entry, with hvcC's box and then
+    /// the colours'.
+    const IPHONE_HVC1: &str = "\
+        000000f768766331000000000000ffff00000000000000000000020000000200032001e00048\
+        0000004800000000000000010448455643000000000000000000000000000000000000000000\
+        0000000000000018ffff0000008b68766343010160000000b000000000005df000fcfdf8f800\
+        000b03a00001001840010c01ffff016000000300b0000003000003005d0cc090a10001003e42\
+        0101016000000300b0000003000003005da0064201e1620339245218b9fc4fc2fe86fd43fea8\
+        23f5504feaa82bf55505feaaa833f555529b8086808040a2000100074401c0724c16c9000000\
+        12636f6c726e636c630001000d000100000000";
+
+    #[test]
+    fn a_sample_entrys_configuration_is_read() {
+        let entry: Vec<u8> = (0..IPHONE_HVC1.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&IPHONE_HVC1[at..at + 2], 16).unwrap())
+            .collect();
+        let annex = AnnexB::configure(&entry).unwrap();
+        assert_eq!(annex.codec, VideoCodec::H265);
+        // Its VPS, SPS and PPS, as they stand in it.
+        let (vps, sps, pps) = (&entry[122..146], &entry[151..213], &entry[218..225]);
+        let start = [0, 0, 0, 1];
+        assert_eq!(
+            annex.parameter_sets,
+            [&start[..], vps, &start, sps, &start, pps].concat()
+        );
+        assert_eq!((vps[0], sps[0], pps[0]), (0x40, 0x42, 0x44));
+        // Its first frame, of NAL type 20, is a keyframe.
+        let (_, keyframe) = annex.access_unit(&[0, 0, 0, 2, 0x28, 0x01]).unwrap();
+        assert!(keyframe);
+
+        // Its boxes in another order, and H.264's.
+        let (head, hvcc, colours) = (&entry[..86], &entry[86..225], &entry[225..243]);
+        let swapped = [head, colours, hvcc].concat();
+        assert_eq!(
+            AnnexB::configure(&swapped).unwrap().parameter_sets,
+            annex.parameter_sets
+        );
+        let mut avc1 = head.to_vec();
+        avc1[4..8].copy_from_slice(b"avc1");
+        avc1.extend([0, 0, 0, 47]);
+        avc1.extend(b"avcC");
+        avc1.extend(IPHONE_AVCC);
+        assert_eq!(
+            AnnexB::configure(&avc1).unwrap().parameter_sets,
+            AnnexB::configure(&IPHONE_AVCC).unwrap().parameter_sets
+        );
+
+        // Cut short anywhere before the configuration's end, without one, or
+        // with a box whose size does not hold.
+        for length in 0..225 {
+            assert!(AnnexB::configure(&entry[..length]).is_none(), "{length}");
+        }
+        assert!(AnnexB::configure(&[head, colours, &[0; 4]].concat()).is_none());
+        for size in [0, 7, u32::MAX] {
+            let mut broken = entry.clone();
+            broken[86..90].copy_from_slice(&size.to_be_bytes());
+            assert!(AnnexB::configure(&broken).is_none(), "{size}");
+        }
+    }
+
     #[test]
     fn the_screens_video_becomes_annex_b() {
         let sps = &IPHONE_AVCC[8..28];

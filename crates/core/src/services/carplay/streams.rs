@@ -19,10 +19,11 @@
 //!   which LIVI ignores too) and its body. Frames are sealed with
 //!   ChaCha20-Poly1305 under the stream's key, the whole header their
 //!   associated data and their number their nonce; the rest is plain. The
-//!   configuration is the decoder configuration record, avcC's (as the iPhone
-//!   sends it) or hvcC's, and each frame its NAL units, each after its length:
-//!   both become Annex B's for the projection's decoder (`AnnexB`), and the
-//!   main screen shows in the projection's view.
+//!   configuration is the decoder configuration record, avcC's or hvcC's, by
+//!   itself or, as iOS 27 sends H.265's, inside its MP4 sample entry; each
+//!   frame is its NAL units, each after its length. Both become Annex B's for
+//!   the projection's decoder (`AnnexB`), and the main screen shows in the
+//!   projection's view.
 //! - Audio: UDP data and control ports. The data port's packets play on the
 //!   car's speakers (`audio`); the control port's are counted. The media
 //!   streams follow the level the iPhone's duckAudio and unduckAudio ask
@@ -637,13 +638,32 @@ pub struct AnnexB {
 }
 
 impl AnnexB {
-    /// From the codec's configuration: avcC's record or hvcC's, alone, as the
-    /// iPhone sends it, or in its MP4 box; None if it is neither.
+    /// From the codec's configuration: avcC's record or hvcC's, alone, in its
+    /// MP4 box, or in the sample entry that holds the box, as iOS 27 sends
+    /// H.265's; None if it is neither.
     pub fn configure(config: &[u8]) -> Option<Self> {
         match config.get(4..8) {
+            Some(b"avc1" | b"avc3" | b"hvc1" | b"hev1") => Self::sample_entry(config),
             Some(b"avcC") => Self::avcc(&config[8..]),
             Some(b"hvcC") => Self::hvcc(&config[8..]),
             _ => Self::avcc(config).or_else(|| Self::hvcc(config)),
+        }
+    }
+
+    /// VisualSampleEntry (ISO/IEC 14496-12): its size and kind, 78 bytes of
+    /// the picture's size and format, then boxes, each its size, its kind and
+    /// its contents. The configuration is one of them; others, as the
+    /// colours', are left.
+    fn sample_entry(entry: &[u8]) -> Option<Self> {
+        let mut at = 86;
+        loop {
+            let size = u32::from_be_bytes(entry.get(at..at + 4)?.try_into().unwrap()) as usize;
+            let contents = entry.get(at + 8..at.checked_add(size)?)?;
+            match &entry[at + 4..at + 8] {
+                b"avcC" => return Self::avcc(contents),
+                b"hvcC" => return Self::hvcc(contents),
+                _ => at += size,
+            }
         }
     }
 
