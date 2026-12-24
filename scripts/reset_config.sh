@@ -37,9 +37,10 @@ for file in "${FILES[@]}"; do
   [[ -f $ROOT/config/$file.toml ]] || { echo "Missing $ROOT/config/$file.toml" >&2; exit 1; }
 done
 
-# A file's settings without its comments, each after its [table].
+# A file's settings without its comments, each after its [table], and sorted: a
+# setting that only moved is the same.
 values() {
-  tr -d '\r' < "$1" | awk '/^[ \t]*(#|$)/ { next } /^[ \t]*\[/ { table = $0 " "; next } { print table $0 }'
+  tr -d '\r' < "$1" | awk '/^[ \t]*(#|$)/ { next } /^[ \t]*\[/ { table = $0 " "; next } { print table $0 }' | LC_ALL=C sort
 }
 
 wireless() {
@@ -67,7 +68,7 @@ for file in "${FILES[@]}"; do
     echo "$installed (-: installed, +: default):"
     if diff --unchanged-line-format= --old-line-format='  - %L' --new-line-format='  + %L' \
       <(values "$installed") <(values "$default"); then
-      echo "  the same settings; only the comments differ"
+      echo "  the same settings; only the comments or their order differ"
     fi
   else
     echo "$installed: missing"
