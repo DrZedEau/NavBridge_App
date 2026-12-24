@@ -171,7 +171,7 @@ impl Accessory {
     /// the next receiver on.
     pub fn show_on(self: &Arc<Self>, screen: ProjectionScreen) {
         // The screen keeps one callback across wireless off/on cycles.
-        // Look up the current receiver for handovers and codec changes.
+        // Look up the current receiver for handovers and display changes.
         let accessory = Arc::downgrade(self);
         screen.on_carplay_end_request(move || {
             if let Some(accessory) = accessory.upgrade() {

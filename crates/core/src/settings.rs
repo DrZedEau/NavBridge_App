@@ -42,7 +42,7 @@ pub struct Saved {
 }
 
 impl Saved {
-    /// Keep Android Auto discovery and the UI greeting on the same valid DPI.
+    /// Keep both projection protocols and the UI greeting on the same DPI.
     pub fn effective_dpi(&self, configured: u32) -> u32 {
         self.dpi
             .filter(|dpi| (1..=1000).contains(dpi))

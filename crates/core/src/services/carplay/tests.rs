@@ -1890,7 +1890,10 @@ mod session_and_streams {
         let mut session = Session::new(
             FakeOutside(calls),
             test_car(),
-            0,
+            Display {
+                margin: 0,
+                dpi: 160,
+            },
             VideoCodec::H264,
             Vec::new(),
         );
@@ -1907,7 +1910,10 @@ mod session_and_streams {
         let mut session = Session::new(
             FakeOutside(calls.clone()),
             test_car(),
-            0,
+            Display {
+                margin: 0,
+                dpi: 160,
+            },
             VideoCodec::H264,
             Vec::new(),
         );
@@ -2008,6 +2014,44 @@ mod session_and_streams {
     }
 
     #[test]
+    fn carplay_dpi_changes_only_the_advertised_physical_size() {
+        let get_info = request("GET", "/info", Vec::new());
+        for margin in [0, 160] {
+            let mut baseline = None;
+            for (dpi, expected) in [
+                (140, [145, 87]),
+                (160, [127, 76]),
+                (120, [169, 102]),
+                (0, [127, 76]),
+            ] {
+                let mut session = Session::new(
+                    FakeOutside(Rc::default()),
+                    test_car(),
+                    Display { margin, dpi },
+                    VideoCodec::H265,
+                    vec![9; 32],
+                );
+                let reply = session.handle(&get_info);
+                let info = bplist::decode(&reply.body.bytes()).unwrap();
+                let display = &info.get("displays").and_then(Value::array).unwrap()[0];
+                let number = |key| display.get(key).and_then(Value::integer).unwrap();
+                assert_eq!(
+                    [number("widthPhysical"), number("heightPhysical")],
+                    expected
+                );
+                assert_eq!([number("widthPixels"), number("heightPixels")], [800, 480]);
+                assert_eq!(display.get("viewAreas").is_some(), margin > 0);
+                assert_eq!(info.get("hevcInfo"), Some(&dict([])));
+                let geometry = (
+                    display.get("viewAreas").cloned(),
+                    info.get("hidDevices").unwrap().clone(),
+                );
+                assert_eq!(&geometry, baseline.get_or_insert_with(|| geometry.clone()));
+            }
+        }
+    }
+
+    #[test]
     fn hevc_requires_both_the_car_and_the_iphone() {
         let get_info = request("GET", "/info", Vec::new());
         let modern = dict([(
@@ -2036,7 +2080,7 @@ mod session_and_streams {
             let mut session = Session::new(
                 FakeOutside(Rc::default()),
                 test_car(),
-                margin,
+                Display { margin, dpi: 160 },
                 codec,
                 vec![9; 32],
             );
@@ -2068,7 +2112,10 @@ mod session_and_streams {
         let mut session = Session::new(
             FakeOutside(calls.clone()),
             car,
-            0,
+            Display {
+                margin: 0,
+                dpi: 160,
+            },
             VideoCodec::H264,
             shared.clone(),
         );
@@ -2652,7 +2699,7 @@ mod input_and_connections {
     #[test]
     fn on_a_4_3_panel_the_iphone_draws_between_margins() {
         use crate::services::carplay::receiver::Announcement;
-        use crate::services::carplay::session::info;
+        use crate::services::carplay::session::{info, Display};
 
         let car = Announcement {
             name: "NavBridge-984B".into(),
@@ -2664,7 +2711,15 @@ mod input_and_connections {
         };
         // As Android Auto's: the 800x480 screen, of which the iPhone draws
         // in the middle 640x480, 80 columns from each side.
-        let info = bplist::decode(&bplist::encode(&info(&car, 160, VideoCodec::H264))).unwrap();
+        let info = bplist::decode(&bplist::encode(&info(
+            &car,
+            Display {
+                margin: 160,
+                dpi: 140,
+            },
+            VideoCodec::H264,
+        )))
+        .unwrap();
         let display = &info.get("displays").and_then(Value::array).unwrap()[0];
         let number = |value: &Value, key: &str| value.get(key).and_then(Value::integer);
         assert_eq!(
@@ -2708,7 +2763,7 @@ mod input_and_connections {
     #[test]
     fn the_cars_tile_has_its_icons() {
         use crate::services::carplay::receiver::Announcement;
-        use crate::services::carplay::session::{info, CAR_ICONS, CAR_ICON_LABEL};
+        use crate::services::carplay::session::{info, Display, CAR_ICONS, CAR_ICON_LABEL};
 
         let car = Announcement {
             name: "NavBridge-984B".into(),
@@ -2718,7 +2773,15 @@ mod input_and_connections {
             pairing_id: "6F1E0C2A-0000-4000-8000-000000000000".into(),
             bluetooth: None,
         };
-        let info = bplist::decode(&bplist::encode(&info(&car, 0, VideoCodec::H264))).unwrap();
+        let info = bplist::decode(&bplist::encode(&info(
+            &car,
+            Display {
+                margin: 0,
+                dpi: 160,
+            },
+            VideoCodec::H264,
+        )))
+        .unwrap();
         assert_eq!(info.get("oemIconVisible"), Some(&Value::Bool(true)));
         assert_eq!(
             info.get("oemIconLabel").and_then(Value::text),

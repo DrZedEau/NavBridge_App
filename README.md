@@ -190,11 +190,17 @@ and which others an access point may use depends on the country. A hotspot
 created earlier moves to a changed interface or channel at its next start,
 keeping its name and password; the core logs `the hotspot follows core.toml`.
 
-`[projection]` sets `codec` and `decoder` for both Android Auto and CarPlay.
-`dpi` and `left_hand_drive` apply to Android Auto. Older versions of
+`[projection]` sets `dpi`, `codec` and `decoder` for both Android Auto and CarPlay.
+`left_hand_drive` applies to Android Auto. Older versions of
 core.toml have these keys in `[android_auto]`,
 where they are still read, and the core logs that they now go in
 `[projection]`; a key set in both takes `[projection]`'s.
+
+Android Auto receives `dpi` directly. For CarPlay, NavBridge converts it to
+the physical size advertised for the 800 × 480 display. At 140 DPI the iPhone
+sees 145 × 87 mm, and at the default 160 DPI it sees 127 × 76 mm. The iPhone
+chooses the interface scale and may use the same layout for both sizes.
+The core logs the dimensions under `CarPlay: advertised display size`.
 
 `codec` is the video codec the phone is asked for: `"h264"`, which every phone
 encodes, `"h265"`, or `"auto"`, the default. Auto asks for the codec the board
@@ -227,9 +233,10 @@ Measured animation rates can be below the requested maximum, especially when
 the phone reduces updates for static screens. For a frontend update-rate log
 every 5 seconds, start with `NAVBRIDGE_FRAME_STATS=1 ./scripts/run_kms.sh`.
 
-Restart after editing projection settings in core.toml. Changing **Video → Codec**
-in the menu immediately restarts the active CarPlay or Android Auto session
-to renegotiate video. Changing **Video → DPI** only restarts Android Auto.
+Restart after editing projection settings in core.toml. Changing **Video → DPI**
+or **Video → Codec** in the menu immediately restarts the active CarPlay or
+Android Auto session to renegotiate video. Selecting the current value leaves
+the session running.
 NavBridge saves both preferences for future connections.
 
 Audio defaults use the stable

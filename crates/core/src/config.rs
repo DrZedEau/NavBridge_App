@@ -123,7 +123,7 @@ impl WirelessConfig {
 /// will.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProjectionConfig {
-    /// How large the phone draws its screen, as Android Auto's DPI.
+    /// Android Auto's density and the basis for CarPlay's physical display size.
     pub dpi: u32,
     /// The codec the phone is asked for, or Auto: the one the board decodes
     /// in hardware, else H.264.

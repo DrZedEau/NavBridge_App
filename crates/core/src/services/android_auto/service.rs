@@ -163,8 +163,7 @@ impl ProjectionService {
     /// Wake the session to renegotiate display density. The latest setting
     /// survives a full command queue and is also used on the next connection.
     pub fn set_dpi(&self, dpi: u32) {
-        let previous = std::mem::replace(&mut self.state.write().unwrap().projection.dpi, dpi);
-        if previous != dpi {
+        if self.screen.change_dpi(dpi) {
             let _ = self.wake.try_send(());
         }
         self.settings.update(|saved| saved.dpi = Some(dpi));

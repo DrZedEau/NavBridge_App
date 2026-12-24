@@ -67,7 +67,7 @@ impl IpcServer {
             socket_path: socket_path.into(),
         })
     }
-    /// Report the current Android Auto density to newly connected UIs.
+    /// Report the current projection density to newly connected UIs.
     pub fn set_media_dpi(&mut self, dpi: u32) {
         self.media_dpi = dpi;
     }
