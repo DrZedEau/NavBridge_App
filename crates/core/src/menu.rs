@@ -7,13 +7,14 @@
 //! where phones pair and wireless mode switches.
 //!
 //! Sections, keys and values are spelled as the board's firmware/protocol.md
-//! gives them. For REVERSE, BODY_TYPE, GNSS_RATE, DPI and CODEC the board sends `Next`
+//! gives them. For REVERSE, BODY_TYPE, GNSS_RATE, UI_SIZE and CODEC the board sends `Next`
 //! and shows what comes back: their choices are only here.
 use crate::services::audio::mixer::Gain;
 use crate::services::ibus::MenuRequest;
 use crate::{ipc::IpcServer, Core};
 use navbridge_common::{
     AspectRatio, CarModel, CodecChoice, GnssStatus, MenuChoice, PairedPhone, PhoneId, ReverseView,
+    UiSize,
 };
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -36,8 +37,9 @@ enum Choice {
     Volume(u8),
     Microphone(u8),
     CallVolume(i8),
-    /// Restart Android Auto to apply a new display density.
-    Dpi(u32),
+    /// How large the phone draws its interface: Android Auto starts again in
+    /// it.
+    UiSize(UiSize),
     VideoCodec(CodecChoice),
     /// Opens Bluetooth pairing, or closes it before its time.
     Pairing(bool),
@@ -56,7 +58,7 @@ const SECTIONS: [(&str, &[&str]); 7] = [
         &["REVERSE", "BODY_TYPE", "AUTO_SWITCH", "GNSS_RATE"],
     ),
     ("AUDIO", &["SPEAKERS", "MIC", "CALLS"]),
-    ("VIDEO", &["DPI", "CODEC", "FORMAT"]),
+    ("VIDEO", &["UI_SIZE", "CODEC", "FORMAT"]),
     ("GNSS", &["FIX", "SATS", "LAT", "LON"]),
     ("SYSTEM", &["MODEL", "CPU", "TEMP", "RAM"]),
     ("PHONES", PHONE_KEYS),
@@ -227,12 +229,10 @@ impl Core {
                     self.call_volume.set(db, Instant::now());
                 }
             }
-            Choice::Dpi(dpi) => {
-                if (1..=1000).contains(&dpi) {
-                    info!(dpi, "Android Auto display density selected");
-                    self.projection.set_dpi(dpi);
-                    server.set_media_dpi(dpi);
-                }
+            Choice::UiSize(size) => {
+                info!(?size, dpi = size.dpi(), "the size of the phone's interface");
+                self.projection.set_ui_size(size);
+                server.set_media_dpi(size.dpi());
             }
             Choice::VideoCodec(codec) => {
                 info!(?codec, "projection video codec selected");
@@ -294,7 +294,7 @@ impl Core {
                 .calls
                 .as_ref()
                 .map_or_else(none, |calls| decibels(calls.volume())),
-            "DPI" => self.projection.snapshot().dpi.to_string(),
+            "UI_SIZE" => ui_size(self.projection.snapshot().dpi),
             "CODEC" => codec(self.projection.snapshot().codec).into(),
             "FIX" => fix(self.gnss.snapshot().status).into(),
             "SATS" => self
@@ -361,7 +361,7 @@ fn choice(key: &str, value: &str) -> Option<Choice> {
         "SPEAKERS" => Choice::Volume(value.strip_suffix('%')?.parse().ok()?),
         "MIC" => Choice::Microphone(value.strip_suffix('%')?.parse().ok()?),
         "CALLS" => Choice::CallVolume(value.strip_suffix("dB")?.trim().parse().ok()?),
-        "DPI" => Choice::Dpi(value.parse().ok()?),
+        "UI_SIZE" => Choice::UiSize(UiSize::ALL.into_iter().find(|s| s.name() == value)?),
         "CODEC" => Choice::VideoCodec(CODECS.into_iter().find(|&c| codec(c) == value)?),
         "PAIRING" => Choice::Pairing([false, true].into_iter().find(|&on| on_off(on) == value)?),
         "WIRELESS" => Choice::Wireless([false, true].into_iter().find(|&on| on_off(on) == value)?),
@@ -369,14 +369,12 @@ fn choice(key: &str, value: &str) -> Option<Choice> {
     })
 }
 
-/// The menu's DPI steps.
-const DPI_CHOICES: [u32; 2] = [140, 160];
 /// The menu's GNSS rates, in fixes per second.
 const GNSS_RATES: [u32; 4] = [1, 2, 5, 10];
 const CODECS: [CodecChoice; 3] = [CodecChoice::H264, CodecChoice::H265, CodecChoice::Auto];
 
 /// For the board's `Next`: the choice after `current`, or the first after the
-/// last or a value not in the list, such as another DPI from settings.toml.
+/// last or a value not in the list, such as another DPI from core.toml.
 /// None for a key whose choices the board has.
 fn next(key: &str, current: &str) -> Option<String> {
     let choices: Vec<String> = match key {
@@ -387,7 +385,7 @@ fn next(key: &str, current: &str) -> Option<String> {
             names
         }
         "GNSS_RATE" => GNSS_RATES.iter().map(|&hz| hertz(hz.into())).collect(),
-        "DPI" => DPI_CHOICES.iter().map(ToString::to_string).collect(),
+        "UI_SIZE" => UiSize::ALL.iter().map(|s| s.name().into()).collect(),
         "CODEC" => CODECS.iter().map(|&c| codec(c).into()).collect(),
         _ => return None,
     };
@@ -435,6 +433,11 @@ fn hertz(rate: f64) -> String {
     } else {
         format!("{rate:.0}Hz")
     }
+}
+
+/// "Normal", or the DPI itself when no size has it.
+fn ui_size(dpi: u32) -> String {
+    UiSize::with_dpi(dpi).map_or_else(|| dpi.to_string(), |size| size.name().into())
 }
 
 fn codec(codec: CodecChoice) -> &'static str {
@@ -518,7 +521,10 @@ mod tests {
         assert_eq!(choice("MIC", "0%"), Some(Choice::Microphone(0)));
         assert_eq!(choice("CALLS", "+3 dB"), Some(Choice::CallVolume(3)));
         assert_eq!(choice("CALLS", "0 dB"), Some(Choice::CallVolume(0)));
-        assert_eq!(choice("DPI", "140"), Some(Choice::Dpi(140)));
+        assert_eq!(
+            choice("UI_SIZE", "Large"),
+            Some(Choice::UiSize(UiSize::Large))
+        );
         assert_eq!(
             choice("CODEC", "H265"),
             Some(Choice::VideoCodec(CodecChoice::H265))
@@ -535,6 +541,7 @@ mod tests {
             ("CALLS", "+3"),
             ("FIX", "3D"),
             ("COLOUR", "Red"),
+            ("UI_SIZE", "160"),
             ("PAIRING", "120"),
             ("PHONE0", "Disconnect"),
             ("PHONE5", "Disconnect"),
@@ -676,9 +683,12 @@ mod tests {
         assert_eq!(next("GNSS_RATE", "10Hz"), "1Hz");
         // A rate of the receiver's own that the menu does not list.
         assert_eq!(next("GNSS_RATE", "4Hz"), "1Hz");
-        assert_eq!(next("DPI", "140"), "160");
-        assert_eq!(next("DPI", "160"), "140");
-        assert_eq!(next("DPI", "120"), "140");
+        assert_eq!(next("UI_SIZE", &ui_size(140)), "Normal");
+        assert_eq!(next("UI_SIZE", &ui_size(160)), "Large");
+        assert_eq!(next("UI_SIZE", &ui_size(180)), "Small");
+        // A DPI of core.toml's that no size has.
+        assert_eq!(ui_size(120), "120");
+        assert_eq!(next("UI_SIZE", "120"), "Small");
         assert_eq!(next("CODEC", "H264"), "H265");
         assert_eq!(next("CODEC", "H265"), "AUTO");
         assert_eq!(next("CODEC", "AUTO"), "H264");
@@ -688,7 +698,7 @@ mod tests {
             ("REVERSE", "Reverse"),
             ("BODY_TYPE", "Body"),
             ("GNSS_RATE", "GNSS rate"),
-            ("DPI", "DPI"),
+            ("UI_SIZE", "UI size"),
             ("CODEC", "Codec"),
         ] {
             let mut value = String::new();
@@ -713,7 +723,7 @@ mod tests {
             ["PAIRING", "PHONE1", "PHONE2", "PHONE3", "PHONE4"]
         );
         assert_eq!(keys("WIRELESS").unwrap(), ["WIRELESS", "PASSWORD"]);
-        assert_eq!(keys("VIDEO").unwrap(), ["DPI", "CODEC", "FORMAT"]);
+        assert_eq!(keys("VIDEO").unwrap(), ["UI_SIZE", "CODEC", "FORMAT"]);
         assert_eq!(
             keys("SETTINGS").unwrap(),
             ["REVERSE", "BODY_TYPE", "AUTO_SWITCH", "GNSS_RATE"]

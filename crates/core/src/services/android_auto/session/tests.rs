@@ -457,7 +457,7 @@ fn discover_display(dpi: u32, margin: u32, choice: CodecChoice, offered: VideoCo
 
 #[test]
 fn dpi_changes_restart_android_auto_and_reach_the_next_discovery() {
-    for (old, new) in [(160, 140), (140, 160)] {
+    for (old, new) in [(160, 140), (140, 160), (160, 180)] {
         for margin in [0, 160] {
             let active = discover_display(old, margin, CodecChoice::Auto, VideoCodec::H264);
             assert!(active

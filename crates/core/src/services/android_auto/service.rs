@@ -22,7 +22,7 @@ use crate::services::wifi::HOTSPOT_IP;
 use crate::settings::Settings;
 use navbridge_common::{
     CodecChoice, NavigationKey, PhoneAction, ProjectionEvent, ProjectionPhase, ProjectionSnapshot,
-    TouchKind, VehicleSnapshot, UI_HEIGHT,
+    TouchKind, UiSize, VehicleSnapshot, UI_HEIGHT,
 };
 use tracing::{debug, error, info, warn};
 
@@ -55,7 +55,7 @@ pub struct ProjectionService {
 }
 
 impl ProjectionService {
-    /// The DPI and codec in settings.toml, kept in `settings`, replace
+    /// The UI size and codec in settings.toml, kept in `settings`, replace
     /// core.toml's, and its aspect ratio the size frames start at. Decoded
     /// video goes to `frame_path`, for the UI.
     pub fn start(
@@ -160,14 +160,20 @@ impl ProjectionService {
     pub fn resume_session(&self) {
         self.command(Command::Resume)
     }
-    /// Wake the session to renegotiate display density. The latest setting
-    /// survives a full command queue and is also used on the next connection.
-    pub fn set_dpi(&self, dpi: u32) {
+    /// Wake the session to renegotiate the size of the phone's interface. The
+    /// latest setting survives a full command queue and is also used on the
+    /// next connection.
+    pub fn set_ui_size(&self, size: UiSize) {
+        let dpi = size.dpi();
         let previous = std::mem::replace(&mut self.state.write().unwrap().projection.dpi, dpi);
         if previous != dpi {
             let _ = self.wake.try_send(());
         }
-        self.settings.update(|saved| saved.dpi = Some(dpi));
+        self.settings.update(|saved| {
+            saved.ui_size = Some(size);
+            // From before ui_size, which now replaces it.
+            saved.dpi = None;
+        });
     }
     /// Renegotiate the active projection on a change of preference.
     pub fn set_codec(&self, codec: CodecChoice) {

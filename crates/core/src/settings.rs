@@ -1,5 +1,5 @@
 //! File-backed projection, audio, wireless and vehicle preferences.
-use navbridge_common::{AspectRatio, CarModel, CodecChoice, ReverseView, Theme};
+use navbridge_common::{AspectRatio, CarModel, CodecChoice, ReverseView, Theme, UiSize};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -15,8 +15,12 @@ pub const PATH: &str = "/var/lib/navbridge/settings.toml";
 #[serde(default)]
 pub struct Saved {
     pub wireless_android_auto: bool,
-    /// The projection's DPI and codec, instead of core.toml's.
+    /// How large the phone draws its interface, instead of core.toml's dpi.
+    pub ui_size: Option<UiSize>,
+    /// What ui_size replaced, an exact DPI: still read, until a size is
+    /// chosen.
     pub dpi: Option<u32>,
+    /// The projection's codec, instead of core.toml's.
     pub video_codec: Option<CodecChoice>,
     /// The codec's output volume and microphone gain, in percent of their range.
     pub volume: Option<u8>,
@@ -44,8 +48,9 @@ pub struct Saved {
 impl Saved {
     /// Keep Android Auto discovery and the UI greeting on the same valid DPI.
     pub fn effective_dpi(&self, configured: u32) -> u32 {
-        self.dpi
-            .filter(|dpi| (1..=1000).contains(dpi))
+        self.ui_size
+            .map(UiSize::dpi)
+            .or(self.dpi.filter(|dpi| (1..=1000).contains(dpi)))
             .unwrap_or(configured)
     }
 }
@@ -173,24 +178,27 @@ mod tests {
         assert_eq!(saved.reverse_view, ReverseView::Pdc);
         assert!(saved.auto_switch);
         assert_eq!(
-            (saved.aspect_ratio, saved.dpi, saved.video_codec),
+            (saved.aspect_ratio, saved.ui_size, saved.video_codec),
             (None, None, None)
         );
     }
 
     #[test]
-    fn saved_dpi_overrides_the_config_only_when_valid() {
-        for (dpi, expected) in [
-            (None, 160),
-            (Some(140), 140),
-            (Some(0), 160),
-            (Some(1001), 160),
+    fn the_ui_size_or_an_older_valid_dpi_overrides_the_config() {
+        for (file, expected) in [
+            ("", 200),
+            ("ui_size = \"small\"", 140),
+            ("ui_size = \"normal\"", 160),
+            ("ui_size = \"large\"", 180),
+            // A file from before ui_size, whatever its DPI.
+            ("dpi = 140", 140),
+            ("dpi = 120", 120),
+            ("dpi = 0", 200),
+            ("dpi = 1001", 200),
+            ("dpi = 120\nui_size = \"large\"", 180),
         ] {
-            let saved = Saved {
-                dpi,
-                ..Default::default()
-            };
-            assert_eq!(saved.effective_dpi(160), expected);
+            let saved: Saved = toml::from_str(file).unwrap();
+            assert_eq!(saved.effective_dpi(200), expected, "{file}");
         }
     }
 
@@ -222,7 +230,7 @@ mod tests {
         let settings = Settings::new(&path);
         assert_eq!(settings.saved(), Saved::default());
         settings.update(|saved| saved.wireless_android_auto = true);
-        settings.update(|saved| saved.dpi = Some(140));
+        settings.update(|saved| saved.ui_size = Some(UiSize::Large));
         settings.update(|saved| saved.video_codec = Some(CodecChoice::Auto));
         settings.update(|saved| saved.volume = Some(70));
         settings.update(|saved| saved.theme = Theme::Blue);
@@ -237,7 +245,8 @@ mod tests {
             settings.saved(),
             Saved {
                 wireless_android_auto: true,
-                dpi: Some(140),
+                ui_size: Some(UiSize::Large),
+                dpi: None,
                 video_codec: Some(CodecChoice::Auto),
                 volume: Some(70),
                 microphone: None,
@@ -257,6 +266,7 @@ mod tests {
         assert!(file.contains("theme = \"blue\""));
         assert!(file.contains("reverse_view = \"pdc\""));
         assert!(file.contains("car_model = \"e39\""));
+        assert!(file.contains("ui_size = \"large\""));
         assert!(file.contains("video_codec = \"auto\""));
         assert!(file.contains("aspect_ratio = \"4:3\""));
         assert!(file.contains("gnss_rate_hz = 5"));
@@ -271,7 +281,7 @@ mod tests {
         assert!(saved.wireless_android_auto);
         assert_eq!(
             (
-                saved.dpi,
+                saved.ui_size,
                 saved.video_codec,
                 saved.volume,
                 saved.call_volume_db

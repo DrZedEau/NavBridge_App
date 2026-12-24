@@ -784,6 +784,43 @@ fn the_menu_asks_and_navbridge_answers() {
 }
 
 #[test]
+fn a_firmware_from_before_ui_size_gets_it_as_dpi() {
+    let (mut board, ibus) = start_on_board(IbusConfig::default(), "menu");
+    assert_eq!(sent_to_board(&mut board, 1), ["MENU ON"]);
+    board.write_all(b"OK MENU state=on\n").unwrap();
+    ibus.menu_value("UI_SIZE", "Normal");
+    ibus.menu_value("CODEC", "AUTO");
+    assert_eq!(
+        sent_to_board(&mut board, 2),
+        ["MENU VALUE UI_SIZE Normal", "MENU VALUE CODEC AUTO"]
+    );
+    // It does not know the key: the value goes again by the old one.
+    board.write_all(b"ERR MENU range\nOK MENU\n").unwrap();
+    assert_eq!(sent_to_board(&mut board, 1), ["MENU VALUE DPI Normal"]);
+    // Its press comes as the new key, and the answer goes by the old.
+    board
+        .write_all(b"OK MENU\nEVT MENU_SET key=DPI value=Next\n")
+        .unwrap();
+    let heard = wait_for_heard(&ibus, |heard| heard.menu.len() == 1);
+    assert_eq!(
+        heard.menu,
+        [MenuRequest::Set {
+            key: "UI_SIZE".into(),
+            value: "Next".into()
+        }]
+    );
+    ibus.menu_value("UI_SIZE", "Large");
+    assert_eq!(sent_to_board(&mut board, 1), ["MENU VALUE DPI Large"]);
+    // The old one refused too: the next value tries the new one again.
+    board
+        .write_all(b"ERR MENU range\nEVT IGN state=acc\n")
+        .unwrap();
+    wait_for(&ibus, |v| v.ignition == Some(Ignition::Accessory));
+    ibus.menu_value("UI_SIZE", "Large");
+    assert_eq!(sent_to_board(&mut board, 1), ["MENU VALUE UI_SIZE Large"]);
+}
+
+#[test]
 fn the_cars_clock_is_set_only_while_the_board_can() {
     // Off in core.toml, there is no board to ask.
     let off = IbusService::start(IbusConfig::default());

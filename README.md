@@ -62,7 +62,7 @@ in it, and the phone's session starts again with its margins.
   2:1 (area scaling, with full chroma) to the 400x240 panel. Every picture is decoded, but of those that queue up while decoding
   lags, only the newest is scaled and shown.
   FFmpeg normalizes full/limited color range. The phone is asked for 60 fps;
-  the DPI is configurable.
+  the size of its interface is configurable.
   The Pi 4 / CM4's hardware H.264 decoder (`h264_v4l2m2m`) is used when
   present; the Pi 5 / CM5 has none and decodes H.264 in software. H.265
   decodes on the HEVC hardware of the Pi 4 and 5 and their CMs
@@ -147,7 +147,7 @@ writes the file again.
 
 | File in source checkout | Installed location | Controls |
 | --- | --- | --- |
-| `config/settings.toml` | `/var/lib/navbridge/settings.toml` | Reverse view, PDC car and colours, automatic board display selection, wireless mode, preferred paired phone, audio levels, and overrides of the projection's DPI, codec and aspect ratio |
+| `config/settings.toml` | `/var/lib/navbridge/settings.toml` | Reverse view, PDC car and colours, automatic board display selection, wireless mode, preferred paired phone, audio levels, and overrides of the projection's UI size, codec and aspect ratio |
 | `config/core.toml` | `/opt/navbridge/config/core.toml` | Projection, hardware devices, I-Bus buttons, shutdown and car clock, and hotspot interface |
 | `config/frontend.toml` | `/opt/navbridge/config/frontend.toml` | Display width, scale, fullscreen and optional PDC artwork |
 | `config/keyboard.toml` | `/opt/navbridge/config/keyboard.toml` | Keyboard bindings |
@@ -196,6 +196,12 @@ core.toml have these keys in `[android_auto]`,
 where they are still read, and the core logs that they now go in
 `[projection]`; a key set in both takes `[projection]`'s.
 
+`dpi` sets how large Android Auto draws its interface; the video stays 800x480.
+`ui_size` in settings.toml, which **Video → UI size** in the menu sets,
+overrides it: `"small"` asks for 140 DPI, `"normal"` 160 and `"large"` 180. A
+settings.toml from before `ui_size` has `dpi` instead, still read until a size
+is chosen.
+
 `codec` is the video codec the phone is asked for: `"h264"`, which every phone
 encodes, `"h265"`, or `"auto"`, the default. Auto asks for the codec the board
 decodes in hardware, looked for when the first phone connects: H.264 where it
@@ -229,7 +235,7 @@ every 5 seconds, start with `NAVBRIDGE_FRAME_STATS=1 ./scripts/run_kms.sh`.
 
 Restart after editing projection settings in core.toml. Changing **Video → Codec**
 in the menu immediately restarts the active CarPlay or Android Auto session
-to renegotiate video. Changing **Video → DPI** only restarts Android Auto.
+to renegotiate video. Changing **Video → UI size** only restarts Android Auto.
 NavBridge saves both preferences for future connections.
 
 Audio defaults use the stable
@@ -601,14 +607,14 @@ a section's values as it shows it (`EVT MENU_GET section=AUDIO`), and the core
 answers each with `MENU VALUE`, such as `MENU VALUE CALLS +3 dB`. A choice
 made there (`EVT MENU_SET key=REVERSE value=PDC`) is applied, and saved to
 settings.toml; the core logs `a choice in the CD changer menu`, then sends the
-value as it now is. For `REVERSE`, `BODY_TYPE`, `GNSS_RATE`, `DPI` and `CODEC`
+value as it now is. For `REVERSE`, `BODY_TYPE`, `GNSS_RATE`, `UI_SIZE` and `CODEC`
 the board sends `value=Next`, and the core picks the next of its own choices:
 
 | Section | Keys |
 | --- | --- |
 | SETTINGS | `REVERSE` (`reverse_view`), `BODY_TYPE` (`car_model`), `AUTO_SWITCH`, `GNSS_RATE` (`gnss_rate_hz`: 1, 2, 5 or 10 Hz) |
 | AUDIO | `SPEAKERS` and `MIC` (`volume`, `microphone`), `CALLS` (`call_volume_db`) |
-| VIDEO | `DPI`, `CODEC` (`H264`, `H265` or `AUTO`), `FORMAT` (`aspect_ratio`) |
+| VIDEO | `UI_SIZE` (`ui_size`: `Small`, `Normal` or `Large`; as `DPI` with a firmware from before it), `CODEC` (`H264`, `H265` or `AUTO`), `FORMAT` (`aspect_ratio`) |
 | GNSS | `FIX`, `SATS`, `LAT`, `LON` |
 | SYSTEM | `MODEL`, `CPU`, `TEMP`, `RAM` |
 | PHONES | `PAIRING` (seconds left, `On` opens pairing, `Off` closes it), `PHONE1` to `PHONE4` (paired phones, `Disconnect`, or `Forget` to unpair) |

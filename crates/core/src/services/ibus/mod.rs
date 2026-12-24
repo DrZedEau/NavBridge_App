@@ -56,6 +56,10 @@ const READ_WAIT: Duration = Duration::from_millis(500);
 const MAX_LINE: usize = 1024;
 /// The most characters a CD changer menu value has.
 const MENU_VALUE_MAX: usize = 14;
+/// The CD changer menu's key for the size of the phone's interface, and its
+/// name in a firmware from before it.
+const UI_SIZE: &str = "UI_SIZE";
+const OLD_UI_SIZE: &str = "DPI";
 /// The status while the board has not replied to "HELLO".
 const WAITING: &str = "Waiting for the board";
 /// The status with a firmware from before protocol 1.
@@ -346,6 +350,8 @@ struct Session {
     pdc: bool,
     /// A line that is not protocol 1's was logged.
     foreign: bool,
+    /// The firmware is from before UI_SIZE, and calls it DPI.
+    dpi_key: bool,
 }
 
 impl Session {
@@ -449,6 +455,10 @@ fn requested(
             session.send(port, command)?;
         }
         Request::MenuValue { key, value } if caps.menu => {
+            let key = match key.as_str() {
+                UI_SIZE if session.dpi_key => OLD_UI_SIZE,
+                key => key,
+            };
             session.send(port, format!("MENU VALUE {key} {value}"))?;
         }
         Request::Navigation => {
@@ -515,6 +525,17 @@ fn received(
             let Some(sent) = session.replied(line) else {
                 return Ok(());
             };
+            // A firmware from before UI_SIZE: the same value, by its old key.
+            match menu_value_sent(&sent) {
+                Some((UI_SIZE, value)) if !session.dpi_key => {
+                    info!("the board's firmware calls UI_SIZE by its old name, DPI");
+                    session.dpi_key = true;
+                    return session.send(port, format!("MENU VALUE {OLD_UI_SIZE} {value}"));
+                }
+                // Refused for another reason, then: back to the new key.
+                Some((OLD_UI_SIZE, _)) => session.dpi_key = false,
+                _ => {}
+            }
             warn!(%sent, reply = line, "the board did not do a command");
             if first_word(&sent) == "HELLO" && command.eq_ignore_ascii_case("HELLO") {
                 let speaks = fields.get("proto").unwrap_or("?");
@@ -553,6 +574,11 @@ fn received(
         }
     }
     Ok(())
+}
+
+/// The key and value of a "MENU VALUE" command.
+fn menu_value_sent(command: &str) -> Option<(&str, &str)> {
+    command.strip_prefix("MENU VALUE ")?.split_once(' ')
 }
 
 fn first_word(command: &str) -> &str {
@@ -609,7 +635,14 @@ fn happened(event: Event, link: &mut Link) {
         }
         Event::MenuOpen => link.report(Report::Menu(MenuRequest::Open)),
         Event::MenuGet { section } => link.report(Report::Menu(MenuRequest::Get { section })),
-        Event::MenuSet { key, value } => link.report(Report::Menu(MenuRequest::Set { key, value })),
+        Event::MenuSet { key, value } => {
+            let key = if key == OLD_UI_SIZE {
+                UI_SIZE.into()
+            } else {
+                key
+            };
+            link.report(Report::Menu(MenuRequest::Set { key, value }));
+        }
         reading => {
             if link.state.lock().unwrap().reading(&reading, Instant::now()) {
                 debug!(?reading, "I-Bus reading");
