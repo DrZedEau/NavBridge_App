@@ -175,10 +175,14 @@ for unit in navbridge-core navbridge-ui; do
   install -m 0755 "$BIN_DIR/$unit" "/opt/navbridge/bin/$unit.new"
   mv -f "/opt/navbridge/bin/$unit.new" "/opt/navbridge/bin/$unit"
 done
+PRESERVED=0
 # Older installations already keep these preferences here.
 if [[ ! -e /var/lib/navbridge/settings.toml ]]; then
   install -d -o "$INSTALL_USER" -g "$INSTALL_GROUP" -m 0750 /var/lib/navbridge
   install -o "$INSTALL_USER" -g "$INSTALL_GROUP" -m 0640 "$ROOT/config/settings.toml" /var/lib/navbridge/settings.toml
+else
+  echo "Preserving /var/lib/navbridge/settings.toml"
+  PRESERVED=1
 fi
 for config in core frontend keyboard; do
   if [[ ! -e /opt/navbridge/config/$config.toml ]]; then
@@ -187,13 +191,15 @@ for config in core frontend keyboard; do
     install -m 0644 "$source_config" "/opt/navbridge/config/$config.toml"
   else
     echo "Preserving /opt/navbridge/config/$config.toml"
+    PRESERVED=1
   fi
 done
 # Templates use /run/navbridge, not the developer launcher's temporary sockets.
 # Fail rather than silently rewriting existing customized configurations.
 for config in core frontend; do
   if ! grep -Eq '^[[:space:]]*socket_path[[:space:]]*=[[:space:]]*"/run/navbridge/core.sock"[[:space:]]*(#.*)?$' "/opt/navbridge/config/$config.toml"; then
-    echo "Set socket_path = \"/run/navbridge/core.sock\" in /opt/navbridge/config/$config.toml and rerun." >&2
+    echo "Set socket_path = \"/run/navbridge/core.sock\" in /opt/navbridge/config/$config.toml and rerun," >&2
+    echo "or load its defaults first: $ROOT/scripts/reset_config.sh $config" >&2
     exit 1
   fi
 done
@@ -263,6 +269,9 @@ fi
 echo "Installed for $INSTALL_USER. Configuration: /opt/navbridge/config; backups: $BACKUP"
 echo "Logs: journalctl -u navbridge-core -u navbridge-ui -f"
 echo "Restart: sudo systemctl restart navbridge-core navbridge-ui"
+if (( PRESERVED )); then
+  echo "Existing configuration kept. For this version's defaults instead: $ROOT/scripts/reset_config.sh"
+fi
 if (( SPLASH )); then
   if [[ -r /sys/class/graphics/fb0/virtual_size ]]; then
     echo "Boot splash: the panel's framebuffer is $(tr ',' 'x' < /sys/class/graphics/fb0/virtual_size); the splash is stretched to it."

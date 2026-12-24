@@ -8,6 +8,7 @@ Use 64-bit Raspberry Pi OS Lite on Pi 5 / CM5 with a working KMS display.
 | `build_kms.sh` | Build KMS binaries and assemble a publishable release archive. |
 | `run_kms.sh` | Run the locally built core and UI with temporary config and process cleanup. |
 | `install_systemd.sh` | Install prebuilt binaries, runtime dependencies, udev rules, two services and the boot splash, which start at the next boot (`--start`: now). Never compiles. |
+| `reset_config.sh` | Load this version's default configuration files into an installed NavBridge, keeping the ones replaced. |
 | `install_runtime_deps.sh` | Runtime libraries, GPSD and udev rules only; no compiler or Rust. On a Pi, also chrony, which sets the clock from the GNSS receiver. |
 
 ## Build and run from source
@@ -41,6 +42,7 @@ packaging/chrony-navbridge-gnss.conf
 packaging/splash.png
 scripts/install_systemd.sh
 scripts/install_runtime_deps.sh
+scripts/reset_config.sh
 release.info
 README.md
 THIRD_PARTY_NOTICES.md
@@ -78,6 +80,18 @@ Systemd units are installed in `/etc/systemd/system/` with the invoking account 
 The installer also adds `/etc/polkit-1/rules.d/50-navbridge-wifi.rules`, which lets that account switch the Wi-Fi between the wireless Android Auto hotspot and the home network through NetworkManager, and `51-navbridge-power.rules`, which lets it shut the Pi down once the car's ignition stays off. On a Pi, chrony replaces systemd-timesyncd and sets the clock from the GNSS receiver, through GPSD, as well as from the network when there is one: `/etc/chrony/conf.d/navbridge-gnss.conf`, and GPSD runs from boot (`GPSD_OPTIONS="-n"` in `/etc/default/gpsd`). `chronyc sources` shows whether `GPS` sets the clock. The preferences (wireless mode, the projection's DPI and video codec, the audio codec's volume and microphone gain, the call volume, the theme, the aspect ratio, the default phone, the automatic switch and the reverse view) are in `/var/lib/navbridge/settings.toml`: edit it and restart the core. The display has no settings screen; the CD changer menu also writes the file.
 
 Existing config under `/opt/navbridge/config` is preserved. For upgrades from the previous layout, existing `/etc/navbridge/*.toml` files are copied into the new directory if it has no corresponding file. Future edits belong under `/opt/navbridge/config`. Both core and frontend socket paths must be `/run/navbridge/core.sock`. Previous installed binaries and units are saved under `/var/backups/navbridge/`.
+
+### Default configuration after an update
+
+Because an update keeps the config already there, a file from an older version can hold a key or a value that the new app no longer takes; the core or the UI then stops as it starts, with the reason in `journalctl -u navbridge-core -u navbridge-ui`. To load the defaults of the version just installed, run from its folder:
+
+```bash
+./scripts/reset_config.sh --dry-run
+./scripts/reset_config.sh
+sudo systemctl restart navbridge-core navbridge-ui
+```
+
+It replaces core.toml, frontend.toml, keyboard.toml and settings.toml, prints each setting that differed, and keeps the old files in `/var/backups/navbridge/`; `display.env` stays. settings.toml holds the choices made in the menu, such as the screen layout and the preferred phone: to keep them, run `./scripts/reset_config.sh core frontend keyboard`. Paired phones stay paired. The default settings turn wireless mode on, so a Pi on the home Wi-Fi becomes the hotspot once NavBridge restarts; the script says so when that applies.
 
 The UI reserves tty1 and disables its login console. SSH and other terminals remain available. From tty1, `--start` is ignored: the app starts at the next boot. Panel overlays, timings and boot configuration are not modified (the boot splash, below, draws through the framebuffer).
 

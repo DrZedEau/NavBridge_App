@@ -135,6 +135,7 @@ display manager unless given `--force`, for a dedicated kiosk PC.
 | `run_kms.sh` | Run the local build on the display (KMS); clean up both processes together. `--detach` runs it in the background. |
 | `run_desktop.sh` | Run the local build in a window on a desktop PC. |
 | `install_systemd.sh` | Deploy existing binaries, runtime packages, udev rules, two services and the boot splash. Never builds. The services start at the next boot, so an SSH session over Wi-Fi stays up; `--start` starts them now. `--no-splash` leaves the splash out. |
+| `reset_config.sh` | Load this version's default configuration files into an installed NavBridge, keeping the ones replaced. `--dry-run` shows what would change. |
 | `install_runtime_deps.sh` | Runtime packages, GPSD and udev rules only; on a Pi, also the clock from GNSS (chrony). |
 
 See [installation guide](docs/installation-lite.md) for releases and systemd.
@@ -153,6 +154,12 @@ writes the file again.
 | `config/core.toml` | `/opt/navbridge/config/core.toml` | Projection, hardware devices, I-Bus buttons, shutdown and car clock, and hotspot interface |
 | `config/frontend.toml` | `/opt/navbridge/config/frontend.toml` | Display scale, fullscreen and optional PDC artwork |
 | `config/keyboard.toml` | `/opt/navbridge/config/keyboard.toml` | Keyboard bindings |
+
+An update keeps the installed files, so one from an older version can hold a key
+or a value that the new app stops at. `./scripts/reset_config.sh` replaces all
+four with the defaults, prints each setting that differed, and keeps the old
+files in `/var/backups/navbridge`. This includes the choices made in the menu;
+`./scripts/reset_config.sh core frontend keyboard` leaves those.
 
 Both source launchers use the checkout's settings.toml. The installer preserves
 existing preferences. A manually launched core accepts `--settings PATH` and
