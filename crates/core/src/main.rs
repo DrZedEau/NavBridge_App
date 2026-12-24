@@ -56,10 +56,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let stop = stop_requests()?;
     let settings = Arc::new(Settings::load(args.settings.as_deref())?);
     let saved = settings.saved();
-    let mut server = IpcServer::bind(
-        &config.socket_path,
-        saved.effective_dpi(config.projection.dpi),
-    )?;
+    let mut server = IpcServer::bind(&config.socket_path, saved.effective_dpi())?;
     server.set_aspect_ratio(saved.aspect_ratio);
     // Before anything plays: the codec's input starts only then.
     let _input = config
@@ -165,8 +162,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     core.camera = core.start_camera(saved.reverse_view);
 
-    // The DPI and codec as settings.toml has them, else core.toml's. The UI's size
-    // is logged if it asks for frames at another size than the panel's.
+    // The DPI by settings.toml's UI size, and the codec it has, else core.toml's.
+    // The UI's size is logged if it asks for frames at another size than the
+    // panel's.
     let media = core.projection.snapshot();
     info!(
         media = "800x480",
@@ -459,7 +457,7 @@ fn parse_args() -> Result<Args, Box<dyn std::error::Error>> {
             "--wireless" => wireless = true,
             "-h" | "--help" => {
                 println!(
-                    "NavBridge Core\n\nUsage: navbridge-core [--config PATH] [--settings PATH] [--wireless]\n\n  --wireless  start with wireless Android Auto on (the hotspot replaces the home Wi-Fi)\n\nMedia session: 800x480; DPI from projection.dpi (default 160), codec from projection.codec (h264, h265 or auto; default auto)"
+                    "NavBridge Core\n\nUsage: navbridge-core [--config PATH] [--settings PATH] [--wireless]\n\n  --wireless  start with wireless Android Auto on (the hotspot replaces the home Wi-Fi)\n\nMedia session: 800x480; DPI from settings.toml's ui_size (default 160), codec from projection.codec (h264, h265 or auto; default auto)"
                 );
                 std::process::exit(0);
             }

@@ -299,7 +299,7 @@ fn parse_args() -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {
             "--keyboard" => keyboard = PathBuf::from(args.next().ok_or("--keyboard needs a path")?),
             "-h" | "--help" => {
                 println!(
-                    "NavBridge UI\n\nUsage: navbridge-ui [--config PATH] [--keyboard PATH]\n\nUI: 400x240, or 320x240 by configured aspect ratio or frontend.toml's width; media session: 800x480; DPI configured in core.toml"
+                    "NavBridge UI\n\nUsage: navbridge-ui [--config PATH] [--keyboard PATH]\n\nUI: 400x240, or 320x240 by configured aspect ratio or frontend.toml's width; media session: 800x480; DPI from settings.toml's ui_size"
                 );
                 std::process::exit(0);
             }

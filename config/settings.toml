@@ -16,7 +16,7 @@ theme = "amber"
 #   "4:3"   Standard layout (320 x 240)
 # aspect_ratio = "4:3"
 
-# Phone interface size. Leave commented to use dpi in core.toml.
+# Phone interface size. Leave commented for normal.
 #   "small"   140 DPI for Android Auto, 172 x 103 mm advertised to CarPlay
 #   "normal"  160 DPI for Android Auto, 151 x 91 mm advertised to CarPlay
 # The iPhone decides how to scale the interface. Video resolution stays the same.

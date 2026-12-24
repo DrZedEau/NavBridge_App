@@ -53,16 +53,21 @@ impl CoreConfig {
         let older = s.android_auto.older_projection();
         if older != ProjectionKeys::default() {
             warn!(
-                "core.toml has dpi, codec, decoder or left_hand_drive in [android_auto]: \
+                "core.toml has codec, decoder or left_hand_drive in [android_auto]: \
                  they now go in [projection], whose own keys win"
+            );
+        }
+        let dpi = s.projection_keys.dpi.or(s.android_auto.dpi);
+        if let Some(dpi) = dpi.filter(|dpi| *dpi != MEDIA_DPI) {
+            warn!(
+                dpi,
+                "core.toml's dpi is no longer read: Video > UI size in the menu, or \
+                 settings.toml's ui_size, sets how large the phone draws its interface"
             );
         }
         s.projection = s.projection_keys.or(older);
         s.android_auto.projection = s.projection;
         s.android_auto.phone_keys = s.ibus.phone_keys();
-        if s.projection.dpi == 0 || s.projection.dpi > 1000 {
-            return Err("projection.dpi must be 1..1000".into());
-        }
         if s.android_auto.certificate.is_some() != s.android_auto.private_key.is_some() {
             return Err("certificate and private_key must be supplied together".into());
         }
@@ -123,7 +128,8 @@ impl WirelessConfig {
 /// will.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProjectionConfig {
-    /// How large the phone draws its screen, as Android Auto's DPI.
+    /// Not from core.toml: how large the phone draws its screen, as Android
+    /// Auto's DPI, which the UI size sets for each session.
     pub dpi: u32,
     /// The codec the phone is asked for, or Auto: the one the board decodes
     /// in hardware, else H.264.
@@ -148,6 +154,8 @@ impl Default for ProjectionConfig {
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 struct ProjectionKeys {
+    /// No longer read: settings.toml's ui_size replaces it. A core.toml from
+    /// before still loads.
     dpi: Option<u32>,
     codec: Option<CodecChoice>,
     decoder: Option<DecoderChoice>,
@@ -158,7 +166,7 @@ impl ProjectionKeys {
     fn or(self, older: Self) -> ProjectionConfig {
         let built_in = ProjectionConfig::default();
         ProjectionConfig {
-            dpi: self.dpi.or(older.dpi).unwrap_or(built_in.dpi),
+            dpi: built_in.dpi,
             codec: self.codec.or(older.codec).unwrap_or(built_in.codec),
             decoder: self.decoder.or(older.decoder).unwrap_or(built_in.decoder),
             left_hand_drive: self
@@ -175,9 +183,10 @@ pub struct AndroidAutoConfig {
     /// core.toml from before still loads.
     #[serde(rename = "fps")]
     _fps: IgnoredAny,
+    /// No longer read, as `[projection]`'s.
+    dpi: Option<u32>,
     /// `[projection]`'s keys, where a core.toml from before it has them,
     /// which `[projection]`'s own replace.
-    dpi: Option<u32>,
     codec: Option<CodecChoice>,
     decoder: Option<DecoderChoice>,
     left_hand_drive: Option<bool>,
@@ -224,7 +233,7 @@ impl AndroidAutoConfig {
     /// The `[projection]` keys a core.toml from before it has here.
     fn older_projection(&self) -> ProjectionKeys {
         ProjectionKeys {
-            dpi: self.dpi,
+            dpi: None,
             codec: self.codec,
             decoder: self.decoder,
             left_hand_drive: self.left_hand_drive,
@@ -480,7 +489,7 @@ mod tests {
         )
         .unwrap();
         let older = ProjectionConfig {
-            dpi: 140,
+            dpi: MEDIA_DPI,
             codec: CodecChoice::H265,
             decoder: DecoderChoice::Software,
             left_hand_drive: false,
@@ -490,23 +499,28 @@ mod tests {
         // Where both have a key, [projection]'s wins; the others still come
         // from before.
         let c = CoreConfig::parse(
-            "[projection]\ndpi = 160\ndecoder = \"auto\"\n\
-             [android_auto]\ndpi = 140\ndecoder = \"software\"\nleft_hand_drive = false",
+            "[projection]\ndecoder = \"auto\"\n\
+             [android_auto]\ndecoder = \"software\"\nleft_hand_drive = false",
         )
         .unwrap();
         assert_eq!(
             c.projection,
             ProjectionConfig {
-                dpi: 160,
+                dpi: MEDIA_DPI,
                 codec: CodecChoice::Auto,
                 decoder: DecoderChoice::Auto,
                 left_hand_drive: false,
             }
         );
-        // The DPI is checked wherever it is.
-        for text in ["[android_auto]\ndpi = 0", "[projection]\ndpi = 1001"] {
-            let error = CoreConfig::parse(text).unwrap_err().to_string();
-            assert!(error.contains("dpi must be 1..1000"), "{text}: {error}");
+        // The DPI, from before settings.toml's ui_size, changes nothing.
+        for text in [
+            "[projection]\ndpi = 160",
+            "[projection]\ndpi = 140",
+            "[projection]\ndpi = 0",
+            "[android_auto]\ndpi = 1001",
+        ] {
+            let c = CoreConfig::parse(text).unwrap();
+            assert_eq!(c.projection, ProjectionConfig::default(), "{text}");
         }
     }
     #[test]

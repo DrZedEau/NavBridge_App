@@ -374,7 +374,7 @@ const GNSS_RATES: [u32; 4] = [1, 2, 5, 10];
 const CODECS: [CodecChoice; 3] = [CodecChoice::H264, CodecChoice::H265, CodecChoice::Auto];
 
 /// For the board's `Next`: the choice after `current`, or the first after the
-/// last or a value not in the list, such as another DPI from core.toml.
+/// last or a value not in the list, such as a GNSS rate of the receiver's own.
 /// None for a key whose choices the board has.
 fn next(key: &str, current: &str) -> Option<String> {
     let choices: Vec<String> = match key {
@@ -435,9 +435,10 @@ fn hertz(rate: f64) -> String {
     }
 }
 
-/// "Normal", or the DPI itself when no size has it.
+/// "Small" or "Normal", by its DPI.
 fn ui_size(dpi: u32) -> String {
-    UiSize::with_dpi(dpi).map_or_else(|| dpi.to_string(), |size| size.name().into())
+    let size = UiSize::with_dpi(dpi).unwrap_or(UiSize::Normal);
+    size.name().into()
 }
 
 fn codec(codec: CodecChoice) -> &'static str {
@@ -685,9 +686,6 @@ mod tests {
         assert_eq!(next("GNSS_RATE", "4Hz"), "1Hz");
         assert_eq!(next("UI_SIZE", &ui_size(140)), "Normal");
         assert_eq!(next("UI_SIZE", &ui_size(160)), "Small");
-        // A DPI of core.toml's that no size has.
-        assert_eq!(ui_size(180), "180");
-        assert_eq!(next("UI_SIZE", "180"), "Small");
         assert_eq!(next("CODEC", "H264"), "H265");
         assert_eq!(next("CODEC", "H265"), "AUTO");
         assert_eq!(next("CODEC", "AUTO"), "H264");

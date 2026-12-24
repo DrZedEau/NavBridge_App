@@ -2024,7 +2024,7 @@ mod session_and_streams {
                 // 2.655 points a millimetre: 457 and 400 points wide.
                 (UiSize::Small.dpi(), [172, 103]),
                 (UiSize::Normal.dpi(), [151, 91]),
-                // core.toml's own, within what an iPhone takes.
+                // Any other, within what an iPhone takes.
                 (180, [134, 80]),
                 (120, [201, 121]),
                 (1, [400, 240]),

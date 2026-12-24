@@ -196,7 +196,7 @@ impl UiSize {
         }
     }
 
-    /// The size with this DPI, if one has it: core.toml can set any other.
+    /// The size with this DPI, if one has it.
     pub fn with_dpi(dpi: u32) -> Option<Self> {
         Self::ALL.into_iter().find(|size| size.dpi() == dpi)
     }

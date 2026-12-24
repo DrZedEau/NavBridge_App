@@ -165,7 +165,6 @@ socket_path = "/run/navbridge/core.sock"
 snapshot_interval_ms = 500
 
 [projection]
-dpi = 160
 codec = "auto"
 decoder = "auto"
 left_hand_drive = true
@@ -196,9 +195,9 @@ core.toml have these keys in `[android_auto]`,
 where they are still read, and the core logs that they now go in
 `[projection]`; a key set in both takes `[projection]`'s.
 
-`dpi` sets how large the phone draws its interface; the video stays 800x480.
-`ui_size` in settings.toml, which **Video → UI size** in the menu sets,
-overrides it:
+`ui_size` in settings.toml, which **Video → UI size** in the menu sets, is how
+large the phone draws its interface: Normal without one. The video stays
+800x480.
 
 | `ui_size` | Android Auto | The size CarPlay's screen is said to have |
 | --- | --- | --- |
@@ -207,8 +206,7 @@ overrides it:
 
 CarPlay takes no DPI: it draws its interface smaller on a larger screen. The
 core logs `CarPlay: the screen's size, by the UI size` when the iPhone asks. A
-settings.toml from before `ui_size` has `dpi` instead, still read until a size
-is chosen.
+`dpi` in core.toml or settings.toml, from before `ui_size`, is no longer read.
 
 `codec` is the video codec the phone is asked for: `"h264"`, which every phone
 encodes, `"h265"`, or `"auto"`, the default. Auto asks for the codec the board

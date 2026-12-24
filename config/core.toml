@@ -19,12 +19,6 @@ snapshot_interval_ms = 500
 [projection]
 # These settings take priority over older entries in [android_auto].
 
-# Interface size
-# Use 1 to 1000 DPI. The menu uses 140 for Small and 160 for Normal.
-# Android Auto receives DPI. CarPlay receives physical screen dimensions.
-# An explicit ui_size in settings.toml takes priority.
-dpi = 160
-
 # Video codec requested from Android Auto and CarPlay
 #   "auto"  Prefer hardware H.264 (CM4), then hardware HEVC (CM5),
 #           then software H.264

@@ -15,11 +15,8 @@ pub const PATH: &str = "/var/lib/navbridge/settings.toml";
 #[serde(default)]
 pub struct Saved {
     pub wireless_android_auto: bool,
-    /// How large the phone draws its interface, instead of core.toml's dpi.
+    /// How large the phone draws its interface; without one, Normal.
     pub ui_size: Option<UiSize>,
-    /// What ui_size replaced, an exact DPI: still read, until a size is
-    /// chosen.
-    pub dpi: Option<u32>,
     /// The projection's codec, instead of core.toml's.
     pub video_codec: Option<CodecChoice>,
     /// The codec's output volume and microphone gain, in percent of their range.
@@ -46,12 +43,9 @@ pub struct Saved {
 }
 
 impl Saved {
-    /// Keep Android Auto discovery and the UI greeting on the same valid DPI.
-    pub fn effective_dpi(&self, configured: u32) -> u32 {
-        self.ui_size
-            .map(UiSize::dpi)
-            .or(self.dpi.filter(|dpi| (1..=1000).contains(dpi)))
-            .unwrap_or(configured)
+    /// Keep Android Auto discovery and the UI greeting on the same DPI.
+    pub fn effective_dpi(&self) -> u32 {
+        self.ui_size.unwrap_or(UiSize::Normal).dpi()
     }
 }
 
@@ -174,7 +168,7 @@ fn formatted(saved: &Saved) -> io::Result<String> {
         }
         text.push('\n');
     }
-    // Retain legacy dpi and any settings added before their documentation.
+    // Retain any settings added before their documentation.
     text.push_str(&toml::to_string(&values).map_err(io::Error::other)?);
     Ok(text)
 }
@@ -227,7 +221,6 @@ mod tests {
 
         saved.default_phone = None;
         saved.ui_size = None;
-        saved.dpi = Some(120);
         let text = formatted(&saved).unwrap();
         assert_eq!(toml::from_str::<Saved>(&text).unwrap(), saved);
         assert!(text.contains("# ui_size ="));
@@ -236,20 +229,17 @@ mod tests {
     }
 
     #[test]
-    fn the_ui_size_or_an_older_valid_dpi_overrides_the_config() {
+    fn the_ui_size_is_normal_unless_chosen() {
         for (file, expected) in [
-            ("", 200),
+            ("", 160),
             ("ui_size = \"small\"", 140),
             ("ui_size = \"normal\"", 160),
-            // A file from before ui_size, whatever its DPI.
-            ("dpi = 140", 140),
-            ("dpi = 120", 120),
-            ("dpi = 0", 200),
-            ("dpi = 1001", 200),
-            ("dpi = 120\nui_size = \"small\"", 140),
+            // The DPI, from before ui_size, changes nothing.
+            ("dpi = 140", 160),
+            ("dpi = 160\nui_size = \"small\"", 140),
         ] {
             let saved: Saved = toml::from_str(file).unwrap();
-            assert_eq!(saved.effective_dpi(200), expected, "{file}");
+            assert_eq!(saved.effective_dpi(), expected, "{file}");
         }
     }
 
@@ -297,7 +287,6 @@ mod tests {
             Saved {
                 wireless_android_auto: true,
                 ui_size: Some(UiSize::Small),
-                dpi: None,
                 video_codec: Some(CodecChoice::Auto),
                 volume: Some(70),
                 microphone: None,
