@@ -222,8 +222,8 @@ impl VideoCodec {
     }
 }
 
-/// The codec chosen in core.toml, settings.toml or the CD changer menu: one
-/// of them, or Auto, which asks for the one the board decodes in hardware.
+/// The codec chosen in settings.toml or the CD changer menu: one of them, or
+/// Auto, which asks for the one the board decodes in hardware.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CodecChoice {

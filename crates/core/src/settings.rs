@@ -17,7 +17,7 @@ pub struct Saved {
     pub wireless_android_auto: bool,
     /// How large the phone draws its interface; without one, Normal.
     pub ui_size: Option<UiSize>,
-    /// The projection's codec, instead of core.toml's.
+    /// The projection's codec; without one, Auto.
     pub video_codec: Option<CodecChoice>,
     /// The codec's output volume and microphone gain, in percent of their range.
     pub volume: Option<u8>,

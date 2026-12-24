@@ -19,14 +19,6 @@ snapshot_interval_ms = 500
 [projection]
 # These settings take priority over older entries in [android_auto].
 
-# Video codec requested from Android Auto and CarPlay
-#   "auto"  Prefer hardware H.264 (CM4), then hardware HEVC (CM5),
-#           then software H.264
-#   "h264"  Offer H.264 only
-#   "h265"  Offer HEVC when supported, with H.264 as a fallback
-# An explicit video_codec in settings.toml takes priority.
-codec = "auto"
-
 # How NavBridge decodes the video
 #   "auto"      Try the hardware decoder first, then fall back to software
 #   "software"  Always use software decoding

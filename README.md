@@ -147,7 +147,7 @@ writes the file again.
 
 | File in source checkout | Installed location | Controls |
 | --- | --- | --- |
-| `config/settings.toml` | `/var/lib/navbridge/settings.toml` | Reverse view, PDC car and colours, automatic board display selection, wireless mode, preferred paired phone, audio levels, and overrides of the projection's UI size, codec and aspect ratio |
+| `config/settings.toml` | `/var/lib/navbridge/settings.toml` | Reverse view, PDC car and colours, automatic board display selection, wireless mode, preferred paired phone, audio levels, and the projection's UI size, codec and aspect ratio |
 | `config/core.toml` | `/opt/navbridge/config/core.toml` | Projection, hardware devices, I-Bus buttons, shutdown and car clock, and hotspot interface |
 | `config/frontend.toml` | `/opt/navbridge/config/frontend.toml` | Display width, scale, fullscreen and optional PDC artwork |
 | `config/keyboard.toml` | `/opt/navbridge/config/keyboard.toml` | Keyboard bindings |
@@ -165,7 +165,6 @@ socket_path = "/run/navbridge/core.sock"
 snapshot_interval_ms = 500
 
 [projection]
-codec = "auto"
 decoder = "auto"
 left_hand_drive = true
 
@@ -189,7 +188,7 @@ and which others an access point may use depends on the country. A hotspot
 created earlier moves to a changed interface or channel at its next start,
 keeping its name and password; the core logs `the hotspot follows core.toml`.
 
-`[projection]` sets `codec` and `decoder` for both Android Auto and CarPlay.
+`[projection]` sets `decoder` for both Android Auto and CarPlay.
 `left_hand_drive` applies to Android Auto. Older versions of
 core.toml have these keys in `[android_auto]`,
 where they are still read, and the core logs that they now go in
@@ -208,13 +207,14 @@ CarPlay takes no DPI: it draws its interface smaller on a larger screen. The
 core logs `CarPlay: the screen's size, by the UI size` when the iPhone asks. A
 `dpi` in core.toml or settings.toml, from before `ui_size`, is no longer read.
 
-`codec` is the video codec the phone is asked for: `"h264"`, which every phone
-encodes, `"h265"`, or `"auto"`, the default. Auto asks for the codec the board
+`video_codec` in settings.toml, which **Video → Codec** in the menu sets, is the
+video codec the phone is asked for: `"h264"`, which every phone encodes,
+`"h265"`, or `"auto"`, the default. Auto asks for the codec the board
 decodes in hardware, looked for when the first phone connects: H.264 where it
 can, as on the Pi 4 / CM4, else H.265, as on the Pi 5 / CM5. With none, or
 with `decoder = "software"`, it asks for H.264, which FFmpeg decodes faster in
 software. Auto skips a failed hardware decoder until the core restarts.
-An explicit `video_codec` in settings.toml overrides the core.toml preference.
+A `codec` in core.toml, from before, is no longer read.
 
 When H.265 is selected and FFmpeg can decode it, NavBridge offers HEVC
 alongside H.264. The iPhone can still choose H.264. The core logs the

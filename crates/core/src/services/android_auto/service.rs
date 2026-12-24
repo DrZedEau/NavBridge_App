@@ -55,9 +55,9 @@ pub struct ProjectionService {
 }
 
 impl ProjectionService {
-    /// settings.toml, kept in `settings`, has the UI size, the codec if it
-    /// replaces core.toml's, and the aspect ratio, for the size frames start
-    /// at. Decoded video goes to `frame_path`, for the UI.
+    /// settings.toml, kept in `settings`, has the UI size, the codec and the
+    /// aspect ratio, for the size frames start at. Decoded video goes to
+    /// `frame_path`, for the UI.
     pub fn start(
         config: AndroidAutoConfig,
         audio: AudioConfig,
@@ -70,7 +70,7 @@ impl ProjectionService {
         let state = Arc::new(RwLock::new(State {
             projection: ProjectionSnapshot {
                 dpi: saved.effective_dpi(),
-                codec: saved.video_codec.unwrap_or(config.projection.codec),
+                codec: saved.video_codec.unwrap_or_default(),
                 ..Default::default()
             },
             night: false,

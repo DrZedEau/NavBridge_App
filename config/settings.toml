@@ -22,8 +22,9 @@ theme = "amber"
 # The iPhone decides how to scale the interface. Video resolution stays the same.
 # ui_size = "normal"
 
-# Video codec. Leave commented to use codec in core.toml.
-#   "auto"  Prefer a codec the board can decode in hardware
+# Video codec requested from Android Auto and CarPlay. Leave commented for auto.
+#   "auto"  Prefer hardware H.264 (CM4), then hardware HEVC (CM5),
+#           then software H.264
 #   "h264"  Offer H.264 only
 #   "h265"  Offer HEVC when supported, with H.264 as a fallback
 # video_codec = "auto"
