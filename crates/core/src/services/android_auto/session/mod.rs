@@ -26,7 +26,7 @@ use crate::services::android_auto::tls::Tls;
 use crate::services::audio::Stream;
 use crate::services::gnss::Fix;
 use generated::aa as p;
-use navbridge_common::VideoCodec;
+use navbridge_common::{CodecChoice, VideoCodec};
 use protobuf::Message;
 use protocol::msg;
 use sensors::SpeedSource;
@@ -95,15 +95,25 @@ pub struct Session {
 }
 
 impl Session {
-    /// Android Auto learns both values during discovery. A mismatch ends
+    /// Android Auto negotiates display settings during discovery. A mismatch ends
     /// this session through the runner's USB or TCP reset path.
-    pub(super) fn check_display(&self, dpi: u32, margin_width: u32) -> Result<(), String> {
+    pub(super) fn check_display(
+        &self,
+        dpi: u32,
+        margin_width: u32,
+        codec: CodecChoice,
+    ) -> Result<(), String> {
         if self.config.margin_width != margin_width {
             return Err("the UI's shape changed: the phone starts again".into());
         }
         if self.config.projection.dpi != dpi {
             return Err(format!(
                 "Android Auto DPI changed to {dpi}, restarting the session"
+            ));
+        }
+        if self.config.projection.codec != codec {
+            return Err(format!(
+                "Android Auto codec preference changed to {codec:?}, restarting the session"
             ));
         }
         Ok(())

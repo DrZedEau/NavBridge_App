@@ -280,6 +280,8 @@ pub(super) fn runner(
             let config = {
                 let mut config = config.clone();
                 config.projection.dpi = dpi;
+                // Keep the menu choice separate from Auto's pick or a decoder fallback.
+                config.projection.codec = choice;
                 config.video_codec = codec;
                 config.margin_width = frame_size.margin_width();
                 config
@@ -330,9 +332,13 @@ pub(super) fn runner(
                 if video.stopped() {
                     return Err(DECODER_STOPPED.into());
                 }
-                let (must_yield, requested_dpi) = {
+                let (must_yield, requested_dpi, requested_codec) = {
                     let s = state.read().unwrap();
-                    (s.turns.android_must_yield(), s.projection.dpi)
+                    (
+                        s.turns.android_must_yield(),
+                        s.projection.dpi,
+                        s.projection.codec,
+                    )
                 };
                 // An iPhone that connected since takes the projection.
                 if must_yield {
@@ -341,7 +347,7 @@ pub(super) fn runner(
                     );
                     return close_session(&mut session, &transport, &inbox.woken);
                 }
-                session.check_display(requested_dpi, frame_size.margin_width())?;
+                session.check_display(requested_dpi, frame_size.margin_width(), requested_codec)?;
                 if video.decoder_changed() {
                     state.write().unwrap().projection.decoder = video.decoder();
                 }

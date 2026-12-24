@@ -424,38 +424,69 @@ fn discovery_asks_for_60_frames_a_second() {
         .video_configs[0];
     assert_eq!(video.video_fps(), 1);
 }
+/// Check the actual discovery response and that the session accepts its own settings.
+fn discover_display(dpi: u32, margin: u32, choice: CodecChoice, offered: VideoCodec) -> Session {
+    let mut config = AndroidAutoConfig::default();
+    config.projection.dpi = dpi;
+    config.projection.codec = choice;
+    config.video_codec = offered;
+    config.margin_width = margin;
+    let mut session = Session::new(config, false, false, false).unwrap();
+    let (tls, mut phone) = super::super::tls::tests::pair();
+    session.tls = tls;
+    session.outgoing.clear();
+    session
+        .message(0, msg::control::SERVICE_DISCOVERY_REQUEST, &[])
+        .unwrap();
+    let replies = sent(&mut session, &mut phone);
+    assert_eq!(replies[0].0, msg::control::SERVICE_DISCOVERY_RESPONSE);
+    let response = parse::<p::Discovery>(&replies[0].1).unwrap();
+    let video = &response.channels[VIDEO as usize - 1]
+        .av_channel
+        .as_ref()
+        .unwrap()
+        .video_configs[0];
+    assert_eq!((video.dpi(), video.margin_width()), (dpi, margin));
+    assert_eq!(
+        video.video_codec_type,
+        (offered == VideoCodec::H265).then_some(7)
+    );
+    assert!(session.check_display(dpi, margin, choice).is_ok());
+    session
+}
+
 #[test]
 fn dpi_changes_restart_android_auto_and_reach_the_next_discovery() {
     for (old, new) in [(160, 140), (140, 160)] {
         for margin in [0, 160] {
-            let connect = |dpi| {
-                let mut config = AndroidAutoConfig::default();
-                config.projection.dpi = dpi;
-                config.margin_width = margin;
-                let mut session = Session::new(config, false, false, false).unwrap();
-                let (tls, mut phone) = super::super::tls::tests::pair();
-                session.tls = tls;
-                session.outgoing.clear();
-                session
-                    .message(0, msg::control::SERVICE_DISCOVERY_REQUEST, &[])
-                    .unwrap();
-                let replies = sent(&mut session, &mut phone);
-                assert_eq!(replies[0].0, msg::control::SERVICE_DISCOVERY_RESPONSE);
-                let response = parse::<p::Discovery>(&replies[0].1).unwrap();
-                let video = &response.channels[VIDEO as usize - 1]
-                    .av_channel
-                    .as_ref()
-                    .unwrap()
-                    .video_configs[0];
-                assert_eq!((video.dpi(), video.margin_width()), (dpi, margin));
-                session
-            };
-            let active = connect(old);
-            assert!(active.check_display(old, margin).is_ok());
-            assert!(active.check_display(new, margin).is_err());
-            let restarted = connect(new);
-            assert!(restarted.check_display(new, margin).is_ok());
-            assert!(restarted.check_display(new, 160 - margin).is_err());
+            let active = discover_display(old, margin, CodecChoice::Auto, VideoCodec::H264);
+            assert!(active
+                .check_display(new, margin, CodecChoice::Auto)
+                .is_err());
+            let restarted = discover_display(new, margin, CodecChoice::Auto, VideoCodec::H264);
+            assert!(restarted
+                .check_display(new, 160 - margin, CodecChoice::Auto)
+                .is_err());
+        }
+    }
+}
+
+#[test]
+fn codec_changes_restart_once_even_when_auto_or_fallback_keeps_the_same_format() {
+    use CodecChoice::{Auto, H264, H265};
+    for (choice, offered) in [
+        (H264, VideoCodec::H264),
+        (H265, VideoCodec::H265),
+        (Auto, VideoCodec::H265),
+        (Auto, VideoCodec::H264),
+        (H265, VideoCodec::H264), // No HEVC decoder.
+    ] {
+        let session = discover_display(140, 160, choice, offered);
+        for requested in [H264, H265, Auto] {
+            assert_eq!(
+                session.check_display(140, 160, requested).is_err(),
+                requested != choice
+            );
         }
     }
 }

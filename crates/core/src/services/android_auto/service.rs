@@ -164,9 +164,12 @@ impl ProjectionService {
         }
         self.settings.update(|saved| saved.dpi = Some(dpi));
     }
-    /// A codec choice waits for the next connection.
+    /// Wake Android Auto to renegotiate a changed codec preference.
     pub fn set_codec(&self, codec: CodecChoice) {
-        self.state.write().unwrap().projection.codec = codec;
+        let previous = std::mem::replace(&mut self.state.write().unwrap().projection.codec, codec);
+        if previous != codec {
+            let _ = self.wake.try_send(());
+        }
         self.settings
             .update(|saved| saved.video_codec = Some(codec));
     }

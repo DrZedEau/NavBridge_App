@@ -226,9 +226,9 @@ the phone reduces updates for static screens. For a frontend update-rate log
 every 5 seconds, start with `NAVBRIDGE_FRAME_STATS=1 ./scripts/run_kms.sh`.
 
 Restart after editing projection settings in core.toml. Changing **Video → DPI**
-in the menu restarts an active Android Auto session immediately, over USB
-or Wi-Fi. The new density is saved for future connections. CarPlay keeps its
-current scale and session.
+or **Video → Codec** in the menu restarts an active Android Auto session
+immediately, over USB or Wi-Fi. NavBridge saves both preferences for future
+connections. These choices leave CarPlay running unchanged.
 
 Audio defaults use the stable
 ALSA card name `CODEC`: 48 kHz stereo music, 16 kHz mono speech/system streams
@@ -606,7 +606,7 @@ the board sends `value=Next`, and the core picks the next of its own choices:
 | --- | --- |
 | SETTINGS | `REVERSE` (`reverse_view`), `BODY_TYPE` (`car_model`), `AUTO_SWITCH`, `GNSS_RATE` (`gnss_rate_hz`: 1, 2, 5 or 10 Hz) |
 | AUDIO | `SPEAKERS` and `MIC` (`volume`, `microphone`), `CALLS` (`call_volume_db`) |
-| VIDEO | `DPI`, `CODEC` (`H264`, `H265` or `AUTO`, for the next phone), `FORMAT` (`aspect_ratio`) |
+| VIDEO | `DPI`, `CODEC` (`H264`, `H265` or `AUTO`), `FORMAT` (`aspect_ratio`) |
 | GNSS | `FIX`, `SATS`, `LAT`, `LON` |
 | SYSTEM | `MODEL`, `CPU`, `TEMP`, `RAM` |
 | PHONES | `PAIRING` (seconds left, `On` opens pairing, `Off` closes it), `PHONE1` to `PHONE4` (paired phones, `Disconnect`, or `Forget` to unpair) |

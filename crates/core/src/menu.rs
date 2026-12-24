@@ -235,7 +235,7 @@ impl Core {
                 }
             }
             Choice::VideoCodec(codec) => {
-                info!(?codec, "projection codec for the next phone");
+                info!(?codec, "Android Auto video codec selected");
                 self.projection.set_codec(codec);
             }
             Choice::Pairing(true) => self.bluetooth.start_pairing(),
