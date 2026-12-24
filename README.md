@@ -19,8 +19,12 @@ shows in its place (see [CD changer menu](#cd-changer-menu)). Reverse gear
 takes priority, including when the app starts in reverse or no phone is
 connected. Leaving reverse restores the latest projection frame automatically.
 
-To use NavBridge in the car, see [Using NavBridge in the car](docs/usage.md):
-the CD changer menu, wireless mode, pairing a phone and the car's buttons.
+## Documentation
+
+Browse the [NavBridge documentation](https://drzedeau.github.io/NavBridge_Docs/) online.
+
+For help with the CD changer menu, wireless mode, phone pairing and the car's
+buttons, see [Using NavBridge in the car](docs/usage.md).
 
 ![Reverse PDC display with front and rear sensor fields](docs/screenshots/reverse-pdc.png)
 
