@@ -155,6 +155,30 @@ impl<T> Unsaved<T> {
     }
 }
 
+/// Use the shipped layout for menu saves too. Each optional example stays
+/// commented until the user chooses a value for that setting.
+fn formatted(saved: &Saved) -> io::Result<String> {
+    let mut values = toml::Table::try_from(saved).map_err(io::Error::other)?;
+    let mut text = String::new();
+    for line in include_str!(concat!(env!("OUT_DIR"), "/settings.layout")).lines() {
+        let key = line
+            .strip_prefix("# ")
+            .and_then(|example| example.split_once(" = "))
+            .map_or(line, |(key, _)| key);
+        if let Some(value) = values.remove(key) {
+            text.push_str(&format!("{key} = {value}"));
+        } else if line.is_empty() || line.starts_with('#') {
+            text.push_str(line);
+        } else {
+            continue;
+        }
+        text.push('\n');
+    }
+    // Retain legacy dpi and any settings added before their documentation.
+    text.push_str(&toml::to_string(&values).map_err(io::Error::other)?);
+    Ok(text)
+}
+
 /// Written beside, then renamed, so that a power cut leaves the old file or
 /// the new one.
 fn write(path: &Path, saved: &Saved) -> io::Result<()> {
@@ -162,7 +186,7 @@ fn write(path: &Path, saved: &Saved) -> io::Result<()> {
         fs::create_dir_all(directory)?;
     }
     let partial = path.with_extension("tmp");
-    fs::write(&partial, toml::to_string(saved).map_err(io::Error::other)?)?;
+    fs::write(&partial, formatted(saved)?)?;
     fs::rename(partial, path)
 }
 
@@ -181,6 +205,34 @@ mod tests {
             (saved.aspect_ratio, saved.ui_size, saved.video_codec),
             (None, None, None)
         );
+        assert_eq!(
+            formatted(&saved).unwrap(),
+            include_str!("../../../config/settings.toml").replace("\r\n", "\n")
+        );
+    }
+
+    #[test]
+    fn menu_saves_keep_the_guidance_and_only_enable_selected_overrides() {
+        let mut saved = Saved {
+            ui_size: Some(UiSize::Small),
+            default_phone: Some("64:9D:38:E1:B6:24".into()),
+            ..Saved::default()
+        };
+        let text = formatted(&saved).unwrap();
+        assert_eq!(toml::from_str::<Saved>(&text).unwrap(), saved);
+        assert!(text.contains("\nui_size = \"small\"\n"));
+        assert!(!text.contains("# ui_size ="));
+        assert!(text.contains("# video_codec ="));
+        assert!(text.contains("\ndefault_phone = \"64:9D:38:E1:B6:24\"\n"));
+
+        saved.default_phone = None;
+        saved.ui_size = None;
+        saved.dpi = Some(120);
+        let text = formatted(&saved).unwrap();
+        assert_eq!(toml::from_str::<Saved>(&text).unwrap(), saved);
+        assert!(text.contains("# ui_size ="));
+        assert!(text.contains("# default_phone ="));
+        assert!(!text.contains("64:9D:38:E1:B6:24"));
     }
 
     #[test]

@@ -1,167 +1,242 @@
+# NavBridge core
+# On an installed Pi, edit /opt/navbridge/config/core.toml and restart
+# navbridge-core. Unknown settings prevent the core from starting.
+# Keep each setting under its section heading. Remove "# " from an optional
+# example to enable it. Keep the quotes around text values.
+
+# --- Connection to the display ----------------------------------------------
+
+# Unix socket path. Use the same path in frontend.toml.
+# Keep the path below for the systemd installation.
 socket_path = "/run/navbridge/core.sock"
+
+# Time between status updates to the display
+# Use 100 to 5000 milliseconds. Values outside this range are limited.
 snapshot_interval_ms = 500
 
-# The phone's picture for Android Auto and CarPlay. A
-# core.toml from before has these keys in [android_auto], where they are still
-# read; a key set here too wins.
+# --- Phone display ----------------------------------------------------------
+
 [projection]
-# How large the phone draws its interface, as an exact DPI: 160 is the menu's
-# Normal. CarPlay gets a screen size in millimetres from it. A ui_size in
-# settings.toml overrides it.
+# These settings take priority over older entries in [android_auto].
+
+# Interface size
+# Use 1 to 1000 DPI. The menu uses 140 for Small and 160 for Normal.
+# Android Auto receives DPI. CarPlay receives physical screen dimensions.
+# An explicit ui_size in settings.toml takes priority.
 dpi = 160
-# Android Auto and CarPlay share this preference. "auto" prefers hardware
-# H.264 (Pi 4 / CM4), then hardware HEVC (Pi 5 / CM5), then software H.264.
-# "h264" offers H.264 only. "h265" offers HEVC with H.264 fallback.
-# An explicit video_codec in settings.toml overrides it.
+
+# Video codec requested from Android Auto and CarPlay
+#   "auto"  Prefer hardware H.264 (CM4), then hardware HEVC (CM5),
+#           then software H.264
+#   "h264"  Offer H.264 only
+#   "h265"  Offer HEVC when supported, with H.264 as a fallback
+# An explicit video_codec in settings.toml takes priority.
 codec = "auto"
-# "auto": the board's hardware decoder, for H.264 the Pi 4 / CM4's, for H.265
-# the HEVC one of the Pi 4 and 5, else software, as for H.264 on the Pi 5 /
-# CM5; "software" never tries the hardware one.
+
+# How NavBridge decodes the video
+#   "auto"      Try the hardware decoder first, then fall back to software
+#   "software"  Always use software decoding
 decoder = "auto"
-# Which side the driver sits, which the phone's screen is laid out for.
+
+# Driver position for the Android Auto layout
+#   true   Driver sits on the left
+#   false  Driver sits on the right
 left_hand_drive = true
 
+# --- Android Auto -----------------------------------------------------------
+
 [android_auto]
-# Optional paired PEM files for a custom AA accessory identity:
+
+# Custom accessory certificate
+# Use the path to a PEM certificate. Set both certificate and private_key
+# together, or leave both commented to use the built-in identity.
 # certificate = "/opt/navbridge/config/headunit.crt"
+
+# Matching private key
+# Use the path to the PEM private key for the certificate above.
 # private_key = "/opt/navbridge/config/headunit.key"
-# Development: with no phone on USB, use the phone's Android Auto head unit
-# server (developer settings), forwarded by `adb forward tcp:5277 tcp:5277`.
+
+# Development only. Leave commented for normal use.
+# Use an IP address and port for the phone's Android Auto head unit server.
+# With no USB phone connected, enable the server in developer settings and
+# forward the port with adb forward tcp:5277 tcp:5277.
 # head_unit_server = "127.0.0.1:5277"
 
-[ibus]
+# --- CarPlay ----------------------------------------------------------------
+
+[carplay]
+
+# Wireless CarPlay
+#   true   Allow CarPlay when wireless_android_auto is true in settings.toml
+#   false  Disable CarPlay only
+# The iPhone starts over Bluetooth and connects to the hotspot on TCP port
+# 7000. Pairing records are in carplay-key.json beside settings.toml.
 enabled = true
-# The carrier board's microcontroller (NavBridge CM4: STM32C071), which decodes
-# the I-Bus and tells the core what happens in the car, in its USB protocol 1:
-# a firmware from before it is reported as too old. It sends the car's buttons
-# only while the screen shows NavBridge's picture, not the factory
-# navigation's. Its by-id name stays the same whichever ttyACM number it gets.
+
+# I2C device for the board's Apple MFi authentication chip
+# Use a Linux device path such as "/dev/i2c-10". On the NavBridge CM4 board,
+# load i2c-dev and enable the bus for your compute module.
+#   CM4  dtparam=i2c_vc=on
+#   CM5  dtparam=i2c_csi_dsi0=on
+mfi_bus = "/dev/i2c-10"
+
+# MFi chip address
+# Use a number from 0x08 to 0x77. The NavBridge board uses 0x10.
+# Comment out this setting to try 0x10 and then 0x11 automatically.
+mfi_address = 0x10
+
+# --- Wi-Fi hotspot ----------------------------------------------------------
+
+[wireless]
+# For the on/off switch and preferred phone, see settings.toml.
+
+# Wi-Fi interface for wireless Android Auto and CarPlay
+# Use the name shown by ip link. The Pi's built-in Wi-Fi is usually "wlan0".
+# Use 1 to 15 ASCII letters, digits, underscores, dots or hyphens.
+# The names "." and ".." are invalid.
+interface = "wlan0"
+
+# 5 GHz channel
+#   36, 40, 44, 48, 52, 56, 60, 64
+#   100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144
+#   149, 153, 157, 161, 165
+# Choose a channel your hardware and country allow. Channels 36, 40, 44
+# and 48 need no radar detection. Changing channels keeps the name and password.
+channel = 36
+
+# --- Sound and microphone ---------------------------------------------------
+
+[audio]
+
+# Audio devices
+#   true   Enable playback and microphone capture
+#   false  Disable NavBridge audio devices
+enabled = true
+
+# Speaker output
+# Use an ALSA playback device name. The default mixes music with navigation
+# and voice prompts. Use "default" for the system's default output.
+playback_device = 'plug:SLAVE="dmix:CARD=CODEC,DEV=0"'
+
+# Microphone input
+# Use an ALSA capture device name. The default shares the microphone and
+# opens it before playback starts. Use "default" for the system's input.
+capture_device = 'plug:SLAVE="dsnoop:CARD=CODEC,DEV=0"'
+
+# --- Reverse camera ---------------------------------------------------------
+
+[camera]
+
+# Video capture device. Set reverse_view to "camera" in settings.toml.
+# Use a USB capture device path under /dev/v4l/by-id/ or a CSI-2 decoder
+# path such as "/dev/video0". The device must provide YUYV or UYVY video.
+# Leave commented to use the first USB capture device.
+# device = "/dev/v4l/by-id/usb-fushicai_usbtv007_300000000002-video-index0"
+
+# --- Vehicle and ignition ---------------------------------------------------
+
+[ibus]
+
+# Connection to the vehicle's I-Bus
+#   true   Read the carrier board's buttons, ignition and vehicle data
+#   false  Run without the I-Bus connection
+enabled = true
+
+# Carrier board serial port
+# Use a Linux serial device path. A by-id path remains stable when ttyACM
+# numbers change. The board firmware must support USB protocol 1.
 device = "/dev/serial/by-id/usb-NavBridge_NavBridge_CM4_MCU-if00"
-# Shut the Pi down when the cluster reports the ignition off: at once, or after
-# shutdown_delay_s seconds unless it comes back on first (an engine restart,
-# say). The ignition counts whatever the screen shows.
+
+# Behaviour when the ignition turns off, regardless of which screen is shown
+#   true   Shut down the Pi after the delay below
+#   false  Leave the Pi running
 shutdown = true
+
+# Shutdown delay in whole seconds, used only when shutdown is true
+#   0          Shut down immediately
+#   1 or more  Wait this many seconds. Turning the ignition back on cancels it.
 shutdown_delay_s = 0
-# Set the car's clock from the Pi's local time once a start, as soon as the
-# board is connected and the Pi's clock is synchronized (GNSS or network).
+
+# Vehicle clock
+#   true   Set the car's clock once per start, after the Pi synchronizes
+#          its local time over GNSS or the network
+#   false  Leave the car's clock unchanged
 set_car_clock = true
 
-# What each of the car's buttons does, as button = "command", while the core
-# reads the I-Bus and NavBridge's picture shows. A button left out does
-# nothing. A button takes one command, but a command can be on several
-# buttons, and a misspelt name stops the core at start. The commands are named
-# as in keyboard.toml, which alone has quit; phone_key_<code> is here alone.
-#
-# A button acts once, when it is pressed: holding it or letting it go does
-# nothing more. Each detent of the knob counts as one press.
-#
-# The car's buttons. On the board monitor:
-#   preset_1 to preset_6        the six preset keys
-#   next, previous              the arrows, > and <
-#   menu                        the MENU key
-#   clock                       the CLOCK key
-#   tape_direction              the tape direction key
-#   knob_press                  pressing the knob
-#   knob_left, knob_right       turning the knob anticlockwise or clockwise
-# On the steering wheel:
-#   wheel_next, wheel_previous  the + and - keys
-#   wheel_send_end              the send/end key
-#   wheel_rt                    the R/T key
-# The board uses the others to switch the screen: telephone toggles it, and
-# AM, FM, MODE, RADIO, TONE, SELECT and INFO bring the factory navigation back
-# (the radio draws its menus there). Their presses always come while the
-# navigation's picture shows, so they have no name here and cannot be bound.
-#
-# Commands for Android Auto and CarPlay, which act only while the screen shows
-# a phone:
-#   next_track, previous_track  the next or previous track
-#   play_pause                  pauses or resumes
-#   voice_assistant             opens the phone's assistant
-#   answer_call                 answers a call
-#   end_call                    hangs up, or rejects an incoming call
-#   phone_home                  Android Auto's launcher, CarPlay's home screen
-#   open_maps                   the phone's navigation app, such as Google Maps
-#   open_media                  the phone's media screen
-# More keys for Android Auto, sent as they are, once per press, also only while
-# its screen shows; CarPlay gets nothing:
-#   phone_music                 the MUSIC key: the media screen, as open_media
-#   phone_app_switch            the APP_SWITCH key: the launcher, as phone_home
-#   phone_tel                   the TEL car key: the phone app's recent calls,
-#                               without calling
-#   phone_key_<code>            any key, by its Android or Android Auto code,
-#                               which the car then also says it has: say,
-#                               phone_key_2 (SOFT_RIGHT), phone_key_126 (PLAY),
-#                               phone_key_127 (PAUSE), phone_key_65541 to
-#                               phone_key_65543 (PRIMARY, SECONDARY, TERTIARY
-#                               button), phone_key_65544 (TURN_CARD)
-#
-# up/down change focus region, left/right move between items, select clicks,
-# and back goes back on the phone. home opens the phone's home screen.
-# Other controls:
-#   normal_mode         Android Auto's day mode, until the low beam changes
-#   night_mode          Android Auto's night mode, until the low beam changes
-#   parking_brake_on, parking_brake_off
-#                       no effect here: while the I-Bus is read, the car's
-#                       handbrake is the parking brake
+# --- Vehicle buttons --------------------------------------------------------
+
 [ibus.buttons]
+# Assign one quoted command per button. Several buttons can share a command.
+# Comment out a button to disable it. Each press or knob step acts once
+# while NavBridge is on screen. Unknown button or command names stop startup.
+#
+# Navigation
+#   "up", "down"        Switch focus areas
+#   "left", "right"     Move between items
+#   "select"            Activate the selected item
+#   "back"              Go back
+#   "home"              Open the phone's home screen
+#
+# Android Auto and CarPlay
+#   "next_track"        Skip to the next track
+#   "previous_track"    Return to the previous track
+#   "play_pause"        Pause or resume playback
+#   "voice_assistant"   Start the phone's assistant
+#   "answer_call"       Answer an incoming call
+#   "end_call"          Hang up or decline a call
+#   "phone_home"        Open the launcher or home screen
+#   "open_maps"         Open navigation
+#   "open_media"        Open the media screen
+#
+# Android Auto only
+#   "phone_music"       Send MUSIC to open the media screen
+#   "phone_app_switch"  Send APP_SWITCH to open the launcher
+#   "phone_tel"         Send TEL to show recent calls
+#   "phone_key_<code>"  Send a decimal Android or Android Auto key code
+#                       "phone_key_126" for play or "phone_key_127" for pause
+#                       "phone_key_65541" through "phone_key_65543" for the
+#                       primary, secondary and tertiary buttons
+#                       "phone_key_65544" for TURN_CARD
+#   "normal_mode"       Day mode until the low beams change
+#   "night_mode"        Night mode until the low beams change
+#   "parking_brake_on" and "parking_brake_off" have no effect with I-Bus
+#   enabled because the car reports its own handbrake state.
+#
+# The board reserves telephone, AM, FM, MODE, RADIO, TONE, SELECT and INFO
+# for switching displays. These buttons cannot be assigned here.
+
+# Six preset buttons on the monitor
 preset_1 = "voice_assistant"
 preset_2 = "back"
 preset_3 = "open_maps"
 preset_4 = "open_media"
 preset_5 = "up"
 preset_6 = "down"
+
+# Monitor arrows
 next = "next_track"
 previous = "previous_track"
+
+# MENU button
 menu = "phone_home"
-# clock has no command: a button left out does nothing.
+
+# CLOCK button (unassigned until you remove "# ")
+# clock = "home"
+
+# Tape direction button
 tape_direction = "play_pause"
+
+# Rotary knob (press, turn counterclockwise, turn clockwise)
 knob_press = "select"
 knob_left = "left"
 knob_right = "right"
+
+# Steering wheel + and - buttons
 wheel_next = "next_track"
 wheel_previous = "previous_track"
+
+# Steering wheel send/end button
 wheel_send_end = "voice_assistant"
+
+# Steering wheel R/T button
 wheel_rt = "answer_call"
-
-# The Wi-Fi that becomes the hotspot for wireless Android Auto.
-[wireless]
-# The interface, as `ip link` names it: the Pi's own Wi-Fi is wlan0.
-interface = "wlan0"
-# The hotspot's 5 GHz channel. 36, 40, 44 and 48 need no radar detection;
-# which others an access point may use depends on the country. A hotspot
-# created earlier moves here, keeping its name and password.
-channel = 36
-
-[audio]
-enabled = true
-# plug converts rates/channels; dmix mixes music and navigation/assistant streams.
-playback_device = 'plug:SLAVE="dmix:CARD=CODEC,DEV=0"'
-# dsnoop shares the microphone: the core keeps it running from its start, as
-# the codec does not start its input once its output plays.
-capture_device = 'plug:SLAVE="dsnoop:CARD=CODEC,DEV=0"'
-
-# Wireless CarPlay, and Apple's MFi authentication coprocessor on the board,
-# which signs the iPhone's challenges. With enabled = true, while wireless mode
-# is on, a paired iPhone starts it over Bluetooth (iAP2: authentication,
-# identification), gets the hotspot's network and is sent to the car's CarPlay
-# receiver on it (TCP port 7000), where it pairs and shows its screen, with
-# its sound and the car's microphone. The car's long-term key, and the iPhones
-# paired with it, are kept in carplay-key.json beside settings.toml.
-[carplay]
-# On as shipped; false turns it off.
-enabled = true
-# Its I2C bus. On the NavBridge CM4 board it is on the module's SDA0/SCL0
-# (pins 82 and 80): /dev/i2c-10 with a CM4 (dtparam=i2c_vc=on) and with a
-# CM5 (dtparam=i2c_csi_dsi0=on), once i2c-dev is loaded.
-mfi_bus = "/dev/i2c-10"
-# Its address on the bus, 0x08 to 0x77: 0x10 on this board. Left out, the core
-# tries 0x10, then 0x11, the two its address pin can set.
-mfi_address = 0x10
-
-# The reverse camera, which the core runs when reverse_view = "camera":
-# a USB 2.0 video grabber for an analog camera, giving YUYV or UYVY.
-[camera]
-# Left out, the first USB capture device, /dev/v4l/by-id/usb-*-video-index0,
-# whichever port it is on. Name one to choose among several, or an analog
-# decoder on the CSI-2 port as its /dev/videoN.
-# device = "/dev/v4l/by-id/usb-fushicai_usbtv007_300000000002-video-index0"

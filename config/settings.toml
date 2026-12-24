@@ -1,33 +1,82 @@
-# Operational preferences, read when the core starts: the display has no
-# settings screen. On an installed Pi, edit /var/lib/navbridge/settings.toml and
-# restart the core. The installer preserves existing values, and a choice made
-# in the CD changer menu is written here too.
-# In reverse show "pdc", "camera", or "none" (keep showing projection).
-reverse_view = "pdc"
-# PDC drawing: "e85", "e86", "e46", "e38", "e39", "e83", or a body type for
-# any car: "compact", "suv", "coupe", "sedan", or "touring".
-car_model = "sedan"
-# PDC colours: "amber", "green", or "blue".
-theme = "amber"
-# Ask the carrier board to select the Pi display when its port opens.
-auto_switch = true
-# GNSS fixes per second (1, 2, 5 or 10 in the menu). Omit to keep the receiver's own.
-# gnss_rate_hz = 5
+# NavBridge preferences
+# On an installed Pi, edit /var/lib/navbridge/settings.toml and restart
+# navbridge-core. The CD changer menu saves your choices here and restores
+# the standard comments each time it writes the file. Keep personal notes elsewhere.
+# Lines starting with # are comments. Remove "# " from an example setting
+# to enable it. Keep the quotes around text values.
 
-# Wireless mode, for Android Auto and CarPlay: the Wi-Fi becomes NavBridge's
-# hotspot. On as shipped; the CD changer menu's Wireless page switches it too.
-# Phones pair with the menu's Pair phone, or from bluetoothctl on the Pi (see
-# the README).
+# --- Display and video -------------------------------------------------------
+
+# Interface colour
+#   "amber" | "green" | "blue"
+theme = "amber"
+
+# Screen layout. Leave commented to use width in frontend.toml.
+#   "16:9"  Wide layout (400 x 240)
+#   "4:3"   Standard layout (320 x 240)
+# aspect_ratio = "4:3"
+
+# Phone interface size. Leave commented to use dpi in core.toml.
+#   "small"   140 DPI for Android Auto, 172 x 103 mm advertised to CarPlay
+#   "normal"  160 DPI for Android Auto, 151 x 91 mm advertised to CarPlay
+# The iPhone decides how to scale the interface. Video resolution stays the same.
+# ui_size = "normal"
+
+# Video codec. Leave commented to use codec in core.toml.
+#   "auto"  Prefer a codec the board can decode in hardware
+#   "h264"  Offer H.264 only
+#   "h265"  Offer HEVC when supported, with H.264 as a fallback
+# video_codec = "auto"
+
+# --- Wireless connections ---------------------------------------------------
+
+# Wireless Android Auto and CarPlay share this switch.
+#   true   Start the Wi-Fi hotspot and allow wireless projection
+#   false  Turn off wireless projection. USB Android Auto and calls still work.
 wireless_android_auto = true
-# With wireless enabled, optionally call only this paired Bluetooth address.
+
+# Preferred phone for automatic connection
+# Use a paired phone's Bluetooth address in the format shown below.
+# Leave commented to try all paired phones.
 # default_phone = "00:11:22:33:44:55"
 
-# Codec mixer levels (0..100). Omit to keep the hardware levels.
-# volume = 75
-# microphone = 50
-call_volume_db = 0 # -12..18
+# --- Audio ------------------------------------------------------------------
 
-# Optional overrides for core.toml's projection settings and frontend.toml's width.
-# ui_size = "normal" # the phone's interface, or "small"
-# video_codec = "auto" # or "h264", or "h265"
-# aspect_ratio = "4:3"
+# Speaker volume
+# Use 0 to 100 percent. Leave commented to keep the current mixer level.
+# volume = 75
+
+# Microphone gain
+# Use 0 to 100 percent. Leave commented to keep the current mixer level.
+# microphone = 50
+
+# Call volume adjustment relative to the main volume
+# Use -12 to 18 dB. Negative values make calls quieter, positive values
+# make them louder and 0 leaves the level unchanged.
+call_volume_db = 0
+
+# --- Vehicle and parking ----------------------------------------------------
+
+# Display when the carrier board connects
+#   true   Switch to NavBridge
+#   false  Keep the board's display selection
+auto_switch = true
+
+# Display when reversing
+#   "pdc"     Show parking sensor distances (Park Distance Control)
+#   "camera"  Show the camera configured in core.toml
+#   "none"    Keep the current screen
+reverse_view = "pdc"
+
+# Vehicle drawing for the parking sensors
+#   BMW chassis   "e38" | "e39" | "e46" | "e83" | "e85" | "e86"
+#   Body style    "compact" | "coupe" | "sedan" | "suv" | "touring"
+# A custom pdc_car image in frontend.toml takes priority.
+car_model = "sedan"
+
+# --- Satellite navigation ---------------------------------------------------
+
+# GNSS position updates per second
+# The menu offers 1, 2, 5 or 10 Hz. Choose a rate your receiver supports.
+# Leave commented to keep the receiver's current rate.
+# gnss_rate_hz = 5

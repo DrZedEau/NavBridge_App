@@ -1,17 +1,39 @@
-# Slint frontend configuration. An unknown key, such as a misspelled one, stops
-# the UI with an error, as in core.toml.
-socket_path = "/run/navbridge/core.sock"
-fullscreen = false
-reconnect_ms = 1000
-# Logical display width at 240 high. Use 400 or 320 (4:3).
-# An explicit aspect_ratio in settings.toml overrides this width.
+# NavBridge display
+# On an installed Pi, edit /opt/navbridge/config/frontend.toml and restart
+# navbridge-ui. Unknown settings prevent the UI from starting.
+
+# --- Screen -----------------------------------------------------------------
+
+# Layout width in logical pixels. Both layouts are 240 pixels high.
+#   400  Wide display ("16:9" in the menu)
+#   320  Standard display ("4:3" in the menu)
+# An aspect_ratio in settings.toml takes priority.
 width = 400
-# 1 for the panel. 2 draws the UI twice as large, with Android Auto's video at
-# its full size, for testing in a PC window (./scripts/run_desktop.sh --800x480
-# or --640x480).
+
+# Display scale
+#   1  Use the panel's normal size
+#   2  Double both dimensions for desktop testing (800 x 480 or 640 x 480)
 scale = 1
-# The car the PDC's page draws in reverse in place of settings.toml's
-# car_model, for a model the list does not have: an SVG seen from above with
-# the front to the left, whose lines the page colours in the theme's colour,
-# such as one traced from a blueprint. Left out, car_model's drawing.
+
+# Desktop window
+#   true   Open full screen
+#   false  Open in a window
+fullscreen = false
+
+# --- Parking sensors --------------------------------------------------------
+
+# Custom vehicle drawing for Park Distance Control (PDC)
+# Use the path to an SVG or PNG viewed from above, with the front facing left.
+# The UI colours the lines to match the theme. Remove "# " to use your image.
+# Leave commented to use car_model in settings.toml.
 # pdc_car = "/opt/navbridge/config/car.svg"
+
+# --- Connection to the core -------------------------------------------------
+
+# Unix socket path. Use the same path in core.toml.
+# Keep the path below for the systemd installation.
+socket_path = "/run/navbridge/core.sock"
+
+# Wait between connection attempts
+# Use 100 to 10000 milliseconds. Values outside this range are limited.
+reconnect_ms = 1000

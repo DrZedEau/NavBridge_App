@@ -1,37 +1,101 @@
-# Slint logical key names. Multiple physical/logical keys may map to one action.
+# NavBridge keyboard shortcuts
+# On an installed Pi, edit /opt/navbridge/config/keyboard.toml and restart
+# navbridge-ui. For the car's physical buttons, use [ibus.buttons] in core.toml.
+#
+# Each action takes a list of alternative keys. Use each key for one action.
+#   ["W"]          One key
+#   ["Up", "W"]    Either key works independently
+#   []             Disable this shortcut
+#
+# Accepted key names (case-insensitive)
+#   Characters   Any single character, such as "A", "1" or "+"
+#   Arrows       "Up", "Down", "Left", "Right" (also "UpArrow", etc.)
+#   Navigation   "Home", "PageUp", "PageDown", "Tab", "Backspace"
+#   Other keys   "Return" or "Enter", "Escape" or "Esc", "Space"
+#   Modifiers    "Control" or "Ctrl", "ControlR" or "RightControl",
+#                "Alt", "AltGr", "Shift"
+
 [bindings]
+
+# --- Navigation -------------------------------------------------------------
+
+# Move focus up
 up = ["Up", "W"]
+
+# Move focus down
 down = ["Down"]
+
+# Move left
 left = ["Left"]
+
+# Move right
 right = ["Right", "D"]
+
+# Activate the selected item
 select = ["Return", "Space"]
+
+# Go back one screen
 back = ["Backspace"]
+
+# Open the phone's home screen
 home = ["Escape", "Home"]
+
+# Close the NavBridge UI
 quit = ["Q"]
-# Day or night mode from any page; with the I-Bus read, until the low beam
-# next goes on or off.
+
+# --- Android Auto driving controls ------------------------------------------
+# With I-Bus enabled, the next low-beam change sets day or night mode.
+# The car's handbrake takes priority over both parking brake shortcuts.
+
+# Switch to day mode
 normal_mode = ["PageUp"]
+
+# Switch to night mode
 night_mode = ["PageDown"]
-# The parking brake, which lifts Android Auto's driving restrictions while on
-# (from any page), unless the I-Bus is read: its handbrake decides then. Until
-# the first press after the core starts, the car counts as moving.
+
+# Report the parking brake as applied
 parking_brake_on = ["Control", "ControlR"]
+
+# Report the parking brake as released
 parking_brake_off = ["Alt"]
 
-# Phone actions on the Android Auto screen (one command per press).
+# --- Android Auto and CarPlay -----------------------------------------------
+
+# Skip to the next track
 next_track = ["N"]
+
+# Return to the previous track
 previous_track = ["B"]
-voice_assistant = ["V"]
-answer_call = ["A"]
-end_call = ["E"]
-phone_home = ["H"]
-open_maps = ["M"]
-open_media = ["S"]
-# Pauses or resumes, depending on whether music is playing.
+
+# Pause or resume playback
 play_pause = ["P"]
-# Further keys for Android Auto, with no keyboard key until you give them one:
-# the media screen, as open_media; the launcher, as phone_home; the phone app's
-# recent calls.
+
+# Start the phone's voice assistant
+voice_assistant = ["V"]
+
+# Answer an incoming call
+answer_call = ["A"]
+
+# End a call or decline an incoming call
+end_call = ["E"]
+
+# Open the Android Auto launcher or CarPlay home screen
+phone_home = ["H"]
+
+# Open the navigation app
+open_maps = ["M"]
+
+# Open the media screen
+open_media = ["S"]
+
+# --- Extra Android Auto keys ------------------------------------------------
+# These actions have no shortcut until you assign a key.
+
+# Send the MUSIC key to open the media screen
 phone_music = []
+
+# Send the APP_SWITCH key to open the launcher
 phone_app_switch = []
+
+# Send the TEL key to show recent calls
 phone_tel = []
