@@ -18,8 +18,8 @@
    active USB or wireless session. CarPlay uses the same margins and 800x480,
    and takes no DPI: it draws its interface smaller on a larger screen, so the
    UI size sets the millimetres the display is said to measure, 172 by 103 for
-   Small and 151 by 91 for Normal. Changing the UI size or the codec restarts
-   CarPlay through the existing receiver.
+   Small and 151 by 91 for Normal. Changing the UI size, aspect ratio or codec
+   restarts CarPlay through the existing receiver.
 6. Video is H.264, or H.265 when chosen, decoded with FFmpeg: H.264 on the
    board's hardware decoder where there is one (Pi 4 / CM4), in software
    otherwise (Pi 5 / CM5); H.265 on the HEVC hardware of the Pi 4 and 5, in
@@ -527,17 +527,24 @@ turn the knob, up and down nudge it, select, back and home tap its buttons).
 On a 4:3 panel, as for Android Auto, GET /info's screen has a view area, the
 middle 640x480 of the 800x480 (`originXPixels` 80), which the iPhone draws in,
 as LIVI describes a view area; the decoder publishes that part, and touches
-land there, 80 columns in. A session that started with another shape, as
-before a 4:3 UI said its size, ends at the iPhone's next request, for the
-iPhone to start it again with the margins.
+land there, 80 columns in. When the UI reports new margins or the user changes
+the codec or UI size, the receiver closes the current projection connection.
+It keeps that connection registered until its streams have shut down. The
+iAP2 controller that started the projection then sends one new
+`CarPlayStartSession` over the same Bluetooth link without waiting for
+`CarPlayAvailability`. The start log includes `display_change=true`.
+If an availability message arrives during that start,
+the controller gives the new connection two seconds to arrive before acting
+on the message. An Android takeover, a menu disconnect or turning wireless
+mode off cancels the pending display restart.
+
 A session ends when the iPhone closes it, falls silent for 10 s (it asks POST
 /feedback every 2 s), or wireless mode ends. Switching wireless mode off also
 stops the receiver, releases its TCP port and withdraws its mDNS announcement.
 After switching it back on, the first iPhone to request a session starts a
-fresh receiver. With its iAP2 link still up, an
-iPhone whose session ended, refused or lost, says again that wireless CarPlay
-is available (CarPlayAvailability, seen within a second): CarPlayStartSession
-goes again, logged as `the last session ended`. While a connection is still
+fresh receiver. After an ordinary session loss, an iPhone can send
+`CarPlayAvailability` again on its existing iAP2 link to request another
+`CarPlayStartSession`. While a connection is still
 open at the receiver, as a lost one waits out its silence, that start waits
 for it to close; one silent for 60 s before pair-verify closes too. Each
 audio stream SETUP takes

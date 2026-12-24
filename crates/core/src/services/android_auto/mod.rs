@@ -19,7 +19,7 @@ mod service;
 mod tests;
 mod turns;
 
-pub use lent::{LentInput, LentScreen, ProjectionScreen};
+pub use lent::{CarPlayEndReason, LentInput, LentScreen, ProjectionScreen};
 pub use service::{CarBluetooth, ProjectionService};
 
 use std::sync::mpsc::{Receiver, SyncSender};

@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::iap2::accessory::{Controller, Hotspot, Note, StartSession, WifiConfiguration};
+use super::iap2::accessory::{Controller, Hotspot, Note, Restart, StartSession, WifiConfiguration};
 use super::iap2::authentication::{answer, Step};
 use super::iap2::control::*;
 use super::iap2::delivery::{Event, Link, DETECT_INTERVAL, DETECT_TRIES, SYN_INTERVAL, SYN_TRIES};
@@ -1090,12 +1090,12 @@ impl Hotspot for FakeHotspot {
         self.network.clone()
     }
 
-    fn session(&self) -> Result<StartSession, String> {
+    fn session(&self, _restart: &Restart) -> Result<StartSession, String> {
         self.session.clone()
     }
 
-    fn connected(&self) -> usize {
-        self.connected
+    fn busy(&self) -> bool {
+        self.connected > 0
     }
 
     fn held(&self) -> bool {
@@ -1166,7 +1166,8 @@ fn wireless_availability_sends_the_iphone_to_the_receiver_each_time_it_has_no_se
         Note::SessionStarted {
             address: "fe80::8aa2:9eff:fe53:8517".into(),
             port: 7000,
-            again: false
+            again: false,
+            display_change: false,
         }
     );
     let reply = reply.unwrap();
@@ -3306,7 +3307,7 @@ fn the_menu_ends_only_the_session_its_iphone_started() {
     let starts = |iphone: &str| {
         let generation = accessory.wireless_generation(iphone).unwrap();
         accessory
-            .listen(generation, iphone, || {
+            .listen(generation, iphone, &Restart::default(), || {
                 let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
                 super::receiver::test_receiver(&accessory, listener)
             })
@@ -3339,7 +3340,9 @@ fn the_menu_ends_only_the_session_its_iphone_started() {
     let mut b = connect(other, 2);
     assert!(accessory.forget(first).unwrap());
     assert!(accessory
-        .listen(stale, first, || panic!("stale iAP2 start"))
+        .listen(stale, first, &Restart::default(), || panic!(
+            "stale iAP2 start"
+        ))
         .is_err());
     assert_eq!(a.read(&mut [0]).unwrap(), 0);
     assert_eq!(accessory.connected(), 1);
@@ -3349,6 +3352,151 @@ fn the_menu_ends_only_the_session_its_iphone_started() {
     assert!(key.paired("A").is_none());
     assert!(key.paired("B").is_some());
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn display_restart_uses_the_same_iap2_link_without_new_availability() {
+    use super::{
+        receiver::{test_receiver, Receiver},
+        Accessory, CarPlayConfig,
+    };
+    use std::io::Read;
+    use std::net::{TcpListener, TcpStream};
+
+    // Use real TCP connections and the real session controller. Only the
+    // hotspot lookup, MFi chip and the iPhone are stand-ins.
+    struct LocalHotspot {
+        receiver: Receiver,
+        view_busy: std::cell::Cell<bool>,
+    }
+    impl Hotspot for LocalHotspot {
+        fn network(&self) -> Result<WifiConfiguration, String> {
+            Ok(start_session().network)
+        }
+        fn session(&self, restart: &Restart) -> Result<StartSession, String> {
+            self.receiver.expect_phone("phone", restart);
+            Ok(StartSession {
+                port: self.receiver.port,
+                ..start_session()
+            })
+        }
+        fn busy(&self) -> bool {
+            self.receiver.connected() > 0 || self.view_busy.get()
+        }
+        fn held(&self) -> bool {
+            false
+        }
+    }
+
+    let dir =
+        std::env::temp_dir().join(format!("navbridge-carplay-restart-{}", std::process::id()));
+    let accessory = Accessory::new(
+        CarPlayConfig::default(),
+        None,
+        "NavBridge".into(),
+        &dir.join("carplay-key.json"),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let hotspot = LocalHotspot {
+        receiver: test_receiver(&accessory, listener).unwrap(),
+        view_busy: std::cell::Cell::new(false),
+    };
+    let available = Message::new(
+        CARPLAY_AVAILABILITY,
+        vec![Parameter::group(1, &[Parameter::u8(0, 1)])],
+    );
+    let controller = || {
+        Controller::new(
+            Coprocessor::new(FakeChip::new(b"certificate")).unwrap(),
+            identity(),
+            [1, 2, 3, 4, 5, 6],
+            Offer::default(),
+        )
+    };
+    let mut link = controller();
+    let mut other = controller();
+    // Another link, even for this same phone, must not receive the restart.
+    other.handle(&available, &hotspot).unwrap();
+    let original = link.handle(&available, &hotspot).unwrap().0.unwrap();
+    assert_eq!(original.id, CARPLAY_START_SESSION);
+    let wait_for = |count| {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while hotspot.receiver.connected() != count {
+            assert!(Instant::now() < deadline, "receiver connection count");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let connect = || {
+        let stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        wait_for(1);
+        stream
+    };
+    let mut stream = connect();
+    assert_eq!(link.poll(&hotspot), None);
+    hotspot.view_busy.set(true);
+    hotspot.receiver.restart_session();
+    hotspot.receiver.restart_session();
+    assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+    wait_for(0);
+    assert_eq!(
+        link.poll(&hotspot),
+        None,
+        "old video worker still owns the view"
+    );
+    hotspot.view_busy.set(false);
+    assert_eq!(other.poll(&hotspot), None);
+    let (reply, note) = link.poll(&hotspot).unwrap();
+    assert_eq!(reply, Some(original));
+    assert!(matches!(
+        note,
+        Note::SessionStarted {
+            again: true,
+            display_change: true,
+            ..
+        }
+    ));
+    assert_eq!(link.poll(&hotspot), None);
+    // A crossing availability message must not send a duplicate start.
+    assert_eq!(
+        link.handle(&available, &hotspot).unwrap(),
+        (None, Note::SessionStarting)
+    );
+    assert_eq!(link.poll(&hotspot), None);
+    let stream = connect();
+    assert_eq!(link.poll(&hotspot), None);
+    drop(stream);
+    wait_for(0);
+    assert_eq!(link.poll(&hotspot), None, "ordinary disconnect");
+
+    // If the phone connected on its own, do not send a redundant start.
+    let old = connect();
+    hotspot.receiver.restart_session();
+    wait_for(0);
+    drop(old);
+    let replacement = connect();
+    assert_eq!(link.poll(&hotspot), None);
+    drop(replacement);
+    wait_for(0);
+    assert_eq!(link.poll(&hotspot), None);
+
+    // A takeover or menu disconnect cancels an outstanding display restart.
+    for takeover in [true, false] {
+        let _stream = connect();
+        hotspot.receiver.restart_session();
+        if takeover {
+            hotspot.receiver.end_sessions();
+        } else {
+            assert!(hotspot.receiver.end_session_of("phone"));
+        }
+        wait_for(0);
+        assert_eq!(link.poll(&hotspot), None);
+    }
+    drop(hotspot);
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -3372,7 +3520,10 @@ fn wireless_off_closes_the_receiver_and_only_a_new_link_can_restart_it() {
     let address = listener.local_addr().unwrap();
     accessory.set_wireless(true);
     let old = accessory.wireless_generation(phone).unwrap();
-    let port = accessory.listen(old, phone, || start(listener)).unwrap();
+    let restart = Restart::default();
+    let port = accessory
+        .listen(old, phone, &restart, || start(listener))
+        .unwrap();
     assert_eq!(port, address.port());
     let mut client = TcpStream::connect(address).unwrap();
     client
@@ -3386,18 +3537,34 @@ fn wireless_off_closes_the_receiver_and_only_a_new_link_can_restart_it() {
         );
         thread::sleep(Duration::from_millis(5));
     }
+    accessory
+        .wireless
+        .lock()
+        .unwrap()
+        .receiver
+        .as_ref()
+        .unwrap()
+        .restart_session();
+    assert!(restart.pending());
     accessory.set_wireless(false);
+    assert!(!restart.pending());
     assert_eq!(client.read(&mut [0]).unwrap(), 0);
     assert!(TcpStream::connect(address).is_err());
     assert!(!accessory.end_session_of(phone));
-    let late = || accessory.listen(old, phone, || panic!("stale iAP2 link started a receiver"));
+    let late = || {
+        accessory.listen(old, phone, &restart, || {
+            panic!("stale iAP2 link started a receiver")
+        })
+    };
     assert!(late().is_err());
     accessory.set_wireless(true);
     assert!(late().is_err());
     let new = accessory.wireless_generation(phone).unwrap();
     let listener = TcpListener::bind(address).unwrap();
     assert_eq!(
-        accessory.listen(new, phone, || start(listener)).unwrap(),
+        accessory
+            .listen(new, phone, &restart, || start(listener))
+            .unwrap(),
         port
     );
     // Disconnecting just one iPhone leaves the receiver listening.
@@ -3409,7 +3576,9 @@ fn wireless_off_closes_the_receiver_and_only_a_new_link_can_restart_it() {
     accessory.set_wireless(true);
     let idle = accessory.wireless_generation(phone).unwrap();
     let listener = TcpListener::bind(address).unwrap();
-    accessory.listen(idle, phone, || start(listener)).unwrap();
+    accessory
+        .listen(idle, phone, &restart, || start(listener))
+        .unwrap();
     accessory.set_wireless(false);
     assert!(TcpListener::bind(address).is_ok());
     std::fs::remove_dir_all(dir).unwrap();

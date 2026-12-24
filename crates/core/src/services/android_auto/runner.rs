@@ -8,7 +8,7 @@ use std::sync::{Arc, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::lent::{hand_over, CarPlayEnd};
+use super::lent::{hand_over, CarPlayEnd, CarPlayEndReason};
 use super::listen::{HeadUnitServer, WirelessListener};
 use super::service::CarBluetooth;
 use super::transport::Transport;
@@ -222,7 +222,7 @@ pub(super) fn runner(
                     "the Android phone takes the projection: CarPlay's session ends"
                 );
                 if let Some(end) = carplay_end.get() {
-                    end();
+                    end(CarPlayEndReason::AndroidTakeover);
                 }
                 let ended = hand_over(|| {
                     let s = state.read().unwrap();

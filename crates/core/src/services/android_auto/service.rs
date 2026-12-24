@@ -192,8 +192,9 @@ impl ProjectionService {
             );
             return;
         }
-        if self.frame_size.set(width, height) {
+        if self.screen.change_frame_size(width, height) {
             info!(width, height, "projection frames at the UI's size");
+            let _ = self.wake.try_send(());
         }
     }
 

@@ -32,8 +32,8 @@
 //!    iPhone speaks, as its duckAudio asks. Siri and calls hear the car's
 //!    microphone, from its capture device (`microphone`). A session ends
 //!    when the iPhone closes it, falls silent, or wireless mode ends. With
-//!    its iAP2 link still up, the iPhone then says again that CarPlay is
-//!    available, and is started again once no session runs at the receiver.
+//!    its iAP2 link still up, either the iPhone's availability message or a
+//!    display change can request a new session once the old streams close.
 //!
 //! The iPhone's video and the projection share the UI's projection view, and
 //! the session keeps the same rules as Android Auto's: one phone at a time,
@@ -89,10 +89,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use crate::services::android_auto::ProjectionScreen;
+use crate::services::android_auto::{CarPlayEndReason, ProjectionScreen};
 use crate::services::wifi::HotspotWatch;
 use audio::Devices;
-use iap2::accessory::{Hotspot, StartSession, WifiConfiguration};
+use iap2::accessory::{Hotspot, Restart, StartSession, WifiConfiguration};
 use iap2::identification::Identity;
 use keys::LongTermKey;
 use location::Location;
@@ -173,10 +173,13 @@ impl Accessory {
         // The screen keeps one callback across wireless off/on cycles.
         // Look up the current receiver for handovers and display changes.
         let accessory = Arc::downgrade(self);
-        screen.on_carplay_end_request(move || {
+        screen.on_carplay_end_request(move |reason| {
             if let Some(accessory) = accessory.upgrade() {
                 if let Some(receiver) = &accessory.wireless.lock().unwrap().receiver {
-                    receiver.end_sessions();
+                    match reason {
+                        CarPlayEndReason::DisplayChanged => receiver.restart_session(),
+                        CarPlayEndReason::AndroidTakeover => receiver.end_sessions(),
+                    }
                 }
             }
         });
@@ -245,6 +248,7 @@ impl Accessory {
         &self,
         generation: u64,
         iphone: &str,
+        restart: &Restart,
         start: impl FnOnce() -> Result<Receiver, String>,
     ) -> Result<u16, String> {
         let mut wireless = self.wireless.lock().unwrap();
@@ -255,7 +259,7 @@ impl Accessory {
             Some(receiver) => receiver,
             None => wireless.receiver.insert(start()?),
         };
-        receiver.expect_phone(iphone);
+        receiver.expect_phone(iphone, restart);
         Ok(receiver.port)
     }
 }
@@ -299,7 +303,7 @@ impl Hotspot for OnHotspot<'_> {
         })
     }
 
-    fn session(&self) -> Result<StartSession, String> {
+    fn session(&self, restart: &Restart) -> Result<StartSession, String> {
         let hotspot = self.up()?;
         let key = self.accessory.key.as_ref().map_err(Clone::clone)?;
         // The link-local address, as iPhones are given; without one, the
@@ -315,28 +319,30 @@ impl Hotspot for OnHotspot<'_> {
             }
         };
         let device_id = hotspot.bssid.to_uppercase();
-        let port = self.accessory.listen(self.generation, &self.iphone, || {
-            Receiver::start(
-                &Announcement {
-                    name: self.accessory.identity.name.clone(),
-                    interface: self.watch.interface().into(),
-                    device_id: device_id.clone(),
-                    public_key: key.public_hex(),
-                    pairing_id: key.pairing_id.clone(),
-                    bluetooth: self.bluetooth.map(|address| {
-                        address
-                            .iter()
-                            .map(|byte| format!("{byte:02X}"))
-                            .collect::<Vec<_>>()
-                            .join(":")
-                    }),
-                },
-                key.clone(),
-                self.accessory.config.clone(),
-                self.accessory.screen.get().cloned(),
-                self.accessory.sound.clone(),
-            )
-        })?;
+        let port = self
+            .accessory
+            .listen(self.generation, &self.iphone, restart, || {
+                Receiver::start(
+                    &Announcement {
+                        name: self.accessory.identity.name.clone(),
+                        interface: self.watch.interface().into(),
+                        device_id: device_id.clone(),
+                        public_key: key.public_hex(),
+                        pairing_id: key.pairing_id.clone(),
+                        bluetooth: self.bluetooth.map(|address| {
+                            address
+                                .iter()
+                                .map(|byte| format!("{byte:02X}"))
+                                .collect::<Vec<_>>()
+                                .join(":")
+                        }),
+                    },
+                    key.clone(),
+                    self.accessory.config.clone(),
+                    self.accessory.screen.get().cloned(),
+                    self.accessory.sound.clone(),
+                )
+            })?;
         Ok(StartSession {
             network: WifiConfiguration {
                 ssid: hotspot.ssid,
@@ -351,8 +357,13 @@ impl Hotspot for OnHotspot<'_> {
         })
     }
 
-    fn connected(&self) -> usize {
-        self.accessory.connected()
+    fn busy(&self) -> bool {
+        self.accessory.connected() > 0
+            || self
+                .accessory
+                .screen
+                .get()
+                .is_some_and(ProjectionScreen::carplay_has_view)
     }
 
     fn held(&self) -> bool {

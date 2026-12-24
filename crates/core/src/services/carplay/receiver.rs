@@ -17,6 +17,7 @@ use std::time::Duration;
 use super::audio::Devices;
 use super::bplist;
 use super::channel::{Opener, Sealer};
+use super::iap2::accessory::Restart;
 use super::keys::{hex, LongTermKey};
 use super::pairing::{ChannelKeys, PairSetup, PairVerify, Progress};
 use super::session::{Display, Session, PLIST_TYPE};
@@ -152,13 +153,25 @@ impl Connections {
     }
 }
 
+/// The Bluetooth link that sent this phone to the receiver.
+struct Expected {
+    device: Arc<str>,
+    restart: Restart,
+}
+
+impl Drop for Expected {
+    fn drop(&mut self) {
+        self.restart.cancel();
+    }
+}
+
 /// What each connection to the receiver needs.
 struct Context {
     /// The long-term key iPhones pair with.
     car: Arc<LongTermKey>,
     /// The Bluetooth device sent here by CarPlayStartSession. A new Arc
     /// distinguishes a fresh start even if the same phone pairs again.
-    started: Mutex<Option<Arc<str>>>,
+    started: Mutex<Option<Expected>>,
     /// Who the receiver is, for GET /info's answer.
     announcement: Announcement,
     /// Where the MFi coprocessor is, for auth-setup.
@@ -228,16 +241,40 @@ impl Receiver {
         })
     }
 
-    pub(super) fn expect_phone(&self, device: &str) {
+    pub(super) fn expect_phone(&self, device: &str, restart: &Restart) {
         let mut started = self.context.started.lock().unwrap();
-        if started.as_deref() != Some(device) {
-            *started = Some(device.into());
+        let device = match started.as_ref() {
+            Some(current) if current.device.as_ref() == device => current.device.clone(),
+            _ => device.into(),
+        };
+        *started = Some(Expected {
+            device,
+            restart: restart.clone(),
+        });
+    }
+
+    /// Keep the sockets registered through teardown. The iAP2 controller
+    /// can send its next start only after follow() has dropped the streams.
+    pub(super) fn restart_session(&self) {
+        let started = self.context.started.lock().unwrap();
+        let Some(current) = started.as_ref() else {
+            return;
+        };
+        let open = self.context.connections.0.lock().unwrap();
+        for connection in open
+            .iter()
+            .filter(|c| Arc::ptr_eq(&c.device, &current.device))
+        {
+            current.restart.request();
+            let _ = connection.stream.shutdown(Shutdown::Both);
         }
     }
 
     pub(super) fn end_session_of(&self, device: &str) -> bool {
         let mut started = self.context.started.lock().unwrap();
-        let current = started.as_deref() == Some(device);
+        let current = started
+            .as_ref()
+            .is_some_and(|s| s.device.as_ref() == device);
         if current {
             *started = None;
         }
@@ -255,6 +292,10 @@ impl Receiver {
 
     /// Ends the sessions of the iPhones connected now.
     pub fn end_sessions(&self) {
+        let started = self.context.started.lock().unwrap();
+        if let Some(current) = started.as_ref() {
+            current.restart.cancel();
+        }
         let ended = self.context.connections.end();
         if ended > 0 {
             info!(
@@ -307,13 +348,16 @@ fn accept(listener: TcpListener, wake: UnixStream, context: Arc<Context>) {
                 continue;
             }
         };
-        let Some(device) = started.clone() else {
+        let Some(current) = started.as_ref() else {
             continue;
         };
+        let device = current.device.clone();
         if let Err(e) = context.connections.add(peer, &stream, device.clone()) {
             warn!(%e, %peer, "CarPlay: could not track a connection");
             continue;
         }
+        // The phone may have reconnected on its own before the next iAP2 poll.
+        current.restart.cancel();
         drop(started);
         info!(%peer, "CarPlay: connection to the receiver");
         let serving = context.clone();
@@ -377,7 +421,7 @@ fn follow(stream: TcpStream, peer: SocketAddr, context: &Context, device: &Arc<s
         let started = context.started.lock().unwrap();
         if !started
             .as_ref()
-            .is_some_and(|active| Arc::ptr_eq(active, device))
+            .is_some_and(|active| Arc::ptr_eq(&active.device, device))
         {
             return;
         }
@@ -495,12 +539,6 @@ fn follow_encrypted(
                 return warn!(%e, %peer, "CarPlay: unreadable encrypted request to the receiver")
             }
         };
-        // A session can start before a 4:3 UI has said its size: it ends,
-        // for the iPhone to start it again with the margins that shape
-        // needs, as Android Auto's phone does.
-        if screen_margin(context.screen.as_ref()) != margin {
-            return info!(%peer, "CarPlay: the UI's shape changed; the session ends, for the iPhone to start it again");
-        }
         // Its keep-alive, every 2 s, is not worth a line.
         if request.path.ends_with("/feedback") {
             debug!(%peer, "CarPlay: feedback from the iPhone");

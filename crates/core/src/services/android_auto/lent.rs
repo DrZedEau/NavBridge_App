@@ -45,8 +45,14 @@ const INPUT_QUEUE: usize = 64;
 /// session to end; its own then starts anyway.
 pub(super) const HANDOVER: Duration = Duration::from_secs(3);
 
-/// Ends CarPlay's sessions for a handover or display renegotiation.
-pub(super) type CarPlayEnd = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
+/// Only display changes ask the same iPhone to come back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CarPlayEndReason {
+    DisplayChanged,
+    AndroidTakeover,
+}
+
+pub(super) type CarPlayEnd = Arc<OnceLock<Box<dyn Fn(CarPlayEndReason) + Send + Sync>>>;
 
 /// Waits until `done` holds or [`HANDOVER`] is up; returns whether it held.
 pub(super) fn hand_over(done: impl Fn() -> bool) -> bool {
@@ -94,6 +100,13 @@ impl ProjectionScreen {
         self.frame_size.margin_width()
     }
 
+    /// The screen thread may still own the view while the control
+    /// connection is already closed and the next iAP2 start is pending.
+    pub fn carplay_has_view(&self) -> bool {
+        let s = self.state.read().unwrap();
+        s.projection.phone_connected && !s.turns.android()
+    }
+
     /// An iPhone's CarPlay session starts: the projection and the sound are
     /// its own from now until the turn is dropped. An Android Auto session
     /// that runs ends first.
@@ -116,7 +129,7 @@ impl ProjectionScreen {
     }
 
     /// Register the receiver's session shutdown callback once.
-    pub fn on_carplay_end_request(&self, end: impl Fn() + Send + Sync + 'static) {
+    pub fn on_carplay_end_request(&self, end: impl Fn(CarPlayEndReason) + Send + Sync + 'static) {
         let _ = self.carplay_end.set(Box::new(end));
     }
 
@@ -138,10 +151,21 @@ impl ProjectionScreen {
         self.change_display(|projection| projection.codec = choice)
     }
 
-    /// An iPhone learns the physical size and codec during setup. Close its
-    /// control connection after releasing the state lock, keeping iAP2 alive.
+    /// Only changes to the view area require a new session. Doubling the
+    /// frontend's output size keeps the same projection geometry.
+    pub(super) fn change_frame_size(&self, width: u32, height: u32) -> bool {
+        let previous = self.margin_width();
+        if !self.frame_size.set(width, height) {
+            return false;
+        }
+        if self.margin_width() != previous {
+            self.restart_carplay();
+        }
+        true
+    }
+
     fn change_display(&self, update: impl FnOnce(&mut ProjectionSnapshot)) -> bool {
-        let active = {
+        {
             let mut s = self.state.write().unwrap();
             let projection = &mut s.projection;
             let previous = (projection.dpi, projection.codec);
@@ -149,15 +173,18 @@ impl ProjectionScreen {
             if previous == (projection.dpi, projection.codec) {
                 return false;
             }
-            s.turns.carplay()
-        };
-        if active {
+        }
+        self.restart_carplay();
+        true
+    }
+
+    fn restart_carplay(&self) {
+        if self.state.read().unwrap().turns.carplay() {
             if let Some(end) = self.carplay_end.get() {
                 info!("CarPlay: restarting the session for new display settings");
-                end();
+                end(CarPlayEndReason::DisplayChanged);
             }
         }
-        true
     }
 
     /// How many times CarPlay gave the projection to an Android phone: an

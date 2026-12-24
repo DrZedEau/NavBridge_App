@@ -4,13 +4,17 @@
 //! CarPlay is available, starts the session: CarPlayStartSession tells it
 //! where the car's CarPlay receiver is on the hotspot. An iPhone whose
 //! session has ended, refused or lost, says so again on the same link: it is
-//! started again, once no session runs at the receiver. Once the iPhone asks
+//! started again, once no session runs at the receiver. Display changes can
+//! also request a fresh start on the existing link. Once the iPhone asks
 //! for the car's position, each NMEA sentence of the types it asked for goes
 //! as LocationInformation. It does no I/O: each message from the iPhone gives
 //! the reply to send, if any, and a note for the log. The messages that come
 //! later are only noted, to learn what the iPhone asks.
 
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::authentication::{answer, Step};
 use super::control::*;
@@ -141,14 +145,41 @@ fn wireless_available(message: &Message) -> bool {
         })
 }
 
+/// A one-shot request shared only by the receiver and the iAP2 controller
+/// that started this projection. No queue survives a Bluetooth reconnect.
+#[derive(Clone, Default)]
+pub struct Restart(Arc<AtomicBool>);
+
+impl Restart {
+    pub fn request(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub fn pending(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub fn cancel(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+
+    fn take(&self) -> bool {
+        self.0.swap(false, Ordering::AcqRel)
+    }
+}
+
+/// Allow time for the Wi-Fi connection to arrive after an unsolicited start.
+/// Only a fresh availability message from the phone can trigger a retry.
+const START_GRACE: Duration = Duration::from_secs(2);
+
 /// What the controller asks of the hotspot.
 pub trait Hotspot {
     /// Its network, once it is up.
     fn network(&self) -> Result<WifiConfiguration, String>;
     /// Where the car's CarPlay receiver is on it, once it listens.
-    fn session(&self) -> Result<StartSession, String>;
-    /// The connections the receiver has now: a session runs while one is open.
-    fn connected(&self) -> usize;
+    fn session(&self, restart: &Restart) -> Result<StartSession, String>;
+    /// Whether a receiver connection or the previous screen is still active.
+    fn busy(&self) -> bool;
     /// An Android phone took the projection since the link opened, and has
     /// it: the iPhone's session waits.
     fn held(&self) -> bool;
@@ -183,12 +214,15 @@ pub enum Note {
         address: String,
         port: u16,
         again: bool,
+        display_change: bool,
     },
     /// Wireless CarPlay is available, but the receiver is not.
     SessionUnavailable(String),
     /// Wireless CarPlay is available again while a session still runs at the
     /// receiver: it starts once that ends.
     SessionWaits,
+    /// A phone's availability crossed our own start on the same link.
+    SessionStarting,
     /// Wireless CarPlay is available while an Android phone that took the
     /// projection has it: the session starts once it leaves.
     SessionHeld,
@@ -203,6 +237,10 @@ pub struct Controller<R> {
     bluetooth: [u8; 6],
     /// How many times CarPlayStartSession went on this link.
     starts: u32,
+    restart: Restart,
+    /// Coalesce an availability notification that crosses a display restart.
+    /// A later request still works if the phone ignored our first start.
+    restarting_until: Option<Instant>,
     /// The iPhone said wireless CarPlay is available while a session still
     /// ran at the receiver: it starts once that has ended.
     waiting: bool,
@@ -226,6 +264,8 @@ impl<R: Registers> Controller<R> {
             identity,
             bluetooth,
             starts: 0,
+            restart: Restart::default(),
+            restarting_until: None,
             waiting: false,
             offer,
             location: Vec::new(),
@@ -328,39 +368,73 @@ impl<R: Registers> Controller<R> {
             // The iPhone says so when it has no session: at first, and
             // again once one has ended, refused or lost, on the same link.
             CARPLAY_AVAILABILITY if wireless_available(message) => {
+                if self
+                    .restarting_until
+                    .is_some_and(|until| Instant::now() < until)
+                {
+                    self.waiting = true;
+                    return Ok((None, Note::SessionStarting));
+                }
                 if hotspot.held() {
                     self.waiting = true;
                     (None, Note::SessionHeld)
-                } else if hotspot.connected() > 0 {
+                } else if hotspot.busy() {
                     self.waiting = true;
                     (None, Note::SessionWaits)
                 } else {
                     self.waiting = false;
-                    self.start(hotspot)
+                    let restarting = self.restart.take();
+                    self.start(hotspot, restarting)
                 }
             }
             _ => (None, Note::Other(describe(message))),
         })
     }
 
-    /// The start an iPhone waits for, once the session that still ran when
-    /// it asked has ended; None, nothing to send. Called as the link idles.
+    /// After a display change the car initiates the start on the same link,
+    /// even if the phone has not repeated CarPlayAvailability. Wait until
+    /// the old connection has dropped its streams and released the view.
     pub fn poll(&mut self, hotspot: &impl Hotspot) -> Option<(Option<Message>, Note)> {
-        if !self.waiting || hotspot.connected() > 0 || hotspot.held() {
+        if let Some(until) = self.restarting_until {
+            if hotspot.busy() {
+                self.waiting = false;
+            } else if Instant::now() < until && !self.restart.pending() {
+                return None;
+            }
+            self.restarting_until = None;
+        }
+        if !self.waiting && !self.restart.pending() {
+            return None;
+        }
+        if hotspot.held() {
+            self.restart.cancel();
+            return None;
+        }
+        if hotspot.busy() {
+            return None;
+        }
+        // A takeover, Disconnect, or a spontaneous reconnection may have
+        // cancelled the restart while we checked the receiver.
+        let restarting = self.restart.take();
+        if !self.waiting && !restarting {
             return None;
         }
         self.waiting = false;
-        Some(self.start(hotspot))
+        Some(self.start(hotspot, restarting))
     }
 
     /// CarPlayStartSession, to the receiver on the hotspot.
-    fn start(&mut self, hotspot: &impl Hotspot) -> (Option<Message>, Note) {
-        match hotspot.session() {
+    fn start(&mut self, hotspot: &impl Hotspot, restarting: bool) -> (Option<Message>, Note) {
+        match hotspot.session(&self.restart) {
             Ok(start) => {
+                if restarting {
+                    self.restarting_until = Some(Instant::now() + START_GRACE);
+                }
                 let note = Note::SessionStarted {
                     address: start.address.clone(),
                     port: start.port,
                     again: self.starts > 0,
+                    display_change: restarting,
                 };
                 self.starts += 1;
                 let mutual = OFFERS_MUTUAL_AUTHENTICATION

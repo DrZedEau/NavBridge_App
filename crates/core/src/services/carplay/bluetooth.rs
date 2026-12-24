@@ -3,7 +3,7 @@
 //! The link comes up, the MFi coprocessor proves the accessory, the accessory
 //! identifies itself, the iPhone gets the hotspot's network, and, once it says
 //! wireless CarPlay is available, CarPlayStartSession sends it to the car's
-//! receiver, and again each time it says so after a session has ended. While
+//! receiver. A display change also requests a new session on this link. While
 //! the iPhone asks for the car's position, it gets the GNSS receiver's
 //! sentences as they come. Every step is logged, and so is whatever the
 //! iPhone sends after them.
@@ -149,7 +149,7 @@ pub fn serve(
         } else {
             seen = accessory.location.latest();
         }
-        // The start the iPhone asked for while a session still ran.
+        // A display restart or a start the iPhone requested during teardown.
         if let Some((reply, note)) = controller.poll(hotspot) {
             log(phone, note);
             if let Some(reply) = reply {
@@ -204,6 +204,7 @@ fn log(phone: &str, note: Note) {
             address,
             port,
             again: false,
+            ..
         } => info!(
             %phone,
             %address,
@@ -214,10 +215,12 @@ fn log(phone: &str, note: Note) {
             address,
             port,
             again: true,
+            display_change,
         } => info!(
             %phone,
             %address,
             port,
+            display_change,
             "CarPlay: the last session ended; CarPlayStartSession sent the iPhone to the receiver again"
         ),
         Note::SessionUnavailable(e) => warn!(
@@ -229,6 +232,7 @@ fn log(phone: &str, note: Note) {
             %phone,
             "CarPlay: the iPhone asks for a session while one still runs at the receiver; it starts once that ends"
         ),
+        Note::SessionStarting => debug!(%phone, "CarPlay: display restart already sent"),
         Note::SessionHeld => info!(
             %phone,
             "CarPlay: an Android phone took the projection; the iPhone's session starts once it leaves"

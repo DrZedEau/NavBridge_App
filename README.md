@@ -241,10 +241,11 @@ Measured animation rates can be below the requested maximum, especially when
 the phone reduces updates for static screens. For a frontend update-rate log
 every 5 seconds, start with `NAVBRIDGE_FRAME_STATS=1 ./scripts/run_kms.sh`.
 
-Restart after editing projection settings in core.toml. Changing **Video → Codec**
-in the menu immediately restarts the active CarPlay or Android Auto session
-to renegotiate video, and so does changing **Video → UI size**.
-NavBridge saves both preferences for future connections.
+Restart after editing projection settings in core.toml. Changing **Video → Codec**,
+**Video → Format** or **Video → UI size** in the menu restarts the active
+projection and saves the preference. For CarPlay, NavBridge requests a new
+session over the iPhone's existing Bluetooth link as soon as the old streams
+close. The iPhone determines how quickly video resumes.
 
 Audio defaults use the stable
 ALSA card name `CODEC`: 48 kHz stereo music, 16 kHz mono speech/system streams

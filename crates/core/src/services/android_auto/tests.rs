@@ -120,24 +120,52 @@ fn only_a_new_codec_preference_restarts_active_carplay() {
     use navbridge_common::{CodecChoice, VideoCodec};
     let (screen, _events) = test_screen();
     let (end, ended) = std::sync::mpsc::channel();
-    screen.on_carplay_end_request(move || end.send(()).unwrap());
+    screen.on_carplay_end_request(move |reason| end.send(reason).unwrap());
     assert!(screen.change_codec(CodecChoice::H264));
     assert!(ended.try_recv().is_err());
     let turn = screen.carplay_turn("iPhone");
     assert_eq!(screen.video_preferences().1, VideoCodec::H264);
     // Auto resolves to H.264 here, but the menu preference changed.
     assert!(screen.change_codec(CodecChoice::Auto));
-    ended.try_recv().unwrap();
+    assert_eq!(
+        ended.try_recv().unwrap(),
+        super::CarPlayEndReason::DisplayChanged
+    );
     drop(turn);
     let _next = screen.carplay_turn("iPhone");
     assert_eq!(screen.video_preferences().1, VideoCodec::H264);
     assert!(!screen.change_codec(CodecChoice::Auto));
     assert!(ended.try_recv().is_err());
     assert!(screen.change_codec(CodecChoice::H265));
-    ended.try_recv().unwrap();
+    assert_eq!(
+        ended.try_recv().unwrap(),
+        super::CarPlayEndReason::DisplayChanged
+    );
     assert_eq!(screen.video_preferences().1, VideoCodec::H265);
     assert!(!screen.change_codec(CodecChoice::H265));
     assert!(ended.try_recv().is_err());
+}
+
+#[test]
+fn carplay_restarts_for_new_margins_but_not_for_a_larger_window() {
+    let (screen, _events) = test_screen();
+    let (end, ended) = std::sync::mpsc::channel();
+    screen.on_carplay_end_request(move |reason| end.send(reason).unwrap());
+    assert!(screen.change_frame_size(320, 240));
+    assert!(ended.try_recv().is_err(), "idle");
+    let _turn = screen.carplay_turn("iPhone");
+    assert!(screen.change_frame_size(640, 480));
+    assert!(!screen.change_frame_size(640, 480));
+    assert!(ended.try_recv().is_err(), "still 4:3");
+    for (width, margin) in [(400, 0), (320, 160)] {
+        assert!(screen.change_frame_size(width, 240));
+        assert_eq!(screen.margin_width(), margin);
+        assert_eq!(
+            ended.try_recv().unwrap(),
+            super::CarPlayEndReason::DisplayChanged
+        );
+        assert!(ended.try_recv().is_err());
+    }
 }
 
 #[test]
@@ -145,7 +173,7 @@ fn only_a_new_ui_size_restarts_active_carplay_and_keeps_the_codec() {
     use navbridge_common::{CodecChoice, UiSize, VideoCodec};
     let (screen, _events) = test_screen();
     let (end, ended) = std::sync::mpsc::channel();
-    screen.on_carplay_end_request(move || end.send(()).unwrap());
+    screen.on_carplay_end_request(move |reason| end.send(reason).unwrap());
     assert!(screen.change_codec(CodecChoice::H265));
     assert!(screen.change_dpi(UiSize::Normal.dpi()));
     assert!(ended.try_recv().is_err());
@@ -159,7 +187,10 @@ fn only_a_new_ui_size_restarts_active_carplay_and_keeps_the_codec() {
         assert!(!screen.change_dpi(old));
         assert!(ended.try_recv().is_err());
         assert!(screen.change_dpi(new));
-        ended.try_recv().unwrap();
+        assert_eq!(
+            ended.try_recv().unwrap(),
+            super::CarPlayEndReason::DisplayChanged
+        );
         drop(turn);
         turn = screen.carplay_turn("iPhone");
         assert_eq!(screen.video_preferences(), (new, VideoCodec::H265));
@@ -174,8 +205,10 @@ fn the_view_is_lent_to_one_phone_at_a_time() {
     let (screen, received) = test_screen();
     let state = screen.state.clone();
     // Not lent: the input is Android Auto's.
+    assert!(!screen.carplay_has_view());
     assert!(!screen.give(LentInput::Key(NavigationKey::Select, true)));
     let mut lent = screen.lend("iPhone", "CarPlay").unwrap();
+    assert!(screen.carplay_has_view());
     // Lent: the phone that has the view gets it.
     let input = lent.take_input().unwrap();
     assert!(screen.give(LentInput::Key(NavigationKey::Select, true)));
@@ -211,6 +244,7 @@ fn the_view_is_lent_to_one_phone_at_a_time() {
     }
     // The phone gone, the view is back as it was, and so is the input.
     drop(lent);
+    assert!(!screen.carplay_has_view());
     assert!(!screen.give(LentInput::Key(NavigationKey::Back, true)));
     assert!(
         input.recv().is_err(),

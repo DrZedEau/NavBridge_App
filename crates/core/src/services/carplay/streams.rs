@@ -300,16 +300,15 @@ struct Until<'a> {
 
 impl Read for Until<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        loop {
+        // A busy iPhone may keep sending frames after the control socket
+        // closes. Teardown must also stop reads that never time out.
+        while self.on.load(Ordering::Relaxed) {
             match self.stream.read(buffer) {
-                Err(e) if timed_out(&e) => {
-                    if !self.on.load(Ordering::Relaxed) {
-                        return Err(io::Error::other(ENDED));
-                    }
-                }
+                Err(e) if timed_out(&e) => continue,
                 result => return result,
             }
         }
+        Err(io::Error::other(ENDED))
     }
 }
 
@@ -877,7 +876,7 @@ fn follow_screen(stream: TcpStream, kind: i128, key: [u8; 32], show: &Show, on: 
     let (mut frames, mut bytes, mut refused, mut others, mut unreadable) =
         (0u64, 0u64, 0u64, 0u64, 0u64);
     let mut logged = Instant::now();
-    loop {
+    while on.load(Ordering::Relaxed) {
         let (header, body) = match read_screen_message(&mut reader) {
             Ok(Some(message)) => message,
             Ok(None) => {
