@@ -124,43 +124,20 @@ fn only_a_new_codec_preference_restarts_active_carplay() {
     assert!(screen.change_codec(CodecChoice::H264));
     assert!(ended.try_recv().is_err());
     let turn = screen.carplay_turn("iPhone");
-    assert_eq!(screen.video_preferences().1, VideoCodec::H264);
+    assert_eq!(screen.preferred_codec(), VideoCodec::H264);
     // Auto resolves to H.264 here, but the menu preference changed.
     assert!(screen.change_codec(CodecChoice::Auto));
     ended.try_recv().unwrap();
     drop(turn);
     let _next = screen.carplay_turn("iPhone");
-    assert_eq!(screen.video_preferences().1, VideoCodec::H264);
+    assert_eq!(screen.preferred_codec(), VideoCodec::H264);
     assert!(!screen.change_codec(CodecChoice::Auto));
     assert!(ended.try_recv().is_err());
     assert!(screen.change_codec(CodecChoice::H265));
     ended.try_recv().unwrap();
-    assert_eq!(screen.video_preferences().1, VideoCodec::H265);
+    assert_eq!(screen.preferred_codec(), VideoCodec::H265);
     assert!(!screen.change_codec(CodecChoice::H265));
     assert!(ended.try_recv().is_err());
-}
-
-#[test]
-fn only_a_new_dpi_restarts_active_carplay_and_keeps_the_codec() {
-    use navbridge_common::{CodecChoice, VideoCodec};
-    let (screen, _events) = test_screen();
-    let (end, ended) = std::sync::mpsc::channel();
-    screen.on_carplay_end_request(move || end.send(()).unwrap());
-    assert!(screen.change_codec(CodecChoice::H265));
-    assert!(screen.change_dpi(160));
-    assert!(ended.try_recv().is_err());
-    let mut turn = screen.carplay_turn("iPhone");
-    for (old, new) in [(160, 140), (140, 160)] {
-        assert_eq!(screen.video_preferences(), (old, VideoCodec::H265));
-        assert!(!screen.change_dpi(old));
-        assert!(ended.try_recv().is_err());
-        assert!(screen.change_dpi(new));
-        ended.try_recv().unwrap();
-        drop(turn);
-        turn = screen.carplay_turn("iPhone");
-        assert_eq!(screen.video_preferences(), (new, VideoCodec::H265));
-        assert!(ended.try_recv().is_err());
-    }
 }
 
 #[test]

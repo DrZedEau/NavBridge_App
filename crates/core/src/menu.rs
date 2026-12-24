@@ -36,7 +36,7 @@ enum Choice {
     Volume(u8),
     Microphone(u8),
     CallVolume(i8),
-    /// Restart the active projection to apply a new display density.
+    /// Restart Android Auto to apply a new display density.
     Dpi(u32),
     VideoCodec(CodecChoice),
     /// Opens Bluetooth pairing, or closes it before its time.
@@ -229,7 +229,7 @@ impl Core {
             }
             Choice::Dpi(dpi) => {
                 if (1..=1000).contains(&dpi) {
-                    info!(dpi, "projection display density selected");
+                    info!(dpi, "Android Auto display density selected");
                     self.projection.set_dpi(dpi);
                     server.set_media_dpi(dpi);
                 }

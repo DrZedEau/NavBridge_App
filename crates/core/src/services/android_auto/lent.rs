@@ -45,7 +45,7 @@ const INPUT_QUEUE: usize = 64;
 /// session to end; its own then starts anyway.
 pub(super) const HANDOVER: Duration = Duration::from_secs(3);
 
-/// Ends CarPlay's sessions for a handover or display renegotiation.
+/// Ends CarPlay's sessions for a handover or codec renegotiation.
 pub(super) type CarPlayEnd = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
 
 /// Waits until `done` holds or [`HANDOVER`] is up; returns whether it held.
@@ -120,39 +120,29 @@ impl ProjectionScreen {
         let _ = self.carplay_end.set(Box::new(end));
     }
 
-    /// Read both settings together before CarPlay's first GET /info.
-    pub fn video_preferences(&self) -> (u32, VideoCodec) {
-        let (dpi, choice) = {
-            let s = self.state.read().unwrap();
-            (s.projection.dpi, s.projection.codec)
-        };
-        (dpi, self.codecs.preferred(choice))
+    /// Resolve the saved preference once per session, before GET /info.
+    pub fn preferred_codec(&self) -> VideoCodec {
+        let choice = self.state.read().unwrap().projection.codec;
+        self.codecs.preferred(choice)
     }
 
-    pub(super) fn change_dpi(&self, dpi: u32) -> bool {
-        self.change_display(|projection| projection.dpi = dpi)
-    }
-
+    /// An iPhone learns the codec during setup. Close its control connection
+    /// to renegotiate immediately, keeping the receiver and iAP2 link alive.
     pub(super) fn change_codec(&self, choice: CodecChoice) -> bool {
-        self.change_display(|projection| projection.codec = choice)
-    }
-
-    /// An iPhone learns the physical size and codec during setup. Close its
-    /// control connection after releasing the state lock, keeping iAP2 alive.
-    fn change_display(&self, update: impl FnOnce(&mut ProjectionSnapshot)) -> bool {
         let active = {
             let mut s = self.state.write().unwrap();
-            let projection = &mut s.projection;
-            let previous = (projection.dpi, projection.codec);
-            update(projection);
-            if previous == (projection.dpi, projection.codec) {
+            if s.projection.codec == choice {
                 return false;
             }
+            s.projection.codec = choice;
             s.turns.carplay()
         };
         if active {
             if let Some(end) = self.carplay_end.get() {
-                info!("CarPlay: restarting the session for new display settings");
+                info!(
+                    ?choice,
+                    "CarPlay: restarting the session for a new codec preference"
+                );
                 end();
             }
         }
