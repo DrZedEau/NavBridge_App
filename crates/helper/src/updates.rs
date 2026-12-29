@@ -1,8 +1,10 @@
 //! The page's Update section: what can be updated, and the updates themselves.
 //! They need maintenance mode, which the page switches: phones' sessions are
 //! held off while it is on, and while an update goes on. The Pi may use the
-//! phone's internet then, and while the section is open.
+//! phone's internet then, and while the section is open. Without internet, the
+//! page can send a NavBridge archive that the phone already has.
 
+use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -13,6 +15,7 @@ use crate::backend::Core;
 use crate::board::{self, Firmware};
 use crate::install;
 use crate::link;
+use crate::package::Sent;
 use crate::progress::{Progress, Step};
 use crate::releases::{Release, Releases, Standing, VERSION};
 use serde::Serialize;
@@ -35,6 +38,7 @@ pub struct Updates {
     core: Arc<Core>,
     releases: Releases,
     firmware: Option<Firmware>,
+    sent: Sent,
     /// Whether the phone's internet is used: the link follows it.
     internet: Arc<AtomicBool>,
     state: Mutex<State>,
@@ -53,6 +57,10 @@ struct State {
     /// When the app's update was started here, until its service says more.
     app_started: Option<SystemTime>,
     board: Option<Progress>,
+    /// The archive from the phone, until it is installed.
+    file: Option<Progress>,
+    /// Counts them: only the last one matters.
+    files: u64,
 }
 
 /// What the section shows.
@@ -70,7 +78,11 @@ pub struct View {
     pub release: Option<ReleaseView>,
     pub release_error: Option<String>,
     pub app: Option<Progress>,
+    /// The archive that the phone sends, or has sent.
+    pub file: Option<Progress>,
     pub board: BoardView,
+    /// This run of the helper: another one may have another page.
+    pub helper: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -93,11 +105,14 @@ pub struct BoardView {
 }
 
 impl Updates {
-    pub fn new(core: Arc<Core>, releases: Releases, firmware: &Path) -> Arc<Self> {
+    pub fn new(core: Arc<Core>, releases: Releases, firmware: &Path, sent: Sent) -> Arc<Self> {
+        // Of a helper before this one, which nothing offers any more.
+        sent.clear();
         Arc::new(Self {
             core,
             releases,
             firmware: Firmware::at(firmware),
+            sent,
             internet: Arc::default(),
             state: Mutex::default(),
             changed: Condvar::new(),
@@ -224,6 +239,8 @@ impl Updates {
             release,
             release_error,
             app,
+            file: state.file.clone(),
+            helper: std::process::id(),
             board: BoardView {
                 installed: self.core.board_firmware(),
                 waits: board::in_bootloader(),
@@ -248,9 +265,16 @@ impl Updates {
         self.changed.notify_all();
     }
 
-    fn busy(&self) -> bool {
+    /// An update goes on.
+    fn updating(&self) -> bool {
         let board = self.state.lock().unwrap().board.clone();
         [self.app(), board].iter().flatten().any(Progress::running)
+    }
+
+    /// Or a file comes.
+    fn busy(&self) -> bool {
+        let file = self.state.lock().unwrap().file.clone();
+        file.is_some_and(|file| file.running()) || self.updating()
     }
 
     /// Starts the app's update, if nothing speaks against it.
@@ -261,10 +285,96 @@ impl Updates {
         if let Some(reason) = self.refusal() {
             return Err(reason.into());
         }
+        // The service would install it instead.
+        self.sent.unchoose();
         install::start()?;
         info!("NavBridge's update starts");
         self.state.lock().unwrap().app_started = Some(SystemTime::now());
         Ok(())
+    }
+
+    /// Takes a NavBridge archive of `length` bytes from the phone, and looks
+    /// what it is. A later one takes its place, as the connection of one that was
+    /// lost can seem open for a while.
+    pub fn receive(&self, length: u64, from: &mut dyn Read) -> Result<(), String> {
+        if self.updating() {
+            return Err("Wait until the update is done.".into());
+        }
+        if let Some(reason) = self.refusal() {
+            return Err(reason.into());
+        }
+        let number = self.next_file(Some(Progress::at("", Step::Receiving)));
+        info!(length, "the phone sends a NavBridge archive");
+        let received = self.sent.receive(number, from, &mut |have| {
+            let percent = (have * 100 / length.max(1)).min(100) as u8;
+            let mut state = self.state.lock().unwrap();
+            state.seen = Some(Instant::now());
+            state.set_file(
+                number,
+                Progress {
+                    percent: Some(percent),
+                    ..Progress::at("", Step::Receiving)
+                },
+            )
+        });
+        let looked = received.and_then(|()| {
+            let checking = Progress::at("", Step::Checking);
+            self.state.lock().unwrap().set_file(number, checking);
+            self.sent.look(number)
+        });
+        let mut state = self.state.lock().unwrap();
+        if state.files != number {
+            self.sent.drop_part(number);
+            return Err("Another file came instead.".into());
+        }
+        let ready = looked.and_then(|version| self.sent.keep(number).map(|()| version));
+        match &ready {
+            Ok(version) => info!(%version, "the phone's archive can be installed"),
+            Err(e) => info!(%e, "the phone's archive cannot be installed"),
+        }
+        state.file = Some(match &ready {
+            Ok(version) => Progress::at(version, Step::Ready),
+            Err(e) => Progress::failed("", e),
+        });
+        ready.map(drop)
+    }
+
+    /// Installs the archive that the phone sent.
+    pub fn install_file(&self) -> Result<(), String> {
+        if self.busy() {
+            return Ok(());
+        }
+        if let Some(reason) = self.refusal() {
+            return Err(reason.into());
+        }
+        let file = self.state.lock().unwrap().file.clone();
+        let Some(file) = file.filter(|file| file.step == Step::Ready) else {
+            return Err("Choose a file first.".into());
+        };
+        self.sent.choose()?;
+        install::start().inspect_err(|_| self.sent.unchoose())?;
+        info!(version = %file.version, "the update from the phone's archive starts");
+        let mut state = self.state.lock().unwrap();
+        state.file = None;
+        state.app_started = Some(SystemTime::now());
+        Ok(())
+    }
+
+    /// The page wants the file no more, whole or still coming.
+    pub fn drop_file(&self) -> Result<(), String> {
+        if !self.updating() {
+            self.next_file(None);
+        }
+        Ok(())
+    }
+
+    /// Makes room for another file, and gives its number.
+    fn next_file(&self, file: Option<Progress>) -> u64 {
+        let mut state = self.state.lock().unwrap();
+        self.sent.clear();
+        state.files += 1;
+        state.file = file;
+        state.files
     }
 
     /// Starts the board's.
@@ -300,15 +410,20 @@ impl Updates {
     /// What the car's screen says while phones are held off; none while they
     /// are not.
     pub fn notice(&self) -> Option<String> {
-        let (maintenance, board) = {
+        let (maintenance, board, file) = {
             let state = self.state.lock().unwrap();
-            (state.maintenance, state.board.clone())
+            (state.maintenance, state.board.clone(), state.file.clone())
         };
         if board.is_some_and(|board| board.running()) {
             return Some("Updating the microcontroller\nKeep the ignition on".into());
         }
         if let Some(app) = self.app().filter(Progress::running) {
             return Some(app_notice(&app));
+        }
+        if let Some(percent) = file.and_then(|file| file.percent) {
+            return Some(format!(
+                "Receiving NavBridge: {percent}%\nKeep the ignition on, and the phone near"
+            ));
         }
         maintenance.then(|| "Maintenance mode is on\nAndroid Auto and CarPlay are paused".into())
     }
@@ -317,6 +432,15 @@ impl Updates {
 impl State {
     fn open(&self) -> bool {
         self.asked.is_some_and(|asked| asked.elapsed() < OPEN)
+    }
+
+    /// How the file goes, if it is still the last one.
+    fn set_file(&mut self, number: u64, progress: Progress) -> bool {
+        let last = self.files == number;
+        if last {
+            self.file = Some(progress);
+        }
+        last
     }
 
     fn switch(&mut self, on: bool) {
@@ -373,11 +497,82 @@ fn app_notice(app: &Progress) -> String {
 pub(crate) mod tests {
     use super::*;
     use crate::backend::tests::stand_in;
+    use crate::package::tests::{good, Folder};
 
-    /// Updates without GitHub, which answers nothing, and without firmware.
+    /// Updates without GitHub, which answers nothing, without firmware, and
+    /// without a place for files.
     pub(crate) fn none() -> Arc<Updates> {
+        keeping("/none".into())
+    }
+
+    pub(crate) fn keeping(folder: std::path::PathBuf) -> Arc<Updates> {
         let releases = Releases::new(Some("http://127.0.0.1:1".into()));
-        Updates::new(stand_in(), releases, Path::new("/none"))
+        Updates::new(stand_in(), releases, Path::new("/none"), Sent::at(folder))
+    }
+
+    #[test]
+    fn an_archive_from_the_phone_is_offered_once_it_is_whole() {
+        let folder = Folder::new("receive");
+        let updates = keeping(folder.0.join("cache"));
+        let archive = good(&folder.0, "v9");
+        let send = |bytes: &[u8]| updates.receive(bytes.len() as u64, &mut &bytes[..]);
+        let file = || updates.view().file;
+        assert!(send(&archive).unwrap_err().contains("maintenance"));
+        assert_eq!(file(), None);
+        updates.maintain(true).unwrap();
+        assert!(updates.install_file().unwrap_err().contains("Choose"));
+
+        send(&archive).unwrap();
+        assert_eq!(file(), Some(Progress::at("v9", Step::Ready)));
+        assert!(!updates.busy() && updates.notice().unwrap().contains("paused"));
+        // Another one takes its place, even one that is none.
+        assert!(send(b"a picture").unwrap_err().contains("no NavBridge"));
+        assert_eq!(file().unwrap().step, Step::Failed);
+        assert!(updates.install_file().unwrap_err().contains("Choose"));
+        send(&archive).unwrap();
+        updates.drop_file().unwrap();
+        assert_eq!(file(), None);
+        send(&archive).unwrap();
+        updates.maintain(false).unwrap();
+        assert!(updates.install_file().unwrap_err().contains("maintenance"));
+        updates.maintain(true).unwrap();
+        // Not in the middle of an update.
+        updates.set_board(Progress::at("v1", Step::Installing));
+        assert!(send(&archive).unwrap_err().contains("Wait"));
+        assert_eq!(file().unwrap().step, Step::Ready);
+    }
+
+    #[test]
+    fn a_file_shows_how_far_it_is_and_gives_way_to_the_next() {
+        struct Slow<'a>(&'a Updates, usize);
+        impl Read for Slow<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                self.1 += 1;
+                if self.1 == 3 {
+                    let file = self.0.view().file.unwrap();
+                    assert_eq!((file.step, file.percent), (Step::Receiving, Some(50)));
+                    assert!(self.0.busy());
+                    assert!(self
+                        .0
+                        .notice()
+                        .unwrap()
+                        .contains("Receiving NavBridge: 50%"));
+                    // The page cancels it.
+                    self.0.drop_file().unwrap();
+                }
+                buffer[..10].fill(0);
+                Ok(10)
+            }
+        }
+        let folder = Folder::new("slow");
+        let updates = keeping(folder.0.join("cache"));
+        updates.maintain(true).unwrap();
+        let ended = updates.receive(40, &mut Slow(&updates, 0));
+        assert!(ended.unwrap_err().contains("instead"));
+        assert_eq!(updates.view().file, None);
+        assert!(!updates.busy());
+        let left = std::fs::read_dir(folder.0.join("cache")).unwrap().count();
+        assert_eq!(left, 0);
     }
 
     #[test]

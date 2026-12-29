@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
+use crate::package::system;
 use serde::Deserialize;
 use tracing::{debug, warn};
 
@@ -273,18 +274,7 @@ fn by_version(build: &str, release: &str) -> Standing {
 
 /// The package build_kms.sh makes for this system.
 fn package() -> Result<String, String> {
-    let system = fs::read_to_string("/etc/os-release").map_err(|e| format!("os-release: {e}"))?;
-    let codename = system
-        .lines()
-        .find_map(|line| line.strip_prefix("VERSION_CODENAME="))
-        .ok_or("this system has no code name")?
-        .trim_matches('"');
-    // As Debian calls them.
-    let architecture = match std::env::consts::ARCH {
-        "aarch64" => "arm64",
-        "x86_64" => "amd64",
-        other => other,
-    };
+    let (codename, architecture) = system()?;
     Ok(format!("navbridge-{codename}-{architecture}.tar.gz"))
 }
 

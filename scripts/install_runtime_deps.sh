@@ -82,8 +82,9 @@ if $MISSING; then
     [[ $(dpkg-query -W -f '${db:Status-Status}' "$package" 2>/dev/null) == installed ]] || WANTED+=("$package")
   done
   if (( ${#WANTED[@]} )); then
-    apt-get update
-    apt-get install -y --no-install-recommends "${WANTED[@]}"
+    # An update without internet: the settings page shows the last line.
+    { apt-get update && apt-get install -y --no-install-recommends "${WANTED[@]}"; } ||
+      { echo "it needs system packages from the internet: ${WANTED[*]}" >&2; exit 1; }
   fi
 else
   apt-get install -y --no-install-recommends "${PACKAGES[@]}"

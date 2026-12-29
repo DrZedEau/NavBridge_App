@@ -8,7 +8,11 @@ use serde::{Deserialize, Serialize};
 pub enum Step {
     Starting,
     Downloading,
+    /// From the phone.
+    Receiving,
     Checking,
+    /// Received and checked: the page can install it.
+    Ready,
     /// Ready to install, once the car stands still.
     Waiting,
     Installing,
@@ -21,7 +25,7 @@ pub struct Progress {
     /// The version it brings.
     pub version: String,
     pub step: Step,
-    /// Of the download.
+    /// Of the download, or of what the phone sends.
     #[serde(default)]
     pub percent: Option<u8>,
     /// Why it failed.
@@ -47,6 +51,6 @@ impl Progress {
     }
 
     pub fn running(&self) -> bool {
-        !matches!(self.step, Step::Done | Step::Failed)
+        !matches!(self.step, Step::Ready | Step::Done | Step::Failed)
     }
 }

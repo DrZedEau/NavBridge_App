@@ -1,9 +1,11 @@
-//! Installs NavBridge's newest release, as root: navbridge-update.service runs
+//! Installs NavBridge, as root: navbridge-update.service runs
 //! `navbridge-helper --install-update`. The settings page's helper, which has
-//! no rights of its own, may only start that service: what gets installed is
-//! decided here, from GitHub alone, and never older than what runs.
+//! no rights of its own, may only start that service. It installs the newest
+//! release from GitHub, never one older than what runs; or, if the helper left
+//! one, the archive that the phone sent, whatever its version. Nothing but the
+//! phone vouches for that one: the page is for phones paired with the car alone.
 //!
-//! The release's own installer puts it in place. If NavBridge then does not
+//! The version's own installer puts it in place. If NavBridge then does not
 //! run as it should, what was there before comes back.
 
 use std::fs;
@@ -15,6 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::backend::Core;
+use crate::package::{version_in, Sent};
 use crate::progress::{Progress, Step};
 use crate::releases::{Release, Releases, Standing};
 use navbridge_common::ipc_client::IpcEvent;
@@ -80,14 +83,29 @@ fn tell(progress: Progress) {
     }
 }
 
-/// Finds, downloads, checks and installs the newest release.
+/// Installs the archive that the phone sent, or else finds, downloads, checks
+/// and installs the newest release.
 pub fn run(releases: &Releases, socket: String) -> Result<(), String> {
     tell(Progress::at("", Step::Starting));
     let mut version = String::new();
-    let installed = newest(releases).and_then(|release| {
-        version.clone_from(&release.version);
-        install(releases, &release, socket)
-    });
+    let sent = Path::new(FOLDER).join("sent.tar.gz");
+    let installed = if let Some(taken) = Sent::new().take(&sent) {
+        taken.and_then(|()| version_in(&sent)).and_then(|found| {
+            version = found;
+            info!(%version, "the archive from the phone");
+            install(&version, &sent, socket)
+        })
+    } else {
+        newest(releases).and_then(|release| {
+            version.clone_from(&release.version);
+            let (package, marker) = download(releases, &release)?;
+            install(&version, &package, socket)?;
+            let _ = fs::remove_file(&package);
+            let _ = fs::remove_file(&marker);
+            Ok(())
+        })
+    };
+    let _ = fs::remove_file(&sent);
     match &installed {
         Ok(()) => {
             info!(%version, "NavBridge is updated");
@@ -109,7 +127,9 @@ fn newest(releases: &Releases) -> Result<Release, String> {
     }
 }
 
-fn install(releases: &Releases, release: &Release, socket: String) -> Result<(), String> {
+/// Downloads the release. Its package stays, with the version beside it, until
+/// it is installed: the next try then need not download it again.
+fn download(releases: &Releases, release: &Release) -> Result<(PathBuf, PathBuf), String> {
     let version = &release.version;
     info!(%version, size = release.size, "downloading the release");
     let folder = Path::new(FOLDER);
@@ -129,14 +149,19 @@ fn install(releases: &Releases, release: &Release, socket: String) -> Result<(),
             });
         }
     })?;
+    Ok((package, marker))
+}
+
+fn install(version: &str, package: &Path, socket: String) -> Result<(), String> {
     tell(Progress::at(version, Step::Checking));
+    let folder = Path::new(FOLDER);
     let unpacked = folder.join("unpacked");
     let _ = fs::remove_dir_all(&unpacked);
     fs::create_dir_all(&unpacked).map_err(|e| format!("{}: {e}", unpacked.display()))?;
     run_command(
         Command::new("tar")
-            .args(["--no-same-owner", "-xzf"])
-            .arg(&package)
+            .args(["--no-same-owner", "-xf"])
+            .arg(package)
             .arg("-C")
             .arg(&unpacked),
     )?;
@@ -155,22 +180,21 @@ fn install(releases: &Releases, release: &Release, socket: String) -> Result<(),
     keep(Path::new("/"), &previous)?;
     info!(%version, "installing the release");
     let installed = run_command(Command::new("bash").arg(&installer).arg("--update"))
+        .map_err(|e| format!("could not be installed: {}", e.trim_end_matches('.')))
         .and_then(|()| started(&socket));
     if let Err(e) = installed {
         warn!(%e, "the new version does not run: the one before comes back");
         let back = restore(&previous).and_then(|()| started(&socket));
         let _ = fs::remove_dir_all(&unpacked);
         return Err(match back {
-            Ok(()) => format!("{version} could not be installed, so the version before is back."),
+            Ok(()) => format!("{version} {e}. The version before is back."),
             Err(again) => {
                 warn!(%again, "and neither does the version before");
-                format!("{version} could not be installed, and going back failed too.")
+                format!("{version} {e}. Going back to the version before failed too.")
             }
         });
     }
     let _ = fs::remove_dir_all(&unpacked);
-    let _ = fs::remove_file(&package);
-    let _ = fs::remove_file(&marker);
     Ok(())
 }
 
@@ -302,7 +326,7 @@ fn started(socket: &str) -> Result<(), String> {
             (_, now) => now.map(|now| (now, Instant::now())),
         };
     }
-    Err("NavBridge does not keep running".into())
+    Err("does not keep running".into())
 }
 
 /// The services' processes, while all of them run: another one after a

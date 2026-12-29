@@ -99,7 +99,7 @@ if (( DRY_RUN )); then
   echo "Will preserve existing config and enable ${UNITS[*]}."
   echo "Will let $INSTALL_USER switch the Wi-Fi hotspot through NetworkManager (polkit rule)."
   echo "Will let $INSTALL_USER shut the Pi down when the car's ignition stays off (polkit rule)."
-  echo "Will let $INSTALL_USER start $UPDATE_UNIT.service, which installs NavBridge's newest release (polkit rule)."
+  echo "Will let $INSTALL_USER start $UPDATE_UNIT.service, which installs NavBridge's newest release or an archive sent from the phone (polkit rule)."
   echo "Will install ${CALL_PACKAGES[*]} and run bluez-alsa as the hands-free device for calls only (no A2DP); bluealsa-aplay off."
   if (( SPLASH )); then
     echo "Will show $SPLASH_IMAGE on the panel while the Pi boots: navbridge-splash.service, started by udev when /dev/fb0 appears."
@@ -166,8 +166,8 @@ if (( UPDATE )); then
   "$ROOT/scripts/install_runtime_deps.sh" --missing
   there=$(dpkg-query -W -f '${db:Status-Status}\n' "${CALL_PACKAGES[@]}" 2>/dev/null | grep -cx installed || true)
   if (( there < ${#CALL_PACKAGES[@]} )); then
-    apt-get update
-    apt-get install -y --no-install-recommends "${CALL_PACKAGES[@]}"
+    { apt-get update && apt-get install -y --no-install-recommends "${CALL_PACKAGES[@]}"; } ||
+      { echo "it needs system packages from the internet: ${CALL_PACKAGES[*]}" >&2; exit 1; }
   fi
 else
   "$ROOT/scripts/install_runtime_deps.sh"

@@ -281,8 +281,8 @@ both show it. Turn Bluetooth tethering off when you are done.
 
 ### Updates
 
-The page's **Update** section updates NavBridge and the firmware of the board's
-microcontroller (MCU). Its buttons are grey until you turn on **Maintenance
+The page's **Update** section updates NavBridge, from GitHub or from a file on
+the phone, and the firmware of the board's microcontroller (MCU). Its buttons are grey until you turn on **Maintenance
 mode** at the top, with the car standing still and the ignition on.
 
 Maintenance mode ends Android Auto and CarPlay, and none starts while it is on.
@@ -296,6 +296,20 @@ after you closed the page. An update that runs goes on to its end.
   close the page. NavBridge restarts at the end, and the page comes back by
   itself. If the new version does not start, the one before comes back. Your
   settings are kept.
+- **NavBridge from a file.** This needs no internet in the car. Beforehand,
+  download the archive for your Pi's system from
+  [NavBridge's releases](https://github.com/DrZedEau/NavBridge_App/releases) to
+  the phone, such as `navbridge-trixie-arm64.tar.gz`, and leave it packed.
+  **Choose file** sends it over Bluetooth in a minute or two: keep the page open
+  meanwhile. NavBridge checks that the archive is whole and made for its system,
+  and shows its version. **Install** then goes on as above.
+  - Any version that has this page can be installed, older ones too, and so can
+    an archive you built yourself. Only the versions after v0.5.0-beta can
+    install from a file: going back to v0.5.0-beta takes that option away.
+  - A version that needs a system package the Pi does not have still needs the
+    internet. The page then says so, and the version before stays.
+  - Install only archives you trust: they get full control of the Pi. Any phone
+    paired with NavBridge can send one.
 - **Board firmware (MCU).** Each NavBridge comes with the firmware made for it.
   When the board has another one, **Install** writes it in a few seconds. The
   car's buttons and the CD changer input stop meanwhile. If it is cut short, the

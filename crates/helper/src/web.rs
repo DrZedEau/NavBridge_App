@@ -1,11 +1,11 @@
-//! The settings page: the page itself, and the settings and updates as JSON,
-//! at the Pi's address on the phone's network alone.
+//! The settings page: the page itself, the settings and updates as JSON, and
+//! the archives it sends, at the Pi's address on the phone's network alone.
 //!
 //! The phone needs no code: it is paired with the car. What is kept out is any
 //! other website open on it, which could otherwise have its browser send
 //! commands here.
 
-use std::io;
+use std::io::{self, Read};
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -88,8 +88,8 @@ impl Phone {
     }
 }
 
-/// "check" for a new release, "maintenance" mode on or off, or the update of
-/// the "app" or the "board".
+/// "check" for a new release, "maintenance" mode on or off, the update of the
+/// "app" or the "board", or the archive sent: install the "file" or "drop_file".
 #[derive(Deserialize)]
 struct Update {
     what: String,
@@ -105,7 +105,7 @@ struct Handler {
 }
 
 impl Handler {
-    fn answer(&self, request: &Request) -> Answer {
+    fn answer(&self, request: &mut Request) -> Answer {
         let inside = match request.peer.ip() {
             IpAddr::V4(peer) => self.link.has(peer),
             IpAddr::V6(_) => false,
@@ -121,9 +121,18 @@ impl Handler {
         }
         // A browser sends this type for another site's page only after asking
         // here, which gets no permission; reading, that page would get nothing
-        // anyway, but this one would seem to be open.
-        if request.header("Content-Type") != Some("application/json") {
+        // anyway, but this one would seem to be open. The same goes for a file's.
+        let file = (request.method.as_str(), request.path.as_str()) == ("POST", "/api/file");
+        let content = if file {
+            "application/octet-stream"
+        } else {
+            "application/json"
+        };
+        if request.header("Content-Type") != Some(content) {
             return Answer::status(415);
+        }
+        if request.coming.is_some() && !file {
+            return Answer::status(413);
         }
         if !self.opened.swap(true, Ordering::Relaxed) {
             info!("a phone opened the settings page");
@@ -135,8 +144,21 @@ impl Handler {
             ("POST", "/api/set") => self.set(&request.body),
             ("POST", "/api/phone") => self.phone(&request.body),
             ("POST", "/api/update") => self.update(&request.body),
+            ("POST", "/api/file") => self.file(request),
             _ => Answer::status(404),
         }
+    }
+
+    fn file(&self, request: &mut Request) -> Answer {
+        let received = match &mut request.coming {
+            Some(coming) => self.updates.receive(coming.length, coming),
+            None => {
+                let mut body: &[u8] = &request.body;
+                let length = body.len() as u64;
+                self.updates.receive(length, &mut body as &mut dyn Read)
+            }
+        };
+        self.updated(received)
     }
 
     fn set(&self, body: &[u8]) -> Answer {
@@ -170,9 +192,16 @@ impl Handler {
             "maintenance" => self.updates.maintain(update.on),
             "app" => self.updates.update_app(),
             "board" => self.updates.update_board(),
+            "file" => self.updates.install_file(),
+            "drop_file" => self.updates.drop_file(),
             _ => return Answer::status(400),
         };
-        match started {
+        self.updated(started)
+    }
+
+    /// The section as it is now, or why not.
+    fn updated(&self, done: Result<(), String>) -> Answer {
+        match done {
             Ok(()) => json(&self.updates.view()),
             Err(error) => {
                 let mut answer = json(&serde_json::json!({ "error": error }));
@@ -223,13 +252,18 @@ fn page() -> Answer {
 mod tests {
     use super::*;
     use crate::backend::tests::stand_in;
-    use crate::updates::tests::none;
+    use crate::package::tests::{good, Folder};
+    use crate::updates::tests::{keeping, none};
     use std::io::{Read, Write};
     use std::net::TcpStream;
 
     fn open() -> Site {
+        open_with(none())
+    }
+
+    fn open_with(updates: Arc<Updates>) -> Site {
         let link = Link::fixed("127.0.0.1:0".parse().unwrap());
-        Site::open(link, 0, stand_in(), none()).unwrap()
+        Site::open(link, 0, stand_in(), updates).unwrap()
     }
 
     /// The status, and the whole answer.
@@ -247,12 +281,27 @@ mod tests {
         body: &str,
     ) -> (u16, String) {
         let mut stream = TcpStream::connect(site.address.trim_start_matches("http://")).unwrap();
+        send(
+            &mut stream,
+            host,
+            &format!("{method} {path}"),
+            headers,
+            body.as_bytes(),
+        );
+        answer_of(stream)
+    }
+
+    fn send(stream: &mut TcpStream, host: &str, what: &str, headers: &str, body: &[u8]) {
         write!(
             stream,
-            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+            "{what} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}Content-Length: {}\r\n\r\n",
             body.len()
         )
         .unwrap();
+        stream.write_all(body).unwrap();
+    }
+
+    fn answer_of(mut stream: TcpStream) -> (u16, String) {
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();
         (answer[9..12].parse().unwrap(), answer)
@@ -343,6 +392,38 @@ mod tests {
         // Nothing says what to install: that is not the page's to choose.
         let other = r#"{"what":"https://example.com/navbridge.tar.gz"}"#;
         assert_eq!(ask(&site, "POST", "/api/update", JSON, other).0, 400);
+    }
+
+    #[test]
+    fn an_archive_is_sent_and_then_offered() {
+        const FILE: &str = "Content-Type: application/octet-stream\r\n";
+        let folder = Folder::new("upload");
+        let updates = keeping(folder.0.join("cache"));
+        let site = open_with(updates.clone());
+        let host = site.address.trim_start_matches("http://");
+        let file = |headers: &str, body: &[u8]| {
+            let mut stream = TcpStream::connect(host).unwrap();
+            send(&mut stream, host, "POST /api/file", headers, body);
+            answer_of(stream)
+        };
+        // Longer than what the other requests may have.
+        let mut archive = good(&folder.0, "v9");
+        archive.resize(archive.len().max(10_240), 0);
+        // Another website's page cannot send this type.
+        assert_eq!(file(JSON, &archive).0, 415);
+        assert_eq!(file("Content-Type: text/plain\r\n", &archive).0, 415);
+        let (status, answer) = file(FILE, &archive);
+        assert_eq!(status, 409);
+        assert!(answer.contains("Turn on maintenance mode"), "{answer}");
+        updates.maintain(true).unwrap();
+        let (status, answer) = file(FILE, &archive);
+        assert_eq!(status, 200, "{answer}");
+        assert!(answer.contains(r#""file":{"version":"v9","step":"ready""#));
+        let drop = r#"{"what":"drop_file"}"#;
+        let (status, answer) = ask(&site, "POST", "/api/update", JSON, drop);
+        assert_eq!(status, 200);
+        assert!(answer.contains(r#""file":null"#));
+        assert!(file(FILE, b"").1.contains("no NavBridge archive"));
     }
 
     #[test]

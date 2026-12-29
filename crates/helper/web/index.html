@@ -27,6 +27,7 @@ h2 { margin: 1.75rem 0 .5rem; font-size: .95rem; font-weight: 600; color: var(--
 .value.none { color: var(--dim); }
 button, select, input { font: inherit; color: inherit; }
 button { min-height: 2.75rem; padding: .4rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: #22252a; cursor: pointer; }
+.line button { flex: none; }
 button.main { background: var(--accent); border-color: var(--accent); color: #14110a; font-weight: 600; }
 button.bad { color: var(--bad); }
 select { max-width: 55%; min-height: 2.75rem; padding: .4rem .7rem; border: 1px solid var(--line); border-radius: 10px; background: #22252a; }
@@ -148,7 +149,7 @@ function lost() {
   note(installing ? "NavBridge restarts for its update. This page continues by itself."
     : "No answer from NavBridge. Check that Bluetooth tethering is still on.");
   for (const row of rows.values()) row.enable(false);
-  for (const card of [mode, app, board]) if (card) card.button.disabled = true;
+  for (const card of [mode, app, file, board]) if (card) card.button.disabled = true;
 }
 
 // One control for each setting, made once and then kept up to date, so that a
@@ -279,10 +280,11 @@ function show(state) {
   showPhones(state);
 }
 
-// The Update section: maintenance mode, then a card for NavBridge and one for
-// the board, each with what it has, its button, and how its update goes.
+// The Update section: maintenance mode, then a card for NavBridge from GitHub,
+// one for an archive on this phone and one for the board, each with what it has,
+// its button, and how its update goes.
 const mode = { button: $("maintenance") };
-let app, board, version, installing = false;
+let app, file, board, helper, sendingFile, installing = false;
 
 function card(title, action, what, text) {
   const has = el("p", { className: "help" });
@@ -303,7 +305,8 @@ function card(title, action, what, text) {
 const STEPS = {
   starting: () => "Starting…",
   downloading: ({ percent }) => `Downloading: ${percent ?? 0}%`,
-  checking: () => "Checking the download…",
+  receiving: ({ percent }) => `Sending to NavBridge: ${percent ?? 0}%. Keep this page open.`,
+  checking: () => "Checking the file…",
   waiting: () => "Ready. It installs once the car stands still.",
   installing: () => "Installing. Keep the ignition on.",
 };
@@ -318,7 +321,7 @@ function showCard(card, { has, enabled, progress, done, error }) {
   card.said.hidden = !text;
   card.said.classList.toggle("bad", !running && !!failed);
   card.bar.hidden = !running;
-  if (progress?.step === "downloading") card.bar.value = progress.percent ?? 0;
+  if (["downloading", "receiving"].includes(progress?.step)) card.bar.value = progress.percent ?? 0;
   else card.bar.removeAttribute("value");
   card.button.hidden = !!running;
   card.button.disabled = !enabled;
@@ -338,18 +341,57 @@ async function start(card, what, on) {
   refresh();
 }
 
+// How it goes comes with the section's state, as for the rest.
+async function sendFile(chosen) {
+  const sender = sendingFile = new AbortController();
+  file.error = undefined;
+  file.button.disabled = true;
+  sent++;
+  const answering = fetch("/api/file", {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: chosen,
+    signal: sender.signal,
+  });
+  setTimeout(refresh, 300);
+  try {
+    const { error } = await (await answering).json();
+    if (sendingFile === sender) file.error = error;
+  } catch {
+    // Cancelled, or lost: NavBridge knows how far it came, if it still answers.
+  }
+  if (sendingFile === sender) sendingFile = undefined;
+  refresh();
+}
+
+function dropFile() {
+  sendingFile?.abort();
+  start(file, "drop_file");
+}
+
 function showUpdates(state) {
-  // The page itself is updated too.
-  if (version !== undefined && version !== state.version) return location.reload();
-  version = state.version;
+  // The page itself is updated too, and comes from the helper that runs.
+  if (helper !== undefined && helper !== state.helper) return location.reload();
+  helper = state.helper;
   installing = state.app?.step === "installing";
   if (!app) {
     app = card("NavBridge", "Update", "app", "Downloaded from GitHub over this phone's internet, unless NavBridge has Wi-Fi. NavBridge restarts at the end, and goes back to the version before if the new one does not start.");
     app.more.append(el("button", { textContent: "Check again", onclick: () => start(app, "check") }));
+    file = card("NavBridge from a file", "Choose file", "file", "No internet needed: download the archive from NavBridge's releases on GitHub beforehand, for example navbridge-trixie-arm64.tar.gz. Sending it takes a minute or two. Install only files you trust: they get full control of the Pi.");
+    const picker = el("input", { type: "file", hidden: true });
+    picker.onchange = () => {
+      const [chosen] = picker.files;
+      if (chosen) sendFile(chosen);
+      // The same one can then be chosen again.
+      picker.value = "";
+    };
+    file.drop = el("button", { onclick: dropFile });
+    file.more.append(file.drop, picker);
+    file.button.onclick = () => (file.ready ? start(file, "file") : picker.click());
     board = card("Board firmware (MCU)", "Install", "board", "It comes with NavBridge. The car's buttons and the CD changer input stop for a few seconds. If it is cut short, open this page again and install it again.");
   }
   const { release, board: mcu } = state;
-  const busy = [state.app, mcu.progress].some((progress) => progress && STEPS[progress.step]);
+  const busy = [state.app, state.file, mcu.progress].some((progress) => progress && STEPS[progress.step]);
   note(state.running || busy ? state.blocked && !busy ? state.blocked : "" : "NavBridge is starting. This page continues by itself.");
   const ready = state.running && !state.blocked && !busy;
   mode.button.checked = state.maintenance;
@@ -370,11 +412,27 @@ function showUpdates(state) {
     has: `Installed: ${current}. ` + (release ? more[release.standing] : state.release_error ? "" : "Looking for a new version…"),
     enabled: enabled && release?.standing === "newer",
     progress: state.app,
-    done: `NavBridge is updated to ${state.app?.version}.`,
+    done: `NavBridge now runs ${state.app?.version}.`,
     error: app.error ?? (state.app ? undefined : state.release_error ?? undefined),
   });
 
   app.more.hidden = busy || release?.standing === "newer" || !(release || state.release_error);
+
+  const receiving = state.file?.step === "receiving";
+  file.ready = state.file?.step === "ready";
+  // It is there, even if the answer to sending it is not here yet.
+  if (file.ready) sendingFile = undefined;
+  file.button.textContent = file.ready ? "Install" : "Choose file";
+  showCard(file, {
+    has: file.ready ? `The file has ${state.file.version}. Installed: ${state.version || "an unknown version"}.`
+      : "Install a NavBridge archive that is on this phone.",
+    enabled: enabled && !sendingFile,
+    progress: state.file,
+    done: "Sent. Tap Install to finish.",
+    error: file.error,
+  });
+  file.drop.textContent = receiving ? "Cancel" : "Remove";
+  file.more.hidden = !(receiving || (file.ready && !busy));
 
   const same = mcu.installed && mcu.installed === mcu.firmware;
   const possible = mcu.firmware && (mcu.waits || (mcu.installed && !same));

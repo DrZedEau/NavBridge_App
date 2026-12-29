@@ -9,13 +9,15 @@
 //! choice and saves it, as from the CD changer menu. The page also updates
 //! NavBridge and its board's firmware, and phones' sessions are held off
 //! meanwhile. With `--install-update` the same program, then run as root, is
-//! what installs NavBridge's update.
+//! what installs NavBridge's update: from GitHub, or an archive that the page
+//! sent.
 
 mod backend;
 mod board;
 mod http;
 mod install;
 mod link;
+mod package;
 mod progress;
 mod releases;
 mod updates;
@@ -29,6 +31,7 @@ use std::time::{Duration, Instant};
 
 use crate::backend::Core;
 use crate::link::Link;
+use crate::package::Sent;
 use crate::releases::{Releases, VERSION};
 use crate::updates::Updates;
 use crate::web::Site;
@@ -44,7 +47,8 @@ Usage: navbridge-helper [--socket PATH] [--port N | --listen IP:PORT]
 Serves the settings page to a phone that shares its connection over Bluetooth.
   --port            its port there (default 80)
   --version         says NavBridge's version
-  --install-update  as root: installs NavBridge's newest release, and ends;
+  --install-update  as root: installs NavBridge's newest release, or the
+                    archive that the page sent, and ends;
                     navbridge-update.service does this for the page
 
 For development:
@@ -80,7 +84,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     info!(version = VERSION, "NavBridge helper started");
     let (core, events) = Core::connect(args.socket);
     let core = Arc::new(core);
-    let updates = Updates::new(core.clone(), releases, &args.firmware);
+    let updates = Updates::new(core.clone(), releases, &args.firmware, Sent::new());
     updates.follow();
     if args.listen.is_none() {
         link::keep_joining(core.clone(), updates.internet());

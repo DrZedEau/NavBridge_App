@@ -14,24 +14,62 @@ use tracing::debug;
 
 /// A request takes no longer than this to come, nor its answer to go.
 const TIME: Duration = Duration::from_secs(10);
+/// A long body may take its time, but not stop for longer than this.
+const STALLED: Duration = Duration::from_secs(30);
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_BODY: usize = 4096;
+/// Of a body that is read as it comes, a NavBridge archive.
+const MAX_LONG: u64 = 100 * 1024 * 1024;
+/// Of a long body, no more than about this is on its way at once. The phone
+/// would otherwise queue seconds of it for Bluetooth, and the page's other
+/// requests, how far it is and to cancel it, would wait behind.
+const ON_ITS_WAY: libc::c_int = 32 * 1024;
 /// Read of a request already refused.
 const MAX_REFUSED: u64 = 64 * 1024;
 /// A browser opens a few at once; others wait in the system's queue.
 const MAX_CONNECTIONS: usize = 8;
 const CLOSE_CHECK_MS: i32 = 200;
 
-pub struct Request {
+pub struct Request<'a> {
     pub peer: SocketAddr,
     pub method: String,
     /// Without what follows a `?`.
     pub path: String,
     headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// A body too long for `body`, for its handler to read or to refuse.
+    pub coming: Option<Coming<'a>>,
 }
 
-impl Request {
+/// A long body, still on its way.
+pub struct Coming<'a> {
+    stream: &'a mut TcpStream,
+    /// What came along with the head.
+    begun: io::Cursor<Vec<u8>>,
+    pub length: u64,
+    left: u64,
+}
+
+impl Read for Coming<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let most = usize::try_from(self.left).map_or(buffer.len(), |left| left.min(buffer.len()));
+        let buffer = &mut buffer[..most];
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        let count = match self.begun.read(buffer)? {
+            0 => self.stream.read(buffer)?,
+            count => count,
+        };
+        if count == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        self.left -= count as u64;
+        Ok(count)
+    }
+}
+
+impl Request<'_> {
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -91,7 +129,7 @@ pub struct Server {
 impl Server {
     pub fn open(
         address: SocketAddrV4,
-        answer: impl Fn(&Request) -> Answer + Send + Sync + 'static,
+        answer: impl Fn(&mut Request) -> Answer + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind(address)?;
         listener.set_nonblocking(true)?;
@@ -155,26 +193,30 @@ impl Drop for Server {
 fn serve(
     mut stream: TcpStream,
     peer: SocketAddr,
-    answer: &impl Fn(&Request) -> Answer,
+    answer: &impl Fn(&mut Request) -> Answer,
 ) -> io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_write_timeout(Some(TIME))?;
-    match read_request(&mut stream, peer)? {
-        Ok(request) => answer(&request).send(&mut stream),
-        Err(status) => {
-            Answer::status(status).send(&mut stream)?;
-            // Closed with some of the request unread, the connection would be
-            // cut before the answer is.
-            stream.shutdown(Shutdown::Write)?;
-            stream.set_read_timeout(Some(Duration::from_secs(1)))?;
-            io::copy(&mut stream.take(MAX_REFUSED), &mut io::sink())?;
-            Ok(())
+    let (answer, whole) = match read_request(&mut stream, peer)? {
+        Ok(mut request) => {
+            let answer = answer(&mut request);
+            (answer, request.coming.is_none_or(|body| body.left == 0))
         }
+        Err(status) => (Answer::status(status), false),
+    };
+    answer.send(&mut stream)?;
+    if !whole {
+        // Closed with some of the request unread, the connection would be cut
+        // before the answer is.
+        stream.shutdown(Shutdown::Write)?;
+        stream.set_read_timeout(Some(Duration::from_secs(1)))?;
+        io::copy(&mut stream.take(MAX_REFUSED), &mut io::sink())?;
     }
+    Ok(())
 }
 
 /// The request, or the status that refuses it.
-fn read_request(stream: &mut TcpStream, peer: SocketAddr) -> io::Result<Result<Request, u16>> {
+fn read_request(stream: &mut TcpStream, peer: SocketAddr) -> io::Result<Result<Request<'_>, u16>> {
     let until = Instant::now() + TIME;
     let mut received = Vec::new();
     let head = loop {
@@ -193,12 +235,24 @@ fn read_request(stream: &mut TcpStream, peer: SocketAddr) -> io::Result<Result<R
     if request.header("Transfer-Encoding").is_some() {
         return Ok(Err(411));
     }
-    let length = match request.header("Content-Length").map(str::parse::<usize>) {
+    let length = match request.header("Content-Length").map(str::parse::<u64>) {
         None => 0,
-        Some(Ok(length)) if length <= MAX_BODY => length,
+        Some(Ok(length)) if length <= MAX_LONG => length,
         Some(Ok(_)) => return Ok(Err(413)),
         Some(Err(_)) => return Ok(Err(400)),
     };
+    if length > MAX_BODY as u64 {
+        stream.set_read_timeout(Some(STALLED))?;
+        keep_short(stream)?;
+        request.coming = Some(Coming {
+            stream,
+            begun: io::Cursor::new(body),
+            length,
+            left: length,
+        });
+        return Ok(Ok(request));
+    }
+    let length = length as usize;
     while body.len() < length {
         read_some(stream, &mut body, until)?;
     }
@@ -223,7 +277,26 @@ fn read_some(stream: &mut TcpStream, received: &mut Vec<u8>, until: Instant) -> 
     }
 }
 
-fn parse_head(head: &[u8], peer: SocketAddr) -> Option<Request> {
+/// Has the other side send only what fits a small buffer here.
+fn keep_short(stream: &TcpStream) -> io::Result<()> {
+    let size = ON_ITS_WAY;
+    // SAFETY: the option's value is an int, which outlives the call.
+    let set = unsafe {
+        libc::setsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_RCVBUF,
+            (&raw const size).cast(),
+            size_of_val(&size) as libc::socklen_t,
+        )
+    };
+    if set != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn parse_head(head: &[u8], peer: SocketAddr) -> Option<Request<'static>> {
     let mut lines = std::str::from_utf8(head).ok()?.split("\r\n");
     let mut request = lines.next()?.split(' ');
     let (method, target, version) = (request.next()?, request.next()?, request.next()?);
@@ -242,6 +315,7 @@ fn parse_head(head: &[u8], peer: SocketAddr) -> Option<Request> {
         path: target.split('?').next()?.into(),
         headers,
         body: Vec::new(),
+        coming: None,
     })
 }
 
@@ -249,10 +323,21 @@ fn parse_head(head: &[u8], peer: SocketAddr) -> Option<Request> {
 mod tests {
     use super::*;
 
-    /// A server that answers with what it got, and what comes back for these
-    /// bytes, sent in two parts.
+    /// A server that answers with what it got, a long body only at /long, and
+    /// what comes back for these bytes, sent in two parts.
     fn answer_to(message: &str) -> String {
         let server = Server::open("127.0.0.1:0".parse().unwrap(), |request| {
+            if let Some(coming) = &mut request.coming {
+                let mut body = Vec::new();
+                if request.path != "/long" {
+                    return Answer::status(413);
+                }
+                if coming.read_to_end(&mut body).is_err() {
+                    return Answer::status(400);
+                }
+                assert_eq!(body.len() as u64, coming.length);
+                request.body = body;
+            }
             let mut answer = Answer::status(200).with("X-Method", &request.method);
             answer.body = [request.path.as_bytes(), b" ", &request.body].concat();
             answer
@@ -277,6 +362,41 @@ mod tests {
     }
 
     #[test]
+    fn a_long_body_is_read_by_its_handler_as_it_comes() {
+        let body = "0123456789".repeat(100_000);
+        let head = |path: &str, length: usize| {
+            format!("POST {path} HTTP/1.1\r\nContent-Length: {length}\r\n\r\n")
+        };
+        let answer = answer_to(&(head("/long", body.len()) + &body));
+        assert!(answer.starts_with("HTTP/1.1 200 "));
+        assert!(answer.ends_with(&format!("\r\n\r\n/long {body}")));
+        // Refused before all of it came, the answer still arrives.
+        let short = "x".repeat(5000);
+        let answer = answer_to(&(head("/other", 5000) + &short));
+        assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
+        assert!(answer_to(&head("/long", 100 * 1024 * 1024 + 1)).starts_with("HTTP/1.1 413 "));
+    }
+
+    #[test]
+    fn a_long_body_cut_short_is_no_body() {
+        let server = Server::open("127.0.0.1:0".parse().unwrap(), |request| {
+            let coming = request.coming.as_mut().unwrap();
+            let ended = io::copy(coming, &mut io::sink()).unwrap_err();
+            assert_eq!(ended.kind(), io::ErrorKind::UnexpectedEof);
+            Answer::status(400)
+        })
+        .unwrap();
+        let mut stream = TcpStream::connect(server.address).unwrap();
+        stream
+            .write_all(b"POST / HTTP/1.1\r\nContent-Length: 9999\r\n\r\nbegun")
+            .unwrap();
+        stream.shutdown(Shutdown::Write).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 400 "), "{answer}");
+    }
+
+    #[test]
     fn what_is_no_request_is_refused() {
         for (message, status) in [
             ("hello\r\n\r\n", 400),
@@ -296,7 +416,7 @@ mod tests {
 
     #[test]
     fn a_phone_that_left_mid_request_does_not_keep_the_address() {
-        let answer = |_: &Request| Answer::status(204);
+        let answer = |_: &mut Request| Answer::status(204);
         let server = Server::open("127.0.0.1:0".parse().unwrap(), answer).unwrap();
         let SocketAddr::V4(address) = server.address else {
             unreachable!()

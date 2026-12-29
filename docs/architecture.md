@@ -468,8 +468,9 @@ browser on the same phone never reaches it.
 - **Access.** There is no code or login: the phone was trusted when it was
   paired. What is kept out is another website open on that phone, whose page
   could have the browser send commands. Every request but the page itself must
-  be `application/json`, which a browser sends for another site only with this
-  server's permission, never given. The `Host` must be an IP address, so that a
+  be `application/json`, or `application/octet-stream` for an archive, which a
+  browser sends for another site only with this server's permission, never
+  given. The `Host` must be an IP address, so that a
   name made to lead here does not work either. The hotspot's password never
   reaches the page.
 - **Settings.** The helper changes nothing itself. It sends `list_settings` and
@@ -502,6 +503,19 @@ browser on the same phone never reaches it.
   and runs the release's installer. If that fails, or the services do not run
   steadily, it puts the files back. Its progress is in
   `/run/navbridge-update/status.json`, since the helper restarts too.
+- **An archive from the phone.** The page sends it as the body of `POST
+  /api/file`, up to 100 MB, which the helper writes to its cache folder,
+  `/var/cache/navbridge-helper`, as it comes. A later one takes the place of one
+  under way. The server takes it through a small receive buffer, so that the
+  phone does not queue seconds of it for Bluetooth and the page's other requests
+  still get through. Once whole, `tar` reads it to its end, and its
+  `release.info` must name this system. **Install** renames it to
+  `install.tar.gz` and starts the same `navbridge-update.service`, which first
+  looks for that file, moves it to its own folder, checks it again and installs
+  it as above, whatever its version. Without that file it asks GitHub. Nothing signs these archives: a paired phone
+  that shares its connection, and anything that runs as the helper's account,
+  can have root install one. A release from GitHub is still checked against the
+  SHA-256 listed there.
 - **The board's update.** The core sends `DFU` to the board on
   `start_bootloader`, and `dfu-util` writes `/opt/navbridge/firmware`'s image to
   the bootloader (USB 0483:5741, open to `plugdev`). The bootloader starts only a
@@ -511,7 +525,8 @@ browser on the same phone never reaches it.
 The service runs as the installing account, as the core does, with the right to
 listen on port 80, `plugdev` for the board's bootloader, and no other privilege.
 For development without Bluetooth, `navbridge-helper --listen IP:PORT` serves
-the page at that address, to any address that reaches it.
+the page at that address, to any address that reaches it. `CACHE_DIRECTORY`
+names another folder for the archives it receives.
 
 ## CarPlay (wireless)
 

@@ -1,7 +1,8 @@
 [Unit]
-Description=NavBridge update to its newest release
+Description=NavBridge update, to its newest release or from the phone's file
 # Never at boot: the settings page starts it, which 52-navbridge-update.rules
-# lets its helper do. What gets installed is decided here, not by the page.
+# lets its helper do. It installs the archive that the page left in the helper's
+# cache folder, or else the newest release from GitHub.
 
 [Service]
 Type=exec

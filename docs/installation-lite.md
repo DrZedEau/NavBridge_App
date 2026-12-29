@@ -59,7 +59,7 @@ Publish the complete archive. It contains the binaries, config and installation 
 
 NavBridge's update page offers each release from then on, betas too, so:
 
-- Keep the archive's name: the page looks for `navbridge-<codename>-arm64.tar.gz` for its own system, and passes over releases without it.
+- Keep the archive's name: the page looks for `navbridge-<codename>-arm64.tar.gz` for its own system, and passes over releases without it. An archive sent from the phone may have any name.
 - Commit and push before you build. The build notes its commit, and GitHub's comparison of that commit with the release's tag says whether the release is newer. Tagging after the build is fine. For a copy of the source without its git history, set `NAVBRIDGE_VERSION` and `NAVBRIDGE_COMMIT` for `build_kms.sh`.
 - For new board firmware, replace `firmware/navbridge-cm4-mcu.bin` first (see `firmware/README.md`).
 
@@ -128,7 +128,7 @@ journalctl -u navbridge-core -u navbridge-ui -u navbridge-helper -f
 
 `navbridge-helper` serves the settings and update page to a phone over Bluetooth ("Settings and updates on your phone" in `docs/usage.md`). NavBridge runs without it: to leave it out, run `sudo systemctl disable --now navbridge-helper`. An update enables it again.
 
-`navbridge-update.service` installs the newest release from GitHub, and only the page starts it. It runs the release's own `install_systemd.sh --update`, which keeps the configuration and the splash chosen before, and downloads only the packages that are missing. If the installer fails, or the services do not keep running for 10 seconds within a minute, the version before comes back, with its settings. To follow it: `journalctl -u navbridge-update -f`. To update by hand instead, install the new release as above.
+`navbridge-update.service` installs the newest release from GitHub, or an archive that the page sent from the phone, and only the page starts it. It runs that version's own `install_systemd.sh --update`, which keeps the configuration and the splash chosen before, and downloads only the packages that are missing. If the installer fails, or the services do not keep running for 10 seconds within a minute, the version before comes back, with its settings. To follow it: `journalctl -u navbridge-update -f`. To update by hand instead, install the new release as above.
 
 For a 320x240 panel, choose **Video → Display** in the menu or set `aspect_ratio = "4:3"` in `/var/lib/navbridge/settings.toml`. Dry runs do not install or activate anything. Without `--start` the app is enabled for the next boot, and processes already running keep their old binaries until then; GPSD's socket is still enabled immediately. `--start` stops and starts the services at once, over SSH too: with wireless mode on, a session over the home Wi-Fi then drops. Stop manually launched apps before starting services. `--no-start`, the former option, is still taken and changes nothing. Optional Slint display settings belong in `/opt/navbridge/config/display.env`.
 
