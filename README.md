@@ -1,16 +1,18 @@
 # NavBridge
 
-NavBridge is a wired and wireless Android Auto head unit for Raspberry Pi 5 /
-Compute Module 5, with a Rust backend and a separate Slint KMS interface. Connect an Android phone
-directly with a USB data cable, unlock it, and accept Android Auto setup prompts.
+NavBridge is an Android Auto and CarPlay head unit for the Raspberry Pi 4 and 5
+and the Compute Module 4 and 5, with a Rust backend and a separate Slint KMS
+interface. Connect an Android phone directly with a USB data cable, unlock it,
+and accept Android Auto setup prompts.
 
 Wireless Android Auto works over NavBridge's own 5 GHz hotspot once the phone
 is paired over Bluetooth, and a paired phone's calls play on the car's speakers
 and microphone over Bluetooth hands-free (see Calls). Wireless CarPlay works
-too, on as shipped (core.toml's `[carplay] enabled = true`): a paired iPhone
-starts it over Bluetooth, joins the hotspot and shows its screen, with its
-sound and the car's microphone. As Android Auto does, an iPhone that connects
-while a GNSS receiver is connected gets the car's position too.
+too, on a board with Apple's authentication chip, as the NavBridge CM4 has (see
+[CarPlay](#carplay)): a paired iPhone starts it over Bluetooth, joins the
+hotspot and shows its screen, with its sound and the car's microphone. A phone
+that connects while a GNSS receiver is connected gets the car's position too
+(see [GNSS](#gnss)).
 At launch the display shows the connected phone's projection as soon as its
 first frame is available. Until then it shows the boot splash, with the phone
 link's state under it: `Waiting for a phone`, `Connecting to Pixel 10`, or
@@ -43,9 +45,9 @@ changes starts that session again, to get the margins. On the 400x240 panel, 4:3
 draws the layout on the left, with black on the right. CarPlay's iPhone is
 told the same: it draws in a view area, the 640x480 between the margins, and
 touches land there. Its session, if it started with another shape, ends for
-the iPhone to start it again. A shape chosen in the menu (`FORMAT`, or the
-NavBridge page's **Display**) applies at once: the running UI lays itself out
-in it, and the phone's session starts again with its margins.
+the iPhone to start it again. A shape chosen in the menu, or as **Screen
+shape** on the phone's settings page, applies at once: the running UI lays
+itself out in it, and the phone's session starts again with its margins.
 
 ## Architecture
 
@@ -56,6 +58,8 @@ in it, and the phone's session starts again with its margins.
 - `navbridge-ui` displays projection, reverse camera frames and PDC distances, and forwards phone input.
 - `navbridge-helper` serves the settings and update page to a phone that shares
   its connection over Bluetooth (see [Settings and updates on your phone](docs/usage.md#settings-and-updates-on-your-phone)).
+  It writes the board's firmware itself, and starts `navbridge-update.service`,
+  which runs only then, to install a new NavBridge as root.
 - Bounded JSON-lines IPC carries commands and snapshots through a Unix socket.
   Video uses a generation-aware frame file beside the socket
   (`/run/navbridge/video.rgba`, open only to the services' group) rather than
@@ -140,7 +144,7 @@ display manager unless given `--force`, for a dedicated kiosk PC.
 | `build_kms.sh` | Build binaries and a complete release archive. |
 | `run_kms.sh` | Run the local build on the display (KMS); clean up both processes together. `--detach` runs it in the background. |
 | `run_desktop.sh` | Run the local build in a window on a desktop PC. |
-| `install_systemd.sh` | Deploy existing binaries, runtime packages, udev rules, three services and the boot splash. Never builds. The services start at the next boot, so an SSH session over Wi-Fi stays up; `--start` starts them now. `--no-splash` leaves the splash out. |
+| `install_systemd.sh` | Deploy existing binaries, runtime packages, udev rules, three services, the update service that the phone's page starts, and the boot splash. Never builds. The services start at the next boot, so an SSH session over Wi-Fi stays up; `--start` starts them now. `--no-splash` leaves the splash out. |
 | `reset_config.sh` | Load this version's default configuration files into an installed NavBridge, keeping the ones replaced. `--dry-run` shows what would change. |
 | `install_runtime_deps.sh` | Runtime packages, GPSD and udev rules only; on a Pi, also the clock from GNSS (chrony). |
 
@@ -156,7 +160,7 @@ choices while the core runs, and write the file again.
 
 | File in source checkout | Installed location | Controls |
 | --- | --- | --- |
-| `config/settings.toml` | `/var/lib/navbridge/settings.toml` | Reverse view, PDC car and colours, automatic board display selection, wireless mode, preferred paired phone, audio levels, and the projection's UI size, codec and aspect ratio |
+| `config/settings.toml` | `/var/lib/navbridge/settings.toml` | Colours, reverse view and the PDC's car, automatic board display selection, wireless mode, preferred paired phone, audio levels, GNSS rate, and the projection's UI size, codec and aspect ratio |
 | `config/core.toml` | `/opt/navbridge/config/core.toml` | Projection, hardware devices, I-Bus buttons, shutdown and car clock, and hotspot interface |
 | `config/frontend.toml` | `/opt/navbridge/config/frontend.toml` | Display scale, fullscreen and optional PDC artwork |
 | `config/keyboard.toml` | `/opt/navbridge/config/keyboard.toml` | Keyboard bindings |
@@ -171,9 +175,11 @@ Both source launchers use the checkout's settings.toml. The installer preserves
 existing preferences. A manually launched core accepts `--settings PATH` and
 otherwise reads the installed settings file. For example, set
 `reverse_view = "camera"` to display a camera in reverse, `"pdc"` for the
-parking sensors, or `"none"` to keep projection visible.
+parking sensors, or `"none"` to keep projection visible. `theme` is the
+interface's colour: `"amber"`, the default, `"green"` or `"blue"`. The phone's
+settings page has it as **Colors**; the CD changer menu does not.
 
-`config/core.toml`:
+From `config/core.toml`, whose comments explain every setting:
 
 ```toml
 socket_path = "/run/navbridge/core.sock"
@@ -277,9 +283,12 @@ and turn on wireless debugging. On the Pi, after `sudo apt install adb`, run
 
 Optional paired `certificate` and `private_key` PEM paths in `[android_auto]`
 replace the built-in accessory identity. The phone certificate chain is checked
-against the Google Automotive Link CA. Unknown settings are rejected, so a
-misspelled key stops the core with an error instead of being silently ignored;
-frontend.toml's stop the UI in the same way.
+against the Google Automotive Link CA.
+
+Unknown settings in core.toml are rejected, so a misspelled key stops the core
+with an error instead of being silently ignored; frontend.toml's stop the UI in
+the same way. In settings.toml and keyboard.toml, an unknown key is ignored:
+check its spelling if a change does nothing.
 
 Android USB rules cover AOA, any device that shows a file-transfer (MTP or PTP)
 or ADB interface, whoever made it, and common phone vendors. For a phone that
@@ -303,10 +312,10 @@ a PC; in the car, the car's buttons act alongside it (see The car's buttons).
 | Backspace | Back on the phone |
 | Escape/Home | Phone home |
 | N / B | Next / previous track |
-| V | Android Auto voice assistant |
+| V | Voice assistant (Siri in CarPlay) |
 | A / E | Answer / end or reject a call (phone-dependent; the call's audio plays in the car, see Calls) |
-| H | Android Auto home |
-| M / S | Open the navigation app / media in Android Auto |
+| H | Phone home, as Escape/Home |
+| M / S | Open the navigation app / the media screen |
 | P | Pause or resume music (the phone knows which) |
 | Page Up / Page Down | Day / night mode, until the low beam next goes on or off |
 | Ctrl / Alt | Parking brake on / off: Android Auto's driving restrictions off / on |
@@ -327,12 +336,13 @@ parking brake is the car's handbrake, and a speed above 0 km/h restricts
 whatever the handbrake says; the I-Bus's 0 km/h alone is anything under 2 km/h,
 such as creeping in traffic, so it never unlocks by itself. Until the first
 Ctrl or Alt after the core starts, or until the cluster first reports the
-handbrake, the car counts as moving, as the phone otherwise assumes. The state survives phone
-reconnects like night mode. The board should tap the key (press and release)
-when the brake changes, and once more when it powers up, rather than hold it:
-held, Ctrl and Alt together with Backspace would quit the UI. The phone can
-still restrict itself when it notices it is moving. Projection takes single-finger touches and left-mouse drags in the same coordinates.
-The reverse view blocks phone input.
+handbrake, the car counts as moving, as the phone otherwise assumes. The state
+survives phone reconnects like night mode. The phone can still restrict itself
+when it notices it is moving.
+
+On the Pi's own display, Ctrl, Alt and Backspace held together quit the UI.
+Projection takes single-finger touches and left-mouse drags in the same
+coordinates. The reverse view blocks phone input.
 
 ## I-Bus
 
@@ -349,13 +359,17 @@ fw=v0.5 board=cm4 caps=pdc,clock,menu,changer,monitor`), which the core logs
 as `the board's microcontroller speaks protocol 1`, then sends each reading as
 it is, and each change from then on. A firmware from before protocol 1 answers
 `ERROR unknown command`: the core logs `the board's firmware is from before
-protocol 1`, its status says `MCU firmware too old`, and it reads nothing from
-it until the firmware is updated (`DFU`, see NavBridge_CM4's README). The core
-includes the cluster's readings in its IPC snapshot:
+protocol 1`, and reads nothing from it until the firmware is updated. The
+phone's settings page cannot update one that old: use NavBridge_CM4's
+[flash script](https://github.com/DrZedEau/NavBridge_CM4/blob/main/scripts/README.md).
+
+The core includes the cluster's readings in its IPC snapshot. NavBridge's screen
+shows none of them. Only the speed is used for now: for the phones and their
+driving restrictions (below), and to tell whether the car moves.
 
 | Reading | Board event | Notes |
 | --- | --- | --- |
-| Speed | `EVT SPEED kmh=` | In steps of 2 km/h; the GNSS speed beside it while there is a fix |
+| Speed | `EVT SPEED kmh=` | In steps of 2 km/h |
 | Engine | `EVT SPEED rpm=` | In steps of 100 rpm |
 | Coolant, Outside | `EVT TEMP` | °C |
 | Range | `EVT OBC range=` | km left, from the cluster's on-board computer |
@@ -363,19 +377,19 @@ includes the cluster's readings in its IPC snapshot:
 
 The on-board computer sends its values as the text it would show: all of them
 as the ignition comes on, then from time to time. Range and consumption hold
-until it sends them again, and show n/a while it shows dashes, or in miles or
-mpg (the board sends `-`). The ignition (`EVT IGN`) is not shown but still
-read: it clears the speeds and starts the shutdown (see Shutdown). The CD
-changer emulator's state (`EVT CHANGER`) is not shown either: `real` when the
-car has its own CD changer, which keeps the emulator off, and the UI shows its
-own menu (see [CD changer menu](#cd-changer-menu)).
+until it sends them again, and are unknown while it shows dashes, or in miles or
+mpg (the board sends `-`). The ignition (`EVT IGN`) going off clears the speeds
+and starts the shutdown (see Shutdown). The CD changer emulator's state
+(`EVT CHANGER`) is `real` when the car has its own CD changer, which keeps the
+emulator off: the UI then shows its own menu (see
+[CD changer menu](#cd-changer-menu)).
 
-A changed reading shows at once. How often one changes is up to the cluster:
-it sends road and engine speed every 2 seconds, and NavBridge cannot ask for
-them sooner, as it never sends on the bus.
+A changed reading goes out at once, in a snapshot of its own. How often one
+changes is up to the cluster: it sends road and engine speed every 2 seconds,
+and NavBridge does not ask for them sooner.
 
-Each reading holds until the board says otherwise; speed and engine speed show
-n/a while the ignition is off, and everything does while the board is not
+Each reading holds until the board says otherwise; speed and engine speed are
+unknown while the ignition is off, and every reading is while the board is not
 connected.
 
 Android Auto gets the speed too: a phone connecting while the I-Bus is read, or
@@ -542,8 +556,8 @@ shows the phone again.
 With `set_car_clock = true` in core.toml's `[ibus]`, the default, the core
 sets the car's clock once each time it starts: as soon as the board is
 connected, its firmware has `clock`, and the Pi's clock is synchronized (see
-GNSS), so that a Pi that started with the wrong time does not pass it on to
-the car. It sends the board the Pi's local date and time, 24-hour, as it is
+[GNSS](#gnss)), so that a Pi that started with the wrong time does not pass it
+on to the car. It sends the board the Pi's local date and time, 24-hour, as it is
 when the line goes: `TIME 2026-11-26 19:45:30`. The board's firmware puts it
 on the car's I-Bus for the car's clock; the seconds let it wait for the next
 minute, as the car's clock takes hours and minutes. The core logs `asking the
@@ -684,11 +698,34 @@ counts as on. The core logs `ignition off`, then `shutting the Pi down: the
 ignition is off`. With `shutdown_delay_s` above 0, it waits that many seconds
 first, and turning the key back meanwhile, as for an engine restart, cancels
 it.
-`shutdown = false` in core.toml's `[ibus]` keeps the Pi on, and
-`run_desktop.sh` always sets it, so the car never shuts a PC down. The current
-board also presses the Pi's power button and cuts its power 3 seconds after
-the ignition goes off; the next board leaves the shutdown to NavBridge and keeps
-the Pi powered until it is off.
+`shutdown = false` in core.toml's `[ibus]` turns this off, and
+`run_desktop.sh` always sets it, so the car never shuts a PC down.
+
+The NavBridge CM4 board leaves the shutdown to NavBridge, and cuts the Pi's
+power 2 seconds after the Pi has turned its 3.3 V supply off. A CM4 does so only
+with a [bootloader setting](https://github.com/DrZedEau/NavBridge_CM4#compute-module).
+
+> [!WARNING]
+> The board also cuts the power once both of its I-Buses have been silent for 30
+> seconds, even if the Pi still runs, which can damage the Pi's files. Keep
+> `shutdown_delay_s` well under 30 seconds, and `shutdown = true` in a car.
+
+## GNSS
+
+A USB GNSS receiver gives the phones the car's position and speed, and the Pi
+the time. GPSD, which `install_runtime_deps.sh` sets up, finds the receiver by
+itself when it is plugged in, and the core takes its fixes from GPSD. A phone is
+offered the position only if the receiver is there as the phone connects.
+`cgps` on the Pi shows what GPSD receives.
+
+`gnss_rate_hz` in settings.toml, which **Settings → GNSS rate** in the menu
+sets, is how many fixes a second the receiver is asked for: 1, 2, 5 or 10 in the
+menu. Without it, the receiver keeps its own rate.
+
+On a Pi, `install_runtime_deps.sh` also has chrony take the time from the
+receiver, as well as from the network when there is one. In the car, without a
+network, the Pi's clock is right once the receiver has a fix, to about a tenth
+of a second. `chronyc sources` lists the receiver as `GPS`.
 
 ## Wireless Android Auto
 
@@ -721,8 +758,12 @@ A paired phone gets the hotspot's details over Bluetooth, joins it and starts
 Android Auto over Wi-Fi. While wireless mode is on and no phone is connected,
 NavBridge calls paired phones every 20 seconds, so Android Auto starts once
 the phone is in range with Bluetooth and Wi-Fi on. With several paired phones, the
-calls stop at the first whose Android Auto connects. A phone plugged in by USB still
-comes first.
+calls stop at the first whose Android Auto connects. While no session runs, a
+phone plugged in by USB comes first.
+
+One phone at a time has the screen and the sound. Between Android Auto and
+CarPlay, it is the last one to connect, and the other waits until that session
+ends (see [Every day](docs/usage.md#every-day)).
 
 Set `default_phone` to a paired phone's Bluetooth address to call only that
 phone. With this key omitted, the core tries all paired phones.
@@ -770,6 +811,35 @@ Android Auto` (with its RFCOMM channel), `called the phone over Bluetooth`,
 Auto setup failed` gives the reason, such as a phone that could not join the
 hotspot. The call logs how long the phone took to answer (`ms`), and the
 handshake how long it waited for the hotspot (`waited_ms`).
+
+## CarPlay
+
+CarPlay is wireless only: a USB cable to an iPhone does not start it. It shares
+the hotspot, the pairing and the switch (`wireless_android_auto`) of wireless
+Android Auto: pair the iPhone with **Pair phone**, as above.
+
+It needs Apple's MFi authentication chip, which the NavBridge CM4 board has.
+Without the chip, an iPhone pairs but CarPlay does not start, and the core logs
+`CarPlay over Bluetooth ended` with `no MFi coprocessor answers on /dev/i2c-10`.
+The chip's I2C bus is off on a new Raspberry Pi OS. NavBridge_CM4's
+[setup script](https://github.com/DrZedEau/NavBridge_CM4/blob/main/documentation/setup.md)
+turns it on in `/boot/firmware/config.txt` and loads the `i2c-dev` module:
+
+| Compute Module | Line in config.txt |
+| --- | --- |
+| CM4 | `dtparam=i2c_vc=on` |
+| CM5 | `dtparam=i2c_csi_dsi0=on` |
+
+The account that NavBridge runs as has to be in the `i2c` group, as Raspberry Pi
+OS's first user is. `[carplay]` in core.toml has the settings:
+
+| Key | As shipped | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | `false` turns CarPlay off and leaves wireless Android Auto on. In a core.toml from before, without this key, CarPlay is off |
+| `mfi_bus` | `"/dev/i2c-10"` | The chip's I2C bus, the same on a CM4 and a CM5 |
+| `mfi_address` | `0x10` | The chip's address on it. Without this key, 0x10 and then 0x11 are tried |
+
+The iPhones' pairing keys are in `carplay-key.json`, beside settings.toml.
 
 ## Calls
 
@@ -823,6 +893,13 @@ RUST_LOG=debug ./scripts/run_kms.sh
 cargo test --workspace --features navbridge-core/rpi-ffmpeg,navbridge-ui/direct-kms
 ```
 
+That test command is for the Pi. A PC's FFmpeg does not have the Raspberry Pi's
+pixel formats, so there, use:
+
+```bash
+cargo test --workspace --features navbridge-ui/desktop
+```
+
 To render the PDC preview to `/tmp/navbridge-reverse-pdc.ppm`:
 
 ```bash
@@ -839,13 +916,16 @@ Real phone/display/audio confirmation remains necessary after protocol changes.
 
 ## Dependencies and attribution
 
-The direct backend adds OpenSSL (runtime `libssl3` on Bookworm, `libssl3t64` on
-Trixie), Rust protobuf 3.7.2 and its build-time pure-Rust code generator.
-Wireless mode drives the system's BlueZ through the pure-Rust zbus D-Bus
-library, and NetworkManager through `nmcli`; no Qt or Bluetooth libraries are
-needed.
-Existing FFmpeg, ALSA, libusb and Slint dependencies remain necessary.
-No `protoc` executable is needed. `Cargo.lock` pins the build dependencies.
+NavBridge is built on Slint, FFmpeg, ALSA, libusb, OpenSSL (runtime `libssl3` on
+Bookworm, `libssl3t64` on Trixie) and Rust protobuf 3.7.2, whose build-time code
+generator is pure Rust: no `protoc` executable is needed. Wireless mode drives
+the system's BlueZ through the pure-Rust zbus D-Bus library, and NetworkManager
+through `nmcli`; no Qt libraries are needed. `Cargo.lock` pins the build
+dependencies.
+
+`install_systemd.sh` also installs what NavBridge uses while it runs: bluez-alsa
+for calls (`bluez-alsa-utils` and `libasound2-plugin-bluez`), GPSD for the
+position, chrony for the Pi's clock, and curl and dfu-util for updates.
 
 Protocol references and reused identity material are documented in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). NavBridge is GPL-3.0-or-later;

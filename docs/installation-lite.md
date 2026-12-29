@@ -1,13 +1,13 @@
 # NavBridge on Raspberry Pi OS Lite
 
-Use 64-bit Raspberry Pi OS Lite on Pi 5 / CM5 with a working KMS display.
+Use 64-bit Raspberry Pi OS Lite on a Raspberry Pi 4 or 5, or a Compute Module 4 or 5, with a working KMS display.
 
 | Script | Purpose |
 | --- | --- |
 | `install_build_deps.sh` | Native build tools, Rust, runtime libraries and USB udev rules. |
 | `build_kms.sh` | Build KMS binaries and assemble a publishable release archive. |
 | `run_kms.sh` | Run the locally built core and UI with temporary config and process cleanup. |
-| `install_systemd.sh` | Install prebuilt binaries, runtime dependencies, udev rules, three services and the boot splash, which start at the next boot (`--start`: now). Never compiles. |
+| `install_systemd.sh` | Install prebuilt binaries, runtime dependencies, udev rules, three services and the boot splash, which start at the next boot (`--start`: now), and the update service that the phone's page starts. Never compiles. |
 | `reset_config.sh` | Load this version's default configuration files into an installed NavBridge, keeping the ones replaced. |
 | `install_runtime_deps.sh` | Runtime libraries, GPSD and udev rules only; no compiler or Rust. On a Pi, also chrony, which sets the clock from the GNSS receiver. |
 
@@ -90,7 +90,7 @@ Installed layout:
 
 Systemd units are installed in `/etc/systemd/system/` with the invoking account as `User` and its primary group as `Group`, including when invoked through sudo. Direct root logins are rejected. Hardware groups are assigned through the services.
 
-The installer also adds `/etc/polkit-1/rules.d/50-navbridge-wifi.rules`, which lets that account switch the Wi-Fi between the wireless Android Auto hotspot and the home network through NetworkManager, `51-navbridge-power.rules`, which lets it shut the Pi down once the car's ignition stays off, and `52-navbridge-update.rules`, which lets it start `navbridge-update.service`. On a Pi, chrony replaces systemd-timesyncd and sets the clock from the GNSS receiver, through GPSD, as well as from the network when there is one: `/etc/chrony/conf.d/navbridge-gnss.conf`, and GPSD runs from boot (`GPSD_OPTIONS="-n"` in `/etc/default/gpsd`). `chronyc sources` shows whether `GPS` sets the clock. The preferences (wireless mode, the projection's DPI and video codec, the audio codec's volume and microphone gain, the call volume, the theme, the aspect ratio, the default phone, the automatic switch and the reverse view) are in `/var/lib/navbridge/settings.toml`: edit it and restart the core. The display has no settings screen; the CD changer menu and the settings page on the phone also write the file.
+The installer also adds `/etc/polkit-1/rules.d/50-navbridge-wifi.rules`, which lets that account switch the Wi-Fi between the wireless Android Auto hotspot and the home network through NetworkManager, `51-navbridge-power.rules`, which lets it shut the Pi down once the car's ignition stays off, and `52-navbridge-update.rules`, which lets it start `navbridge-update.service`. On a Pi, chrony replaces systemd-timesyncd and sets the clock from the GNSS receiver, through GPSD, as well as from the network when there is one: `/etc/chrony/conf.d/navbridge-gnss.conf`, and GPSD runs from boot (`GPSD_OPTIONS="-n"` in `/etc/default/gpsd`). `chronyc sources` shows whether `GPS` sets the clock. The preferences (wireless mode, the projection's UI size and video codec, the audio codec's volume and microphone gain, the call volume, the theme, the aspect ratio, the default phone, the automatic switch, the reverse view, the car it draws and the GNSS rate) are in `/var/lib/navbridge/settings.toml`: edit it and restart the core. The display has no settings screen; the CD changer menu and the settings page on the phone also write the file.
 
 Existing config under `/opt/navbridge/config` is preserved. For upgrades from the previous layout, existing `/etc/navbridge/*.toml` files are copied into the new directory if it has no corresponding file. Future edits belong under `/opt/navbridge/config`. Both core and frontend socket paths must be `/run/navbridge/core.sock`. Previous installed binaries and units are saved under `/var/backups/navbridge/`.
 

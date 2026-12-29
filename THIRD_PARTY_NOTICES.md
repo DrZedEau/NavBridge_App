@@ -64,11 +64,6 @@ be ported, that line goes in the README and in the UI.
 
 https://github.com/f-io/LIVI
 
-## Menu icons
-
-The menu's icons in `crates/ui/ui/icons`, a phone, a settings gear and a
-system monitor, were supplied by the project owner and scaled down.
-
 ## Boot splash
 
 The boot splash image, `packaging/splash.png`, was supplied by the project
