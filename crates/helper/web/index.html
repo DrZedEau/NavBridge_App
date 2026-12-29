@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>NavBridge</title>
+<style>
+:root { --accent: #ffc65c; --bg: #0d0e10; --card: #181a1e; --line: #2a2d33; --text: #eceef1; --dim: #a0a6b0; --bad: #ff8a80; }
+[data-theme="Blue"] { --accent: #9cd2ff; }
+[data-theme="Green"] { --accent: #a8f5bf; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+main { max-width: 34rem; margin: 0 auto; padding: 1rem 1rem 3rem; }
+header { display: flex; align-items: baseline; gap: .75rem; padding: .25rem 0 .75rem; }
+h1 { margin: 0; font-size: 1.4rem; color: var(--accent); }
+h2 { margin: 1.75rem 0 .5rem; font-size: .95rem; font-weight: 600; color: var(--dim); }
+#note { position: sticky; top: 0; z-index: 1; margin: 0 -1rem .5rem; padding: .7rem 1rem; background: #3a1d1b; color: #ffd9d5; }
+.card { background: var(--card); border-radius: 14px; overflow: hidden; }
+.row { padding: .85rem 1rem; border-top: 1px solid var(--line); }
+.row:first-child { border-top: 0; }
+.line { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 2rem; }
+.name { font-weight: 500; }
+.help { margin: .15rem 0 0; color: var(--dim); font-size: .875rem; }
+.value { color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.value.none { color: var(--dim); }
+button, select, input { font: inherit; color: inherit; }
+button { min-height: 2.75rem; padding: .4rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: #22252a; cursor: pointer; }
+button.main { background: var(--accent); border-color: var(--accent); color: #14110a; font-weight: 600; }
+button.bad { color: var(--bad); }
+select { max-width: 55%; min-height: 2.75rem; padding: .4rem .7rem; border: 1px solid var(--line); border-radius: 10px; background: #22252a; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:disabled { opacity: .5; cursor: default; }
+button.main:disabled { opacity: 1; background: #2c2f36; border-color: #2c2f36; color: #858b95; }
+.choices { display: flex; margin-top: .6rem; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.choices label { flex: 1; position: relative; text-align: center; border-left: 1px solid var(--line); }
+.choices label:first-child { border-left: 0; }
+.choices input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.choices span { display: block; padding: .6rem .4rem; background: #22252a; }
+.choices input:checked + span { background: var(--accent); color: #14110a; font-weight: 600; }
+.choices input:focus-visible + span { outline: 2px solid var(--text); outline-offset: -4px; }
+input[type=range] { width: 100%; height: 2.25rem; margin: .3rem 0 0; accent-color: var(--accent); }
+input[role=switch] { appearance: none; flex: none; width: 3.25rem; height: 1.9rem; margin: 0; border-radius: 1rem; background: #3a3e46; position: relative; cursor: pointer; }
+input[role=switch]::after { content: ""; position: absolute; top: .2rem; left: .2rem; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: #fff; transition: transform .15s; }
+input[role=switch]:checked { background: var(--accent); }
+input[role=switch]:checked::after { transform: translateX(1.35rem); }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
+nav { display: flex; border-bottom: 1px solid var(--line); }
+nav button { flex: 1; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; color: var(--dim); font-weight: 600; }
+nav button[aria-current] { border-color: var(--accent); color: var(--text); }
+progress { display: block; width: 100%; height: .5rem; margin-top: .75rem; border: 0; border-radius: .25rem; overflow: hidden; background: #3a3e46; accent-color: var(--accent); }
+progress::-webkit-progress-bar { background: #3a3e46; }
+progress::-webkit-progress-value { background: var(--accent); }
+progress::-moz-progress-bar { background: var(--accent); }
+.said { margin: .5rem 0 0; }
+.said.bad { color: var(--bad); }
+#update > .card { margin-top: 1.25rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>NavBridge</h1></header>
+  <nav><button id="to-settings">Settings</button><button id="to-update">Update</button></nav>
+  <div id="note" role="status" hidden></div>
+  <div id="settings"></div>
+  <div id="update" hidden>
+    <div class="card"><div class="row">
+      <div class="line"><label class="name" for="maintenance">Maintenance mode</label><input type="checkbox" role="switch" id="maintenance" disabled></div>
+      <p class="help">Turn it on to install updates. It ends Android Auto and CarPlay, which start again once you turn it off.</p>
+      <p class="said bad" id="refused" role="status" hidden></p>
+    </div></div>
+  </div>
+</main>
+<script>
+"use strict";
+// What each setting is called here; the core sends its values.
+const SECTIONS = [
+  ["Vehicle", [
+    ["REVERSE", "Screen in reverse", { None: "Nothing" }],
+    ["BODY_TYPE", "Car drawn on the parking view"],
+    ["AUTO_SWITCH", "Switch to NavBridge at start", null, "From the next start."],
+    ["GNSS_RATE", "GPS positions per second"],
+    ["THEME", "Colors"]]],
+  ["Audio", [
+    ["SPEAKERS", "Speakers"],
+    ["MIC", "Microphone"],
+    ["CALLS", "Calls", null, "How much louder than the speakers a caller sounds."]]],
+  ["Video", [
+    ["UI_SIZE", "Text and icon size"],
+    ["CODEC", "Video format", { AUTO: "Auto", H264: "H.264", H265: "H.265" }],
+    ["FORMAT", "Screen shape"]],
+    "A change here restarts the phone's picture."],
+  ["Phones", [
+    ["WIRELESS", "Wireless Android Auto and CarPlay", null, "NavBridge leaves the home Wi-Fi while this is on."]]],
+];
+const $ = (id) => document.getElementById(id);
+const updating = () => location.hash === "#update";
+const rows = new Map();
+let phones, pairing, timer, sending = 0, sent = 0;
+
+function el(tag, props = {}, ...children) {
+  const { data, ...rest } = props;
+  const node = Object.assign(document.createElement(tag), rest);
+  Object.assign(node.dataset, data);
+  node.append(...children);
+  return node;
+}
+
+async function ask(path, body) {
+  const response = await fetch(path, {
+    method: body === undefined ? "GET" : "POST",
+    cache: "no-store",
+    // What tells this page's requests from another website's.
+    headers: { "Content-Type": "application/json" },
+    body: body && JSON.stringify(body),
+  });
+  if (!response.ok && response.status !== 409) throw new Error(String(response.status));
+  return response.json();
+}
+
+function note(text) {
+  $("note").textContent = text;
+  $("note").hidden = !text;
+}
+
+// Every answer has the whole state, so what shows is what NavBridge has.
+async function send(path, body) {
+  sending++;
+  sent++;
+  try {
+    const state = await ask(path, body);
+    sending--;
+    show(state);
+    // The phones follow a moment later.
+    clearTimeout(timer);
+    timer = setTimeout(refresh, 700);
+  } catch {
+    sending--;
+    lost();
+  }
+}
+const set = (key, value) => send("/api/set", { key, value });
+const phone = (action, id) => send("/api/phone", id ? { action, id } : { action });
+
+function lost() {
+  note(installing ? "NavBridge restarts for its update. This page continues by itself."
+    : "No answer from NavBridge. Check that Bluetooth tethering is still on.");
+  for (const row of rows.values()) row.enable(false);
+  for (const card of [mode, app, board]) if (card) card.button.disabled = true;
+}
+
+// One control for each setting, made once and then kept up to date, so that a
+// finger on it is never interrupted.
+function control([key, label, names, help], kind) {
+  const text = (value) => names?.[value] ?? value;
+  const helpLine = help ? [el("p", { className: "help", textContent: help })] : [];
+  let node, show, inputs;
+  if (kind.level) {
+    const { min, max, unit } = kind.level;
+    const value = el("span", { className: "value" });
+    const input = el("input", { type: "range", min, max, step: 1, id: key });
+    const written = (level) => (unit === " dB" && level > 0 ? "+" : "") + level + unit;
+    let last = 0, held = 0;
+    const push = () => { last = Date.now(); set(key, input.value + unit); };
+    input.oninput = () => {
+      held = Date.now();
+      value.textContent = written(input.value);
+      if (Date.now() - last > 200) push();
+    };
+    input.onchange = push;
+    inputs = [input];
+    node = el("div", { className: "row" },
+      el("div", { className: "line" }, el("label", { className: "name", htmlFor: key, textContent: label }), value),
+      ...helpLine, input);
+    show = (now) => {
+      if (Date.now() - held < 1500) return;
+      const level = parseInt(now, 10);
+      value.classList.toggle("none", Number.isNaN(level));
+      value.textContent = Number.isNaN(level) ? "Not available" : written(level);
+      if (!Number.isNaN(level)) input.value = level;
+    };
+  } else if (kind.choice.join() === "Off,On") {
+    const input = el("input", { type: "checkbox", id: key });
+    input.setAttribute("role", "switch");
+    input.onchange = () => set(key, input.checked ? "On" : "Off");
+    inputs = [input];
+    node = el("div", { className: "row" },
+      el("div", { className: "line" }, el("label", { className: "name", htmlFor: key, textContent: label }), input),
+      ...helpLine);
+    show = (now) => { input.checked = now === "On"; };
+  } else if (kind.choice.length <= 3) {
+    inputs = kind.choice.map((value) => el("input", { type: "radio", name: key, value, onchange: () => set(key, value) }));
+    const choices = el("div", { className: "choices" }, ...inputs.map((input) =>
+      el("label", {}, input, el("span", { textContent: text(input.value) }))));
+    choices.setAttribute("role", "radiogroup");
+    choices.setAttribute("aria-label", label);
+    node = el("div", { className: "row" }, el("div", { className: "name", textContent: label }), ...helpLine, choices);
+    show = (now) => { for (const input of inputs) input.checked = input.value === now; };
+  } else {
+    const select = el("select", { id: key, onchange: () => set(key, select.value) },
+      ...kind.choice.map((value) => el("option", { value, textContent: text(value) })));
+    // A value of its own, such as the GPS receiver's, that is not one to choose.
+    const other = el("option", { disabled: true });
+    inputs = [select];
+    node = el("div", { className: "row" },
+      el("div", { className: "line" }, el("label", { className: "name", htmlFor: key, textContent: label }), select),
+      ...helpLine);
+    show = (now) => {
+      const known = kind.choice.includes(now);
+      if (known) other.remove();
+      else { other.value = now; other.textContent = now === "-" ? "Not set" : now; select.prepend(other); }
+      if (document.activeElement !== select || select.value !== now) select.value = now;
+    };
+  }
+  const enable = (on) => { for (const input of inputs) input.disabled = !on; };
+  // Without its sound card, a level has no value to change.
+  return { node, enable, show: (now) => { show(now); enable(!(kind.level && now === "-")); } };
+}
+
+function build(settings) {
+  const kinds = new Map(settings.map((setting) => [setting.key, setting.kind]));
+  for (const [title, entries, help] of SECTIONS) {
+    const card = el("div", { className: "card" });
+    for (const entry of entries) {
+      if (!kinds.has(entry[0])) continue;
+      const row = control(entry, kinds.get(entry[0]));
+      rows.set(entry[0], row);
+      card.append(row.node);
+    }
+    const section = el("section", {}, el("h2", { textContent: title }), card);
+    if (help) section.append(el("p", { className: "help", textContent: help }));
+    $("settings").append(section);
+    if (title === "Phones") {
+      pairing = el("button", { className: "main" });
+      card.append(el("div", { className: "row" },
+        el("div", { className: "line" }, el("span", { className: "name", textContent: "Pair another phone" }), pairing),
+        el("p", { className: "help", textContent: "Then choose NavBridge in that phone's Bluetooth settings." })));
+      phones = el("div", {});
+      card.append(phones);
+    }
+  }
+}
+
+function showPhones(state) {
+  pairing.textContent = state.pairing_left ? `Stop (${state.pairing_left} s)` : "Pair";
+  pairing.onclick = () => phone(state.pairing_left ? "stop_pairing" : "pair");
+  const seen = JSON.stringify([state.phones, state.preferred]);
+  if (phones.dataset.seen === seen) return;
+  phones.dataset.seen = seen;
+  phones.replaceChildren(...state.phones.map(({ id, name }) => {
+    const preferred = state.preferred === id;
+    const ends = "If this is the phone you are holding, this page closes too.";
+    return el("div", { className: "row" },
+      el("div", { className: "line" }, el("span", { className: "name", textContent: name }),
+        el("span", { className: "value", textContent: preferred ? "Preferred" : "" })),
+      el("div", { className: "actions" },
+        el("button", { textContent: preferred ? "Use any phone" : "Prefer", onclick: () => phone("prefer", preferred ? null : id) }),
+        el("button", { textContent: "Disconnect", onclick: () => confirm(`Disconnect ${name}? ${ends}`) && phone("disconnect", id) }),
+        el("button", { className: "bad", textContent: "Forget", onclick: () => confirm(`Forget ${name}? It must pair again to connect. ${ends}`) && phone("forget", id) })));
+  }));
+}
+
+function show(state) {
+  // An older answer must not undo a choice still on its way.
+  if (sending) return;
+  if (!state.running) {
+    note("NavBridge is starting. This page continues by itself.");
+    for (const row of rows.values()) row.enable(false);
+    return;
+  }
+  note("");
+  if (!rows.size) build(state.settings);
+  for (const { key, value } of state.settings) {
+    rows.get(key)?.show(value);
+    if (key === "THEME") document.documentElement.dataset.theme = value;
+  }
+  showPhones(state);
+}
+
+// The Update section: maintenance mode, then a card for NavBridge and one for
+// the board, each with what it has, its button, and how its update goes.
+const mode = { button: $("maintenance") };
+let app, board, version, installing = false;
+
+function card(title, action, what, text) {
+  const has = el("p", { className: "help" });
+  const button = el("button", { className: "main", textContent: action, disabled: true });
+  const bar = el("progress", { max: 100, hidden: true });
+  const said = el("p", { className: "said", hidden: true });
+  said.setAttribute("role", "status");
+  const more = el("div", { className: "actions", hidden: true });
+  $("update").append(el("section", {}, el("h2", { textContent: title }),
+    el("div", { className: "card" }, el("div", { className: "row" },
+      el("div", { className: "line" }, has, button), bar, said, more)),
+    el("p", { className: "help", textContent: text })));
+  const card = { has, button, bar, said, more };
+  button.onclick = () => start(card, what);
+  return card;
+}
+
+const STEPS = {
+  starting: () => "Starting…",
+  downloading: ({ percent }) => `Downloading: ${percent ?? 0}%`,
+  checking: () => "Checking the download…",
+  waiting: () => "Ready. It installs once the car stands still.",
+  installing: () => "Installing. Keep the ignition on.",
+};
+
+function showCard(card, { has, enabled, progress, done, error }) {
+  const running = progress && STEPS[progress.step];
+  const failed = error ?? progress?.error;
+  const text = running ? running(progress) : failed ?? (progress ? done : "");
+  // Set only as they change, so that a screen reader says each once.
+  if (card.has.textContent !== has) card.has.textContent = has;
+  if (card.said.textContent !== text) card.said.textContent = text;
+  card.said.hidden = !text;
+  card.said.classList.toggle("bad", !running && !!failed);
+  card.bar.hidden = !running;
+  if (progress?.step === "downloading") card.bar.value = progress.percent ?? 0;
+  else card.bar.removeAttribute("value");
+  card.button.hidden = !!running;
+  card.button.disabled = !enabled;
+}
+
+// What the last press was refused for, until the next one.
+async function start(card, what, on) {
+  card.button.disabled = true;
+  sent++;
+  try {
+    const answer = await ask("/api/update", { what, on });
+    card.error = answer.error;
+    if (!answer.error) showUpdates(answer);
+  } catch {
+    lost();
+  }
+  refresh();
+}
+
+function showUpdates(state) {
+  // The page itself is updated too.
+  if (version !== undefined && version !== state.version) return location.reload();
+  version = state.version;
+  installing = state.app?.step === "installing";
+  if (!app) {
+    app = card("NavBridge", "Update", "app", "Downloaded from GitHub over this phone's internet, unless NavBridge has Wi-Fi. NavBridge restarts at the end, and goes back to the version before if the new one does not start.");
+    app.more.append(el("button", { textContent: "Check again", onclick: () => start(app, "check") }));
+    board = card("Board firmware (MCU)", "Install", "board", "It comes with NavBridge. The car's buttons and the CD changer input stop for a few seconds. If it is cut short, open this page again and install it again.");
+  }
+  const { release, board: mcu } = state;
+  const busy = [state.app, mcu.progress].some((progress) => progress && STEPS[progress.step]);
+  note(state.running || busy ? state.blocked && !busy ? state.blocked : "" : "NavBridge is starting. This page continues by itself.");
+  const ready = state.running && !state.blocked && !busy;
+  mode.button.checked = state.maintenance;
+  // Off at any time but during an update.
+  mode.button.disabled = state.maintenance ? busy : !ready;
+  $("refused").textContent = mode.error ?? "";
+  $("refused").hidden = !mode.error;
+  const enabled = ready && state.maintenance;
+
+  const current = release?.standing === "same" ? release.version : state.version || "an unknown version";
+  const size = release ? ` (${(release.size / 1e6).toFixed(1)} MB)` : "";
+  const more = {
+    newer: `Version ${release?.version} is available${size}.`,
+    same: "This is the newest version.",
+    older: `This is newer than the last release, ${release?.version}.`,
+  };
+  showCard(app, {
+    has: `Installed: ${current}. ` + (release ? more[release.standing] : state.release_error ? "" : "Looking for a new version…"),
+    enabled: enabled && release?.standing === "newer",
+    progress: state.app,
+    done: `NavBridge is updated to ${state.app?.version}.`,
+    error: app.error ?? (state.app ? undefined : state.release_error ?? undefined),
+  });
+
+  app.more.hidden = busy || release?.standing === "newer" || !(release || state.release_error);
+
+  const same = mcu.installed && mcu.installed === mcu.firmware;
+  const possible = mcu.firmware && (mcu.waits || (mcu.installed && !same));
+  showCard(board, {
+    has: mcu.waits ? `The board waits for its firmware, ${mcu.firmware ?? "which this NavBridge lacks"}.`
+      : !mcu.installed ? "No board that can be updated is connected."
+      : same ? `Installed: ${mcu.installed}. This is the version for this NavBridge.`
+      : `Installed: ${mcu.installed}.` + (mcu.firmware ? ` This NavBridge comes with ${mcu.firmware}.` : ""),
+    enabled: enabled && possible,
+    progress: mcu.progress,
+    done: `The board runs ${mcu.progress?.version}.`,
+    error: board.error,
+  });
+}
+
+async function refresh() {
+  clearTimeout(timer);
+  const section = updating();
+  try {
+    const before = sent;
+    const state = document.hidden ? null : await ask(section ? "/api/updates" : "/api/state");
+    // Asked for before a choice made since, it may not have it yet.
+    if (state && sent === before && section === updating()) (section ? showUpdates : show)(state);
+  } catch {
+    lost();
+  }
+  clearTimeout(timer);
+  timer = setTimeout(refresh, section ? 1000 : 2000);
+}
+document.onvisibilitychange = () => { if (!document.hidden) refresh(); };
+
+function open() {
+  const update = updating();
+  $("settings").hidden = update;
+  $("update").hidden = !update;
+  $("to-settings").ariaCurrent = update ? null : "page";
+  $("to-update").ariaCurrent = update ? "page" : null;
+  note("");
+  refresh();
+}
+mode.button.onchange = () => start(mode, "maintenance", mode.button.checked);
+$("to-settings").onclick = () => { location.hash = ""; };
+$("to-update").onclick = () => { location.hash = "update"; };
+window.onhashchange = open;
+open();
+</script>
+</body>
+</html>

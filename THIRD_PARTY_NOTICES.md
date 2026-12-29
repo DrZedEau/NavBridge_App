@@ -1,5 +1,14 @@
 # Third-party notices
 
+## Firmware of the NavBridge CM4 board
+
+`firmware/navbridge-cm4-mcu.bin` is a separate program for the board's own
+microcontroller, which NavBridge comes with and can write to the board. It is
+under GPL-2.0-only (`firmware/LICENSE`). Its source is in the `firmware` folder
+of NavBridge_CM4 at commit d35fe38a61b1cc4cfa168e6c9b02639f11f9353b.
+
+https://github.com/DrZedEau/NavBridge_CM4
+
 ## Android Auto protocol definitions
 
 The minimal `crates/core/src/services/android_auto/aa.proto` uses field layouts

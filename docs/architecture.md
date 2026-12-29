@@ -30,7 +30,7 @@
 7. Audio stays in the core.
 8. Touch works alongside the keyboard: a touchscreen panel (libinput on the
    Pi), or the left mouse button in a PC window.
-9. Restarting the UI does not end the phone's session.
+9. Restarting the UI or the helper does not end the phone's session.
 10. The core does not run on with a broken part: when the Android Auto worker
     or the video decoder thread stops for good, the core exits with an error,
     and a panic in any thread aborts it (release builds). systemd then starts
@@ -53,6 +53,9 @@ projection view                       ALSA playback and microphone
        | /run/navbridge RGBA frames
        +----------------------------------------------
 ```
+
+`navbridge-helper`, a third process, uses the same socket: it serves the
+settings and update page to a phone (see [Settings page](#settings-page)).
 
 The socket defaults to `/run/navbridge/core.sock`, and the projection frames go
 beside it, in `video.rgba`. systemd keeps that directory in tmpfs, open only to
@@ -442,6 +445,73 @@ start, replaces it. The drawings are 512 by 248, front to the left,
 which `pdc.rs` takes as the car's proportions (`CAR_ASPECT`), so that each
 fills the car's place and the fields meet its bumpers; drawn front up, they
 are turned inside the SVG.
+
+## Settings page
+
+`navbridge-helper` serves a page of settings and updates to a phone's browser
+over Bluetooth. The phone shares its connection (Android's Bluetooth tethering) and
+the Pi joins it: the phone then reaches the Pi like any device behind it, while
+the Wi-Fi stays as it is. The hotspot could not do this: Android gives a
+network that an app such as Android Auto asked for to that app alone, so a
+browser on the same phone never reaches it.
+
+- **Joining.** BlueZ says which paired phones are connected and offer a network
+  access point (service 0x1116); `nmcli device connect` joins one, with
+  NetworkManager's own connection for it. The phone does not say whether
+  tethering is on: with it off, it drops the connection at once. So the helper
+  tries every 5 seconds for 2 minutes after a phone connects, then every 20,
+  but not while the car moves or a phone's session starts. Once joined, it sets
+  `never-default` on that connection, not in the saved profile, to keep the
+  Pi's own traffic off the phone's mobile data, except for an update.
+- **Reach.** The server listens at the Pi's address on `bnep*` alone, and
+  answers only addresses of that network. It closes with the connection.
+- **Access.** There is no code or login: the phone was trusted when it was
+  paired. What is kept out is another website open on that phone, whose page
+  could have the browser send commands. Every request but the page itself must
+  be `application/json`, which a browser sends for another site only with this
+  server's permission, never given. The `Host` must be an IP address, so that a
+  name made to lead here does not work either. The hotspot's password never
+  reaches the page.
+- **Settings.** The helper changes nothing itself. It sends `list_settings` and
+  `set {key, value}`, with the CD changer menu's keys and values, and the core
+  answers with every setting, its value and the values it takes. Phones go
+  through `choose`, as from the UI's own menu.
+- **The QR code on the screen.** The helper sends `show_web_page` with the
+  address, and whether the page has been opened, every 3 seconds or so. The core
+  passes them to the UI in its snapshots, for 10 seconds after the last. The QR
+  code stays until the page is open or any button or touch sends it away. Over a
+  phone's picture or the menu, it also goes as the car moves. The reverse view
+  always comes first.
+- **Maintenance mode.** The page's switch, off at each start of the helper. The
+  helper starts no update without it. While it is on, or an update runs, the
+  helper sends `hold_phones` every 3 seconds or so, with a text for the car's
+  screen. The core ends the session, over USB too, and starts no other; Bluetooth
+  and the hotspot stay up. It lets phones back in 10 seconds after the last
+  `hold_phones`, so a helper that dies holds nothing. The mode ends with the
+  phone's connection, or 10 minutes after the page's last request.
+- **The phone's internet.** The Pi may use it while maintenance mode is on or an
+  update runs, and while the Update section is open, to look for a release: until
+  10 seconds after the page's last `/api/updates`, which it asks for every second.
+- **NavBridge's update.** The helper has no rights to install anything. A polkit
+  rule lets it start `navbridge-update.service`, which takes no parameter and runs
+  `navbridge-helper --install-update` as root. That finds the newest release on
+  GitHub with a package for this system, and goes on only if GitHub's comparison
+  of the two commits says that it is newer. It downloads the package with curl,
+  going on after a lost connection, and checks its SHA-256 against the one GitHub
+  lists. Once the car stands still, it keeps the installed files in a tar archive
+  and runs the release's installer. If that fails, or the services do not run
+  steadily, it puts the files back. Its progress is in
+  `/run/navbridge-update/status.json`, since the helper restarts too.
+- **The board's update.** The core sends `DFU` to the board on
+  `start_bootloader`, and `dfu-util` writes `/opt/navbridge/firmware`'s image to
+  the bootloader (USB 0483:5741, open to `plugdev`). The bootloader starts only a
+  whole firmware and waits otherwise. The update has worked once the core reads
+  the new version in the board's `HELLO` reply.
+
+The service runs as the installing account, as the core does, with the right to
+listen on port 80, `plugdev` for the board's bootloader, and no other privilege.
+For development without Bluetooth, `navbridge-helper --listen IP:PORT` serves
+the page at that address, to any address that reaches it.
 
 ## CarPlay (wireless)
 

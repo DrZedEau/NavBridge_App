@@ -6,7 +6,7 @@ use std::time::Instant;
 use crate::menu::Menu;
 use navbridge_common::{
     camera_frame_path, video_frame_path, AppSnapshot, AspectRatio, Changer, ClientCommand,
-    NavigationKey, ReverseView, DEFAULT_SOCKET_PATH, UI_HEIGHT, UI_WIDTH,
+    NavigationKey, ReverseView, WebPage, DEFAULT_SOCKET_PATH, UI_HEIGHT, UI_WIDTH,
 };
 
 pub(crate) struct UiState {
@@ -31,6 +31,10 @@ pub(crate) struct UiState {
     /// The phone asked for the car's own screen: the menu, until AA -
     /// CarPlay is chosen or a phone starts anew.
     pub(crate) host_ui: bool,
+    /// The settings page the core last had.
+    pub(crate) web_page: Option<WebPage>,
+    /// A button, or the road, sent that page's code away.
+    pub(crate) web_hidden: bool,
 }
 
 impl Default for UiState {
@@ -48,6 +52,8 @@ impl Default for UiState {
             touch_moved_at: None,
             menu: Menu::default(),
             host_ui: false,
+            web_page: None,
+            web_hidden: false,
         }
     }
 }
@@ -90,6 +96,12 @@ impl UiState {
             && self.snapshot.projection.streaming
             && !self.reversing()
             && !self.host_ui
+            && !self.updating()
+    }
+
+    /// Phones are held off for an update, which the splash tells of.
+    pub(crate) fn updating(&self) -> bool {
+        self.snapshot.updating.is_some()
     }
 
     /// The car has a real CD changer, so the board's CD changer menu cannot
@@ -100,7 +112,36 @@ impl UiState {
 
     /// The menu shows while no phone's picture or reverse view does.
     pub(crate) fn show_menu(&self) -> bool {
-        self.own_menu() && !self.reversing() && !self.show_projection()
+        self.own_menu() && !self.reversing() && !self.show_projection() && !self.updating()
+    }
+
+    /// Takes the snapshot's settings page, whose code shows whenever a phone
+    /// starts to share its connection. Once the car moves, the phone's picture
+    /// or the menu comes back for good, not only until the next stop.
+    pub(crate) fn refresh_web_page(&mut self) {
+        let now = self.snapshot.web_page.clone();
+        let address = |page: &Option<WebPage>| page.as_ref().map(|page| page.address.clone());
+        if address(&now) != address(&self.web_page) {
+            self.web_hidden = false;
+        }
+        self.web_page = now;
+        let moving = self.snapshot.vehicle.speed_kmh.is_some_and(|kmh| kmh > 0);
+        self.web_hidden |= moving && self.web_code_covers();
+    }
+
+    /// The settings page's code would hide more than the splash.
+    pub(crate) fn web_code_covers(&self) -> bool {
+        self.show_projection() || self.show_menu()
+    }
+
+    /// How to open the settings page shows until the phone has opened it; over
+    /// the phone's picture or the menu, a button sends it away too.
+    pub(crate) fn show_web_code(&self) -> bool {
+        let waiting = self.web_page.as_ref().is_some_and(|page| !page.opened);
+        self.core_connected
+            && waiting
+            && !self.reversing()
+            && !(self.web_hidden && self.web_code_covers())
     }
 }
 

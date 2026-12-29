@@ -1,3 +1,4 @@
+pub mod ipc_client;
 pub mod ipc_output;
 
 use std::path::{Path, PathBuf};
@@ -323,6 +324,10 @@ pub struct VehicleSnapshot {
     /// whether or not the car is talking.
     #[serde(default)]
     pub interface: bool,
+    /// The version of the firmware on a NavBridge CM4's microcontroller, while
+    /// it is connected: navbridge-helper can update that one.
+    #[serde(default)]
+    pub firmware: Option<String>,
     /// The microcontroller's events since the core started, and lines from it
     /// that could not be read.
     #[serde(default)]
@@ -420,9 +425,47 @@ pub struct AppSnapshot {
     /// The model the PDC's page draws.
     #[serde(default)]
     pub car_model: CarModel,
-    /// For the UI's own menu, in a car with a real CD changer.
+    /// For the UI's own menu, in a car with a real CD changer, and the
+    /// settings page.
     #[serde(default)]
     pub phones: PhonesSnapshot,
+    /// The settings page, while a phone can open it.
+    #[serde(default)]
+    pub web_page: Option<WebPage>,
+    /// While phones' sessions are held off for maintenance: what the car's
+    /// screen says of it.
+    #[serde(default)]
+    pub updating: Option<String>,
+}
+
+/// The settings page that navbridge-helper serves to a phone that shares its
+/// connection over Bluetooth: what the car's screen shows to open it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebPage {
+    /// As the phone's browser takes it: "http://192.168.44.2".
+    pub address: String,
+    /// A browser has the page: the screen has no more to show.
+    pub opened: bool,
+}
+
+/// A setting as the settings page shows it. Its key and values are the CD
+/// changer menu's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Setting {
+    pub key: String,
+    /// Its value now; "-" while there is none.
+    pub value: String,
+    pub kind: SettingKind,
+}
+
+/// The values a setting takes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingKind {
+    /// One of these.
+    Choice(Vec<String>),
+    /// A whole number from `min` to `max`, followed by its unit: "80%".
+    Level { min: i32, max: i32, unit: String },
 }
 
 /// The BlueZ device path. The UI returns this opaque identifier unchanged.
@@ -445,10 +488,13 @@ pub struct PhonesSnapshot {
     pub wireless: bool,
     /// The hotspot's password, once wireless mode has been on.
     pub password: Option<String>,
+    /// The one phone called for wireless mode, if settings.toml has one.
+    #[serde(default)]
+    pub preferred: Option<PhoneId>,
 }
 
-/// A choice in the UI's own menu: the CD changer menu's, on its NavBridge
-/// page.
+/// A choice in the UI's own menu or on the settings page: the CD changer
+/// menu's, on its NavBridge page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MenuChoice {
@@ -457,6 +503,8 @@ pub enum MenuChoice {
     Wireless(bool),
     Disconnect(PhoneId),
     Forget(PhoneId),
+    /// The one phone to call for wireless mode, or every paired phone.
+    Prefer(Option<PhoneId>),
 }
 
 /// What the reverse camera does.
@@ -690,7 +738,24 @@ pub enum ClientCommand {
     PhoneAction { action: PhoneAction },
     Choose { choice: MenuChoice },
     ListPhones,
+    // Asks for `ServerEvent::Settings`.
+    ListSettings,
+    // Sets one of those settings, and asks for them all again.
+    Set { key: String, value: String },
+    // The settings page to show on the car's screen, or none. The core drops
+    // it after WEB_PAGE_TIME unless it comes again.
+    ShowWebPage { page: Option<WebPage> },
+    // Ends every phone's session and starts none, for maintenance, with what
+    // the car's screen says meanwhile; none ends that. Also for WEB_PAGE_TIME.
+    HoldPhones { notice: Option<String> },
+    // Has the board's microcontroller start its bootloader, which takes new
+    // firmware over USB.
+    StartBootloader,
 }
+
+/// How long the core keeps what navbridge-helper last sent of the settings
+/// page and of an update, should the helper stop without a word.
+pub const WEB_PAGE_TIME: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -717,6 +782,10 @@ pub enum ServerEvent {
     },
     ProjectionEvent {
         event: ProjectionEvent,
+    },
+    /// The settings, for the settings page, after ListSettings or Set.
+    Settings {
+        settings: Vec<Setting>,
     },
     /// A car button, from the I-Bus, for the UI to act on as on a key: its
     /// press, then its release.

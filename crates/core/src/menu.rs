@@ -2,9 +2,10 @@
 //! (MODE, then the CD changer) and NavBridge fills. The board asks for a
 //! section's values as it opens, then every 2 seconds while it shows; a
 //! choice made there comes as the value to apply, which NavBridge applies and
-//! saves to settings.toml, then answers with the value as it now is. It is
-//! the only place, beside the files, where NavBridge's settings change, and
-//! where phones pair and wireless mode switches.
+//! saves to settings.toml, then answers with the value as it now is. Beside
+//! the files, NavBridge's settings change only here, phones pair and wireless
+//! mode switches: the UI's own menu and the settings page that
+//! navbridge-helper serves make the same choices.
 //!
 //! Sections, keys and values are spelled as the board's firmware/protocol.md
 //! gives them. For REVERSE, BODY_TYPE, GNSS_RATE, UI_SIZE and CODEC the board sends `Next`
@@ -14,7 +15,7 @@ use crate::services::ibus::MenuRequest;
 use crate::{ipc::IpcServer, Core};
 use navbridge_common::{
     AspectRatio, CarModel, CodecChoice, GnssStatus, MenuChoice, PairedPhone, PhoneId, ReverseView,
-    UiSize,
+    ServerEvent, Setting, SettingKind, Theme, UiSize, CALL_VOLUME_DB,
 };
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -32,6 +33,8 @@ enum Choice {
     AutoSwitch(bool),
     /// The car the PDC's page draws.
     CarModel(CarModel),
+    /// The UI's colours.
+    Theme(Theme),
     /// The GNSS receiver's fixes per second.
     GnssRate(u32),
     Volume(u8),
@@ -45,6 +48,8 @@ enum Choice {
     Pairing(bool),
     Disconnect(PhoneId),
     Forget(PhoneId),
+    /// The one phone called for wireless mode, or every paired one.
+    Prefer(Option<PhoneId>),
     /// Wireless Android Auto: the hotspot, and Bluetooth calling the phones.
     Wireless(bool),
 }
@@ -63,6 +68,23 @@ const SECTIONS: [(&str, &[&str]); 7] = [
     ("SYSTEM", &["MODEL", "CPU", "TEMP", "RAM"]),
     ("PHONES", PHONE_KEYS),
     ("WIRELESS", &["WIRELESS", "PASSWORD"]),
+];
+
+/// The settings page's settings, in its order: every setting of the menu, and
+/// the UI's colours, which have no row there.
+const PAGE_KEYS: [&str; 12] = [
+    "REVERSE",
+    "BODY_TYPE",
+    "AUTO_SWITCH",
+    "GNSS_RATE",
+    "THEME",
+    "SPEAKERS",
+    "MIC",
+    "CALLS",
+    "UI_SIZE",
+    "CODEC",
+    "FORMAT",
+    "WIRELESS",
 ];
 
 /// The board sends only PHONE1..PHONE4 back. Keep a row assigned to its
@@ -144,45 +166,84 @@ impl Core {
                     value
                 };
                 let choice = self.board_phones.choice(&key, &value);
-                let readback = match choice {
-                    // The mixer's thread sets them: as asked, which its
-                    // snapshot shows a moment later.
-                    Some(Choice::Volume(percent) | Choice::Microphone(percent))
-                        if self.menu_value(&key) != "-" =>
-                    {
-                        Some(format!("{}%", percent.min(100)))
-                    }
-                    _ => None,
-                };
                 let changed = choice.is_some();
-                match choice {
-                    Some(choice) => {
-                        info!(key, value, "a choice in the CD changer menu");
-                        self.apply(choice, server);
-                    }
-                    None => warn!(
-                        key,
-                        value, "a CD changer menu choice NavBridge does not know"
-                    ),
-                }
-                // The value as it is now, changed or not.
-                let value = readback.unwrap_or_else(|| self.menu_value(&key));
+                let value = self.set(&key, &value, choice, "the CD changer menu", server);
                 self.ibus.menu_value(&key, &value);
                 changed
             }
         }
     }
 
-    /// A choice in the UI's own menu, in a car with a real CD changer: as the
-    /// same choice in the CD changer menu.
+    /// Applies the choice that `value` is for `key`, if any, made in `place`.
+    /// Returns the key's value as it is now, changed or not.
+    fn set(
+        &mut self,
+        key: &str,
+        value: &str,
+        choice: Option<Choice>,
+        place: &str,
+        server: &mut IpcServer,
+    ) -> String {
+        let readback = match choice {
+            // The mixer's thread sets them: as asked, which its snapshot
+            // shows a moment later.
+            Some(Choice::Volume(percent) | Choice::Microphone(percent))
+                if self.menu_value(key) != "-" =>
+            {
+                Some(format!("{}%", percent.min(100)))
+            }
+            _ => None,
+        };
+        match choice {
+            Some(choice) => {
+                info!(key, value, "a choice in {place}");
+                self.apply(choice, server);
+            }
+            None => warn!(key, value, "a choice in {place} NavBridge does not know"),
+        }
+        readback.unwrap_or_else(|| self.menu_value(key))
+    }
+
+    /// Sends the settings page every setting it has.
+    pub(crate) fn list_settings(&self, server: &mut IpcServer) {
+        let settings = PAGE_KEYS.map(|key| setting(key, self.menu_value(key)));
+        server.broadcast_event(ServerEvent::Settings {
+            settings: settings.into(),
+        });
+    }
+
+    /// A choice on the settings page, answered with every setting. Only its
+    /// own settings are taken from it.
+    pub(crate) fn set_from_page(&mut self, key: &str, value: &str, server: &mut IpcServer) {
+        let choice = PAGE_KEYS
+            .contains(&key)
+            .then(|| choice(key, value))
+            .flatten();
+        let now = self.set(key, value, choice, "the settings page", server);
+        let settings = PAGE_KEYS.map(|other| {
+            let value = if other == key {
+                now.clone()
+            } else {
+                self.menu_value(other)
+            };
+            setting(other, value)
+        });
+        server.broadcast_event(ServerEvent::Settings {
+            settings: settings.into(),
+        });
+    }
+
+    /// A choice in the UI's own menu, in a car with a real CD changer, or on
+    /// the settings page: as the same choice in the CD changer menu.
     pub(crate) fn choose(&mut self, choice: MenuChoice, server: &mut IpcServer) {
         let choice = match choice {
             MenuChoice::Pairing(on) => Choice::Pairing(on),
             MenuChoice::Wireless(on) => Choice::Wireless(on),
             MenuChoice::Disconnect(id) => Choice::Disconnect(id),
             MenuChoice::Forget(id) => Choice::Forget(id),
+            MenuChoice::Prefer(id) => Choice::Prefer(id),
         };
-        info!(?choice, "a choice in the UI's menu");
+        info!(?choice, "a choice in the UI's menu or the settings page");
         self.apply(choice, server);
     }
 
@@ -214,6 +275,11 @@ impl Core {
             Choice::CarModel(model) => {
                 info!(?model, "the car the PDC's page draws");
                 self.settings.update(|saved| saved.car_model = model);
+            }
+            // The UI takes it from the next snapshot.
+            Choice::Theme(theme) => {
+                info!(?theme, "the UI's colours");
+                self.settings.update(|saved| saved.theme = theme);
             }
             Choice::GnssRate(hz) => {
                 info!(hz, "GNSS fixes per second");
@@ -255,18 +321,20 @@ impl Core {
                 Some(false) => {}
                 None => debug!("selected phone no longer paired, ignoring Forget"),
             },
+            // From the next call on: a session or a call under way stays.
+            Choice::Prefer(id) => match self.bluetooth.prefer(id.as_ref()) {
+                Some(address) => {
+                    info!(?address, "the phone called for wireless mode");
+                    self.settings.update(|saved| saved.default_phone = address);
+                }
+                None => debug!("selected phone no longer paired, ignoring Prefer"),
+            },
             Choice::Wireless(enabled) => {
                 info!(enabled, "wireless Android Auto");
-                self.projection.set_wireless(enabled);
                 self.wifi.set_enabled(enabled);
                 // Preserve both transitions even if the user switches off
                 // and on again between two snapshots.
-                let phone = self.projection.snapshot();
-                self.bluetooth.update(
-                    enabled,
-                    self.wifi.state().hotspot,
-                    phone.phone_connected || phone.streaming,
-                );
+                self.follow_wireless();
             }
         }
     }
@@ -280,6 +348,7 @@ impl Core {
             "FORMAT" => saved.aspect_ratio.unwrap_or_default().name().into(),
             "AUTO_SWITCH" => on_off(saved.auto_switch).into(),
             "BODY_TYPE" => saved.car_model.name().into(),
+            "THEME" => saved.theme.name().into(),
             // Without a choice, the receiver's own, as GPSD reports it.
             "GNSS_RATE" => saved
                 .gnss_rate_hz
@@ -351,6 +420,7 @@ fn choice(key: &str, value: &str) -> Option<Choice> {
             Choice::AutoSwitch([false, true].into_iter().find(|&on| on_off(on) == value)?)
         }
         "BODY_TYPE" => Choice::CarModel(CarModel::ALL.into_iter().find(|m| m.name() == value)?),
+        "THEME" => Choice::Theme(Theme::ALL.into_iter().find(|t| t.name() == value)?),
         "GNSS_RATE" => Choice::GnssRate(
             GNSS_RATES
                 .into_iter()
@@ -375,23 +445,58 @@ const CODECS: [CodecChoice; 3] = [CodecChoice::H264, CodecChoice::H265, CodecCho
 /// last or a value not in the list, such as a GNSS rate of the receiver's own.
 /// None for a key whose choices the board has.
 fn next(key: &str, current: &str) -> Option<String> {
-    let choices: Vec<String> = match key {
-        "REVERSE" => ReverseView::ALL.iter().map(|v| v.name().into()).collect(),
-        "BODY_TYPE" => {
-            let mut names: Vec<String> = CarModel::ALL.iter().map(|m| m.name().into()).collect();
-            names.sort_by_key(|name| name.to_lowercase());
-            names
-        }
-        "GNSS_RATE" => GNSS_RATES.iter().map(|&hz| hertz(hz.into())).collect(),
-        "UI_SIZE" => UiSize::ALL.iter().map(|s| s.name().into()).collect(),
-        "CODEC" => CODECS.iter().map(|&c| codec(c).into()).collect(),
-        _ => return None,
-    };
+    if !["REVERSE", "BODY_TYPE", "GNSS_RATE", "UI_SIZE", "CODEC"].contains(&key) {
+        return None;
+    }
+    let choices = choices(key);
     let after = choices
         .iter()
         .position(|c| c == current)
         .map_or(0, |at| at + 1);
     choices.into_iter().cycle().nth(after)
+}
+
+/// The values a setting is chosen from, in the menu's order; none for a level
+/// or a reading.
+fn choices(key: &str) -> Vec<String> {
+    let mut names: Vec<&str> = match key {
+        "REVERSE" => ReverseView::ALL.map(ReverseView::name).into(),
+        "BODY_TYPE" => CarModel::ALL.map(CarModel::name).into(),
+        "THEME" => Theme::ALL.map(Theme::name).into(),
+        "UI_SIZE" => UiSize::ALL.map(UiSize::name).into(),
+        "CODEC" => CODECS.map(codec).into(),
+        "FORMAT" => [AspectRatio::Wide, AspectRatio::FourThree]
+            .map(AspectRatio::name)
+            .into(),
+        "AUTO_SWITCH" | "WIRELESS" => [false, true].map(on_off).into(),
+        "GNSS_RATE" => return GNSS_RATES.map(|hz| hertz(hz.into())).into(),
+        _ => Vec::new(),
+    };
+    if key == "BODY_TYPE" {
+        names.sort_by_key(|name| name.to_lowercase());
+    }
+    names.into_iter().map(Into::into).collect()
+}
+
+/// A setting for the settings page, with the values it takes.
+fn setting(key: &str, value: String) -> Setting {
+    let level = |min: i32, max: i32, unit: &str| SettingKind::Level {
+        min,
+        max,
+        unit: unit.into(),
+    };
+    Setting {
+        key: key.into(),
+        value,
+        kind: match key {
+            "SPEAKERS" | "MIC" => level(0, 100, "%"),
+            "CALLS" => {
+                let (min, max) = CALL_VOLUME_DB.into_inner();
+                level(min.into(), max.into(), " dB")
+            }
+            _ => SettingKind::Choice(choices(key)),
+        },
+    }
 }
 
 /// The four row keys understood by the board.
@@ -701,6 +806,37 @@ mod tests {
                 value = next(key, &value);
                 assert!(choice(key, &value).is_some(), "{key} {value}");
                 assert!(label.len() + 1 + value.len() <= 14, "{key} {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_settings_page_has_every_setting_of_the_menu_and_only_values_it_takes() {
+        // The readings, and what the phones' own list does.
+        let elsewhere = ["PASSWORD"];
+        for (section, keys) in SECTIONS {
+            if ["GNSS", "SYSTEM", "PHONES"].contains(&section) {
+                continue;
+            }
+            for key in keys.iter().filter(|key| !elsewhere.contains(key)) {
+                assert!(PAGE_KEYS.contains(key), "{key}");
+            }
+        }
+        for key in PAGE_KEYS {
+            match setting(key, "-".into()).kind {
+                SettingKind::Choice(values) => {
+                    assert!(values.len() > 1, "{key}");
+                    for value in values {
+                        assert!(choice(key, &value).is_some(), "{key} {value}");
+                    }
+                }
+                // As the page sends a level: the number, then the unit.
+                SettingKind::Level { min, max, unit } => {
+                    for level in [min, max] {
+                        let value = format!("{level}{unit}");
+                        assert!(choice(key, &value).is_some(), "{key} {value}");
+                    }
+                }
             }
         }
     }

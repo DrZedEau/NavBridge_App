@@ -28,6 +28,7 @@ fn real_changer() -> UiState {
         pairing_left: None,
         wireless: true,
         password: Some("secret12".into()),
+        preferred: None,
     };
     state
 }

@@ -1,11 +1,14 @@
-//! Renders the splash, NavBridge's own menu and the reverse view as the panel
-//! shows them, with sample data, into PPM images in /tmp: `cargo test -p
-//! navbridge-ui --features navbridge-ui/direct-kms -- --ignored preview`.
+//! Renders the splash, NavBridge's own menu, the settings page's code, an
+//! update and the reverse view as the panel shows them, with sample data, into
+//! PPM images in /tmp: `cargo test -p navbridge-ui --features
+//! navbridge-ui/direct-kms -- --ignored preview`.
 
 use std::rc::Rc;
 
 use crate::{render::render_state, state::UiState, AppWindow};
-use navbridge_common::{Changer, PdcDistances, ProjectionPhase, ReverseView, UI_HEIGHT, UI_WIDTH};
+use navbridge_common::{
+    AspectRatio, Changer, PdcDistances, ProjectionPhase, ReverseView, WebPage, UI_HEIGHT, UI_WIDTH,
+};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::ComponentHandle;
@@ -42,6 +45,29 @@ fn preview() {
     state.menu.selected = 1;
     render_state(&ui, &state);
     capture(&ui, &window, "menu", (UI_WIDTH, UI_HEIGHT));
+    // The settings page, while a phone shares its connection; on a 4:3 panel
+    // too.
+    state.snapshot.web_page = Some(WebPage {
+        address: "http://192.168.144.255".into(),
+        opened: false,
+    });
+    state.refresh_web_page();
+    render_state(&ui, &state);
+    capture(&ui, &window, "web-page", (UI_WIDTH, UI_HEIGHT));
+    state.set_aspect_ratio(AspectRatio::FourThree);
+    window.set_size(slint::PhysicalSize::new(320, UI_HEIGHT));
+    render_state(&ui, &state);
+    capture(&ui, &window, "web-page-4-3", (320, UI_HEIGHT));
+    // The longest text of an update.
+    state.snapshot.web_page.as_mut().unwrap().opened = true;
+    state.snapshot.updating =
+        Some("Downloading v0.10.0-beta.12: 100%\nKeep the ignition on, and the phone near".into());
+    state.refresh_web_page();
+    render_state(&ui, &state);
+    capture(&ui, &window, "updating-4-3", (320, UI_HEIGHT));
+    state.snapshot.updating = None;
+    state.set_aspect_ratio(AspectRatio::Wide);
+    window.set_size(slint::PhysicalSize::new(UI_WIDTH, UI_HEIGHT));
     state.snapshot.vehicle.reverse = Some(true);
     state.snapshot.reverse_view = ReverseView::Pdc;
     state.snapshot.vehicle.pdc = Some(PdcDistances {

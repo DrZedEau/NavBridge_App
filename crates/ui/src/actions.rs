@@ -63,6 +63,7 @@ pub(crate) fn apply_snapshot(state: &mut UiState, snapshot: AppSnapshot, command
     } else if state.reversing() {
         release_navigation(state, commands);
     }
+    state.refresh_web_page();
 }
 
 pub(crate) fn handle_key_event(
@@ -87,6 +88,12 @@ pub(crate) fn handle_key_event(
         KeyAction::Quit => {
             release_navigation(state, commands);
             let _ = slint::quit_event_loop();
+            return;
+        }
+        // Any button gives the screen back to what the settings page's code
+        // covers.
+        _ if state.show_web_code() && state.web_code_covers() => {
+            state.web_hidden = true;
             return;
         }
         // The menu takes the keys the phone's picture would.

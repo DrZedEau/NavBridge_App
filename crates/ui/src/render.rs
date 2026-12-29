@@ -1,12 +1,14 @@
 //! Render the active projection or reverse view, or until a phone's picture
-//! shows, the splash, or with a real CD changer NavBridge's own menu.
+//! shows, the splash, or with a real CD changer NavBridge's own menu; over
+//! them, how to open the settings page.
 
 use crate::pdc;
 use crate::projection::{refresh_camera, refresh_projection};
 use crate::state::UiState;
 use crate::{AppWindow, MenuItem, Palette, Theme};
-use navbridge_common::{CameraState, ProjectionPhase, ReverseView};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use navbridge_common::{CameraState, ProjectionPhase, ReverseView, WebPage};
+use qrcodegen::{QrCode, QrCodeEcc};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
 
 pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
     ui.set_page_width(state.ui_width() as f32);
@@ -36,6 +38,11 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
         }
         ui.set_menu_selected(view.selected as i32);
     }
+    let page = state.web_page.as_ref().filter(|_| state.show_web_code());
+    if let Some(page) = page {
+        show_web_page(ui, page);
+    }
+    ui.set_show_web_code(page.is_some());
     if state.reversing() {
         ui.set_reverse_camera(state.snapshot.reverse_view == ReverseView::Camera);
         ui.set_camera_status(camera_text(state.snapshot.camera.as_ref()).into());
@@ -48,6 +55,34 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
     }
     refresh_projection(ui, state);
     refresh_camera(ui, state);
+}
+
+/// The settings page's address, and its QR code.
+fn show_web_page(ui: &AppWindow, page: &WebPage) {
+    // Shorter, and as good to type.
+    let address = page.address.trim_start_matches("http://");
+    if ui.get_web_address() == address {
+        return;
+    }
+    ui.set_web_address(address.into());
+    ui.set_web_qr(qr_code(&page.address).unwrap_or_default());
+}
+
+/// A QR code, one pixel for each module, with the white border it needs.
+pub(crate) fn qr_code(text: &str) -> Option<Image> {
+    const BORDER: i32 = 4;
+    let code = QrCode::encode_text(text, QrCodeEcc::Low).ok()?;
+    let side = code.size() + 2 * BORDER;
+    let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(side as u32, side as u32);
+    for (at, pixel) in (0i32..).zip(pixels.make_mut_slice()) {
+        let dark = code.get_module(at % side - BORDER, at / side - BORDER);
+        *pixel = if dark {
+            Rgb8Pixel::new(0, 0, 0)
+        } else {
+            Rgb8Pixel::new(255, 255, 255)
+        };
+    }
+    Some(Image::from_rgb8(pixels))
 }
 
 /// Makes the list model `current` show `rows`: a row that differs is set, and
@@ -75,12 +110,15 @@ pub(crate) fn update_list<T: Clone + PartialEq + 'static>(
     None
 }
 
-/// What the splash says under its title: the phone link's state, Android
-/// Auto's or CarPlay's.
+/// What the splash says under its title: how an update goes, or the phone
+/// link's state, Android Auto's or CarPlay's.
 pub(crate) fn idle_text(state: &UiState) -> String {
     let projection = &state.snapshot.projection;
     if !state.core_connected {
         return "Starting".into();
+    }
+    if let Some(notice) = &state.snapshot.updating {
+        return notice.clone();
     }
     match projection.phase {
         ProjectionPhase::WaitingForPhone => "Waiting for a phone".into(),

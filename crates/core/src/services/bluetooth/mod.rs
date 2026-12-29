@@ -173,6 +173,8 @@ enum Request {
     Disconnect(OwnedObjectPath),
     /// Unpairs a phone: BlueZ removes it.
     Forget(OwnedObjectPath),
+    /// The one phone to call, by its address, or every paired phone.
+    Prefer(Option<String>),
 }
 
 pub struct BluetoothService {
@@ -320,6 +322,18 @@ impl BluetoothService {
         Some(in_session)
     }
 
+    /// Calls only the selected phone from now on, while it is paired, or with
+    /// none every paired phone. Returns the address for settings.toml's
+    /// default_phone; none without such a phone.
+    pub fn prefer(&self, id: Option<&PhoneId>) -> Option<Option<String>> {
+        let address = match id {
+            Some(id) => Some(self.shared.lock().unwrap().selected_phone(id)?.address),
+            None => None,
+        };
+        self.send(Request::Prefer(address.clone()));
+        Some(address)
+    }
+
     fn send(&self, request: Request) {
         if let Some(requests) = &self.requests {
             let _ = requests.send(request);
@@ -335,6 +349,11 @@ impl Drop for BluetoothService {
             let _ = worker.join();
         }
     }
+}
+
+/// The identity of the phone at `address`, as the paired phones have it.
+pub fn phone_id(address: &str) -> PhoneId {
+    PhoneId(bluez::device_path(address))
 }
 
 /// A paired phone, as BlueZ lists it.

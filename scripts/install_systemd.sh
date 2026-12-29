@@ -9,6 +9,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 START=0
 DRY_RUN=0
 FORCE=0
+UPDATE=0
 SPLASH=1
 SPLASH_IMAGE="$ROOT/packaging/splash.png"
 BIN_DIR="$ROOT/bin"
@@ -21,15 +22,20 @@ while (( $# )); do
     --no-start) START=0; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --force) FORCE=1; shift ;;
+    # For navbridge-update.service. What was chosen at the first install stays:
+    # a machine with a desktop, no splash, or another picture for it.
+    --update) UPDATE=1; START=1; FORCE=1; shift ;;
     --no-splash) SPLASH=0; shift ;;
     --splash-image) [[ $# -ge 2 ]] || { echo 'Missing image file' >&2; exit 2; }; SPLASH_IMAGE=$(realpath -m -- "$2"); shift 2 ;;
     --binary-dir) [[ $# -ge 2 ]] || { echo 'Missing binary directory' >&2; exit 2; }; BIN_DIR=$(realpath -m -- "$2"); shift 2 ;;
     --help|-h)
-      echo "Usage: $0 [--binary-dir DIR] [--splash-image FILE.png | --no-splash] [--start] [--dry-run] [--force]"
+      echo "Usage: $0 [--binary-dir DIR] [--splash-image FILE.png | --no-splash] [--start] [--update] [--dry-run] [--force]"
       echo "Install prebuilt binaries and runtime dependencies, never build the application."
       echo "The services start at the next boot, so that an SSH session over Wi-Fi stays up."
       echo "--start: stop and start them now instead; with wireless mode on, the Wi-Fi becomes"
       echo "  the hotspot, and an SSH session over the home Wi-Fi drops."
+      echo "--update: as --start, for a NavBridge already installed: keeps its splash, and downloads"
+      echo "  only the packages that are missing."
       echo "--splash-image: show FILE.png while the Pi boots (default: packaging/splash.png, 400x240),"
       echo "  stretched to the panel's size if it differs."
       echo "--no-splash: install without the boot splash, and remove an installed one."
@@ -38,6 +44,11 @@ while (( $# )); do
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
+
+if (( UPDATE )); then
+  [[ -x /opt/navbridge/bin/navbridge-core ]] || { echo "No NavBridge to update: install it first." >&2; exit 1; }
+  if [[ -f /opt/navbridge/splash.png ]]; then SPLASH_IMAGE=/opt/navbridge/splash.png; else SPLASH=0; fi
+fi
 
 INSTALL_USER=$(id -un)
 if [[ $EUID == 0 ]]; then
@@ -58,17 +69,23 @@ if systemctl is-enabled --quiet display-manager.service 2>/dev/null; then DESKTO
 
 STAGE=$(mktemp -d)
 trap 'rm -rf -- "$STAGE"' EXIT
-for unit in navbridge-core navbridge-ui; do
+# The settings page's helper comes last: the core and the UI run without it.
+UNITS=(navbridge-core navbridge-ui navbridge-helper)
+for unit in "${UNITS[@]}"; do
   sed -e "s/@USER@/$INSTALL_USER/g" -e "s/@GROUP@/$INSTALL_GROUP/g" \
     "$ROOT/packaging/$unit.service" > "$STAGE/$unit.service"
 done
-POLKIT_RULES=(50-navbridge-wifi.rules 51-navbridge-power.rules)
+# The page starts this one when it is asked to, and nothing else does.
+UPDATE_UNIT=navbridge-update
+sed -e "s/@USER@/$INSTALL_USER/g" "$ROOT/packaging/$UPDATE_UNIT.service" > "$STAGE/$UPDATE_UNIT.service"
+FIRMWARE="$ROOT/firmware/navbridge-cm4-mcu.bin"
+POLKIT_RULES=(50-navbridge-wifi.rules 51-navbridge-power.rules 52-navbridge-update.rules)
 # bluez-alsa takes the phone's calls as a hands-free device; the core plays them.
 CALL_PACKAGES=(bluez bluez-alsa-utils libasound2-plugin-bluez)
 for rule in "${POLKIT_RULES[@]}"; do
   sed -e "s/@USER@/$INSTALL_USER/g" "$ROOT/packaging/$rule" > "$STAGE/$rule"
 done
-APPS=(navbridge-core navbridge-ui)
+APPS=("${UNITS[@]}")
 if (( SPLASH )); then APPS+=(navbridge-splash); fi
 # The boot splash: the image on the panel from the moment the display driver
 # starts until the UI takes the display.
@@ -79,9 +96,10 @@ if (( DRY_RUN )); then
   echo "Source: $ROOT; binaries: /opt/navbridge/bin; configuration: /opt/navbridge/config"
   echo "Prebuilt binaries: $BIN_DIR"
   echo "Will install runtime dependencies and USB rules; no compilation or Rust installation."
-  echo "Will preserve existing config and enable both services."
+  echo "Will preserve existing config and enable ${UNITS[*]}."
   echo "Will let $INSTALL_USER switch the Wi-Fi hotspot through NetworkManager (polkit rule)."
   echo "Will let $INSTALL_USER shut the Pi down when the car's ignition stays off (polkit rule)."
+  echo "Will let $INSTALL_USER start $UPDATE_UNIT.service, which installs NavBridge's newest release (polkit rule)."
   echo "Will install ${CALL_PACKAGES[*]} and run bluez-alsa as the hands-free device for calls only (no A2DP); bluealsa-aplay off."
   if (( SPLASH )); then
     echo "Will show $SPLASH_IMAGE on the panel while the Pi boots: navbridge-splash.service, started by udev when /dev/fb0 appears."
@@ -90,14 +108,14 @@ if (( DRY_RUN )); then
   fi
   echo "Will disable getty@tty1 so NavBridge owns the dedicated display."
   if (( START )); then
-    echo "Will stop and start both services now."
+    echo "Will stop and start these services now."
   else
-    echo "Will start both services at the next boot; a running NavBridge keeps its old binaries until then."
+    echo "Will start these services at the next boot; a running NavBridge keeps its old binaries until then."
   fi
   if (( DESKTOP )); then
     echo "This machine runs a desktop: the install stops unless --force is given."
   fi
-  cat "$STAGE/navbridge-core.service" "$STAGE/navbridge-ui.service"
+  cat "$STAGE"/*.service
   exit 0
 fi
 if [[ $EUID != 0 ]]; then
@@ -131,6 +149,7 @@ for app in "${APPS[@]}"; do
   machine=$(od -An -tu1 -j18 -N2 "$BIN_DIR/$app" | xargs)
   [[ $header == 7f454c460201 && $machine == "$MACHINE" ]] || { echo "$app is not a $MACHINE_NAME ELF binary for this computer." >&2; exit 1; }
 done
+[[ -f $FIRMWARE ]] || { echo "Missing the board's firmware, $FIRMWARE" >&2; exit 1; }
 if (( SPLASH )); then
   [[ -f $SPLASH_IMAGE ]] || { echo "Missing splash image $SPLASH_IMAGE" >&2; exit 1; }
   "$BIN_DIR/navbridge-splash" --check "$SPLASH_IMAGE"
@@ -143,8 +162,17 @@ if [[ -f $ROOT/release.info ]]; then
   actual=$(dpkg --print-architecture)
   [[ -z $expected || $expected == "$actual" ]] || { echo "This release is for $expected; this computer is $actual." >&2; exit 1; }
 fi
-"$ROOT/scripts/install_runtime_deps.sh"
-apt-get install -y --no-install-recommends "${CALL_PACKAGES[@]}"
+if (( UPDATE )); then
+  "$ROOT/scripts/install_runtime_deps.sh" --missing
+  there=$(dpkg-query -W -f '${db:Status-Status}\n' "${CALL_PACKAGES[@]}" 2>/dev/null | grep -cx installed || true)
+  if (( there < ${#CALL_PACKAGES[@]} )); then
+    apt-get update
+    apt-get install -y --no-install-recommends "${CALL_PACKAGES[@]}"
+  fi
+else
+  "$ROOT/scripts/install_runtime_deps.sh"
+  apt-get install -y --no-install-recommends "${CALL_PACKAGES[@]}"
+fi
 # Only the hands-free profile, and only CVSD: the wideband codecs this
 # bluez-alsa has are turned off.
 CODECS=""
@@ -163,10 +191,10 @@ for group in plugdev audio dialout video render input; do
   getent group "$group" >/dev/null || groupadd --system "$group"
 done
 # SupplementaryGroups in each unit applies immediately without changing login groups.
-install -d -m 0755 /opt/navbridge/bin /opt/navbridge/config
+install -d -m 0755 /opt/navbridge/bin /opt/navbridge/config /opt/navbridge/firmware
 BACKUP="/var/backups/navbridge/$(date +%Y%m%d-%H%M%S)-$$"
 install -d -m 0700 "$BACKUP"
-for unit in navbridge-core navbridge-ui; do
+for unit in "${UNITS[@]}"; do
   if [[ -f /etc/systemd/system/$unit.service ]]; then
     cp -a "/etc/systemd/system/$unit.service" "$BACKUP/"
   fi
@@ -175,6 +203,8 @@ for unit in navbridge-core navbridge-ui; do
   install -m 0755 "$BIN_DIR/$unit" "/opt/navbridge/bin/$unit.new"
   mv -f "/opt/navbridge/bin/$unit.new" "/opt/navbridge/bin/$unit"
 done
+# For the settings page to write to the board; nothing is written now.
+install -m 0644 "$FIRMWARE" /opt/navbridge/firmware/navbridge-cm4-mcu.bin
 PRESERVED=0
 # Older installations already keep these preferences here.
 if [[ ! -e /var/lib/navbridge/settings.toml ]]; then
@@ -217,9 +247,10 @@ for rule in "${POLKIT_RULES[@]}"; do
   install -m 0644 "$STAGE/$rule" "/etc/polkit-1/rules.d/$rule"
 done
 
-systemd-analyze verify "$STAGE/navbridge-core.service" "$STAGE/navbridge-ui.service"
-install -m 0644 "$STAGE/navbridge-core.service" /etc/systemd/system/navbridge-core.service
-install -m 0644 "$STAGE/navbridge-ui.service" /etc/systemd/system/navbridge-ui.service
+for unit in "${UNITS[@]}" "$UPDATE_UNIT"; do
+  systemd-analyze verify "$STAGE/$unit.service"
+  install -m 0644 "$STAGE/$unit.service" "/etc/systemd/system/$unit.service"
+done
 install -d -m 0755 /etc/systemd/system/bluealsa.service.d
 install -m 0644 "$STAGE/bluealsa-navbridge.conf" /etc/systemd/system/bluealsa.service.d/navbridge.conf
 
@@ -248,27 +279,27 @@ systemctl daemon-reload
 systemctl disable --now bluealsa-aplay.service 2>/dev/null || true
 systemctl enable bluealsa.service
 systemctl disable getty@tty1.service
-systemctl enable navbridge-core.service navbridge-ui.service
+systemctl enable "${UNITS[@]}"
 if (( START )); then
-  systemctl stop navbridge-ui.service navbridge-core.service
+  systemctl stop "${UNITS[@]}"
   if pgrep -x navbridge-core >/dev/null || pgrep -x navbridge-ui >/dev/null; then
     echo "Stop the manually launched NavBridge app, then rerun this installer to finish startup." >&2
     exit 1
   fi
   # Without it, calls stay on the phone; NavBridge works on.
   systemctl restart bluealsa.service || echo "bluez-alsa did not start: calls stay on the phone." >&2
-  systemctl start navbridge-core.service navbridge-ui.service
+  systemctl start "${UNITS[@]}"
   sleep 3
-  for unit in navbridge-core navbridge-ui; do
+  for unit in "${UNITS[@]}"; do
     if ! systemctl is-active --quiet "$unit.service"; then
-      journalctl -u navbridge-core -u navbridge-ui -n 60 --no-pager
+      journalctl "${UNITS[@]/#/--unit=}" -n 60 --no-pager
       exit 1
     fi
   done
 fi
 echo "Installed for $INSTALL_USER. Configuration: /opt/navbridge/config; backups: $BACKUP"
-echo "Logs: journalctl -u navbridge-core -u navbridge-ui -f"
-echo "Restart: sudo systemctl restart navbridge-core navbridge-ui"
+echo "Logs: journalctl ${UNITS[*]/#/-u } -f"
+echo "Restart: sudo systemctl restart ${UNITS[*]}"
 if (( PRESERVED )); then
   echo "Existing configuration kept. For this version's defaults instead: $ROOT/scripts/reset_config.sh"
 fi

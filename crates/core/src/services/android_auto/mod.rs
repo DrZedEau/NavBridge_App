@@ -49,6 +49,8 @@ struct State {
     /// The low beam as the I-Bus last reported it: only its changes set night
     /// mode, so the keys can still switch it in between.
     low_beam: Option<bool>,
+    /// No phone's session runs or starts: NavBridge is under maintenance.
+    held: bool,
     /// Why the worker stopped, if it could not go on.
     failure: Option<String>,
     /// Which phone has the projection, Android or iPhone.

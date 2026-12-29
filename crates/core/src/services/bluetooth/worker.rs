@@ -162,6 +162,7 @@ impl Worker {
                 }
                 Ok(Request::Disconnect(device)) => self.disconnect(&device),
                 Ok(Request::Forget(device)) => self.forget(&device),
+                Ok(Request::Prefer(address)) => self.default_phone = address,
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     if self.pairing {

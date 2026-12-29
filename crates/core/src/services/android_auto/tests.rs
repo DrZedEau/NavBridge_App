@@ -98,6 +98,7 @@ fn test_screen() -> (super::ProjectionScreen, super::EventReceiver) {
         speedometer: false,
         speed: None,
         low_beam: None,
+        held: false,
         failure: None,
         turns: Default::default(),
     }));

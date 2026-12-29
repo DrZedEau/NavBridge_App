@@ -6,7 +6,7 @@ use std::{
 
 use super::protocol::*;
 use super::*;
-use navbridge_common::{Changer, PdcDistances, Picture};
+use navbridge_common::{Changer, PdcDistances};
 
 /// protocol.md's Example, as it is there: `>` from the app, `<` from the
 /// board.
@@ -420,7 +420,12 @@ fn the_clocks_command_is_the_local_date_and_time() {
 /// A state with a session open.
 fn connected_state() -> State {
     let mut state = State::default();
-    state.connected(Caps::default());
+    state.connected(&Hello {
+        protocol: Some(PROTOCOL),
+        firmware: None,
+        board: None,
+        caps: Caps::default(),
+    });
     state
 }
 
@@ -665,6 +670,37 @@ fn without_a_capability_its_commands_are_not_sent() {
     ibus.set_pdc(true);
     ibus.menu_value("CALLS", "+3 dB");
     assert!(!ibus.set_car_clock());
+    nothing_sent_to_board(&mut board);
+}
+
+#[test]
+fn for_an_update_the_board_starts_its_bootloader_and_then_a_new_session() {
+    let (mut board, ibus) = start_on_board(IbusConfig::default(), "changer");
+    assert_eq!(ibus.snapshot().firmware.as_deref(), Some("v0.5"));
+    board.write_all(b"EVT RGB source=rpi\n").unwrap();
+    wait_for(&ibus, |v| v.picture == Some(Picture::Pi));
+    ibus.start_bootloader();
+    assert_eq!(sent_to_board(&mut board, 1), ["DFU"]);
+    // The firmware's plain reply to it.
+    board.write_all(b"DFU OK\n").unwrap();
+    nothing_sent_to_board(&mut board);
+}
+
+#[test]
+fn another_boards_microcontroller_is_not_updated() {
+    let (mut board, device) = pseudo_terminal();
+    let ibus = IbusService::start(IbusConfig {
+        enabled: true,
+        device: device.display().to_string(),
+        ..IbusConfig::default()
+    });
+    assert_eq!(sent_to_board(&mut board, 1), ["HELLO 1"]);
+    board
+        .write_all(b"OK HELLO proto=1 fw=v0.5 board=other caps=changer\n")
+        .unwrap();
+    wait_for(&ibus, |v| v.interface);
+    assert_eq!(ibus.snapshot().firmware, None);
+    ibus.start_bootloader();
     nothing_sent_to_board(&mut board);
 }
 

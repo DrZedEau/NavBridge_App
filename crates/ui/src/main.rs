@@ -2,7 +2,6 @@ mod actions;
 mod config;
 mod frame_watch;
 mod input;
-mod ipc;
 mod menu;
 mod pdc;
 mod projection;
@@ -22,11 +21,11 @@ use crate::actions::{
 };
 use crate::config::{KeyboardConfig, UiConfig};
 use crate::input::{KeyAction, KeyMap};
-use crate::ipc::IpcEvent;
 use crate::menu::Menu;
 use crate::projection::{refresh_camera, refresh_projection, touch_projection};
 use crate::render::render_state;
 use crate::state::UiState;
+use navbridge_common::ipc_client::{self, IpcEvent};
 use navbridge_common::{
     camera_frame_path, video_frame_path, ProjectionEvent, ServerEvent, MEDIA_HEIGHT, MEDIA_WIDTH,
     UI_HEIGHT, UI_WIDTH,
@@ -91,7 +90,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     render_state(&ui, &state.borrow());
 
     let weak = ui.as_weak();
-    let (command_tx, event_rx) = ipc::spawn(
+    let (command_tx, event_rx) = ipc_client::spawn(
+        "navbridge-ui",
         ui_config.socket_path.clone(),
         ui_config.reconnect_ms,
         move || {
@@ -113,9 +113,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             // The keyboard acts alongside the car's buttons: the board types
             // no keys for them, so none acts twice.
             let mut state = state.borrow_mut();
+            let code = state.show_web_code();
             handle_key_event(&mut state, action, pressed, repeat, &command_tx);
-            // The menu moves at once, not at the core's next message.
-            if let Some(ui) = weak.upgrade().filter(|_| state.show_menu()) {
+            // The menu moves at once, not at the core's next message, and the
+            // settings page's code goes.
+            let changed = state.show_menu() || state.show_web_code() != code;
+            if let Some(ui) = weak.upgrade().filter(|_| changed) {
                 render_state(&ui, &state);
             }
         });
@@ -130,6 +133,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut state = state.borrow_mut();
             state.menu.selected = index as usize;
             handle_key_event(&mut state, KeyAction::Select, true, false, &commands);
+            if let Some(ui) = weak.upgrade() {
+                render_state(&ui, &state);
+            }
+        });
+    }
+
+    // A tap on the settings page's code, as any button.
+    {
+        let state = Rc::clone(&state);
+        let weak = ui.as_weak();
+        ui.on_web_tap(move || {
+            let mut state = state.borrow_mut();
+            state.web_hidden = true;
             if let Some(ui) = weak.upgrade() {
                 render_state(&ui, &state);
             }
@@ -220,6 +236,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 commands.send(navbridge_common::ClientCommand::ResumeProjection);
                         }
                     },
+                    // For the settings page alone.
+                    IpcEvent::Server(ServerEvent::Settings { .. }) => {}
                     // A car button, as its key would act.
                     IpcEvent::Server(ServerEvent::Input { action, pressed }) => {
                         handle_key_event(&mut state, action.into(), pressed, false, &commands)

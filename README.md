@@ -23,8 +23,8 @@ connected. Leaving reverse restores the latest projection frame automatically.
 
 Browse the [NavBridge documentation](https://drzedeau.github.io/NavBridge_Docs/) online.
 
-For help with the CD changer menu, wireless mode, phone pairing and the car's
-buttons, see [Using NavBridge in the car](docs/usage.md).
+For help with the CD changer menu, settings and updates from your phone, wireless
+mode, phone pairing and the car's buttons, see [Using NavBridge in the car](docs/usage.md).
 
 ![Reverse PDC display with front and rear sensor fields](docs/screenshots/reverse-pdc.png)
 
@@ -54,6 +54,8 @@ in it, and the phone's session starts again with its margins.
   sensor, audio/video focus, H.264 and H.265 decoding, ALSA audio, GPSD, the I-Bus and
   system metrics.
 - `navbridge-ui` displays projection, reverse camera frames and PDC distances, and forwards phone input.
+- `navbridge-helper` serves the settings and update page to a phone that shares
+  its connection over Bluetooth (see [Settings and updates on your phone](docs/usage.md#settings-and-updates-on-your-phone)).
 - Bounded JSON-lines IPC carries commands and snapshots through a Unix socket.
   Video uses a generation-aware frame file beside the socket
   (`/run/navbridge/video.rgba`, open only to the services' group) rather than
@@ -124,7 +126,11 @@ publishes Android Auto's video at its full 800x480 instead of downscaling it
 UI out for a 4:3 panel, and `--640x480` draws that twice as large; either runs
 with a copy of settings.toml, so settings changed then are not kept. A phone plugged into
 the PC starts Android Auto as on the Pi. Wireless mode switches `wlan0`
-(core.toml's `[wireless] interface`), which most PCs do not have. `run_kms.sh` refuses to start inside the desktop,
+(core.toml's `[wireless] interface`), which most PCs do not have. For the
+settings page, run `target/release/navbridge-helper --socket PATH --listen
+127.0.0.1:8080` beside it, with the socket_path that `run_desktop.sh` gave the
+core (`$XDG_RUNTIME_DIR/navbridge-run.*/core.sock`): the page is then at that
+address, which the window shows until it is open. `run_kms.sh` refuses to start inside the desktop,
 which owns the display, and `install_systemd.sh` refuses to take tty1 from a
 display manager unless given `--force`, for a dedicated kiosk PC.
 
@@ -134,7 +140,7 @@ display manager unless given `--force`, for a dedicated kiosk PC.
 | `build_kms.sh` | Build binaries and a complete release archive. |
 | `run_kms.sh` | Run the local build on the display (KMS); clean up both processes together. `--detach` runs it in the background. |
 | `run_desktop.sh` | Run the local build in a window on a desktop PC. |
-| `install_systemd.sh` | Deploy existing binaries, runtime packages, udev rules, two services and the boot splash. Never builds. The services start at the next boot, so an SSH session over Wi-Fi stays up; `--start` starts them now. `--no-splash` leaves the splash out. |
+| `install_systemd.sh` | Deploy existing binaries, runtime packages, udev rules, three services and the boot splash. Never builds. The services start at the next boot, so an SSH session over Wi-Fi stays up; `--start` starts them now. `--no-splash` leaves the splash out. |
 | `reset_config.sh` | Load this version's default configuration files into an installed NavBridge, keeping the ones replaced. `--dry-run` shows what would change. |
 | `install_runtime_deps.sh` | Runtime packages, GPSD and udev rules only; on a Pi, also the clock from GNSS (chrony). |
 
@@ -145,8 +151,8 @@ See [installation guide](docs/installation-lite.md) for releases and systemd.
 Every setting is in these TOML files: the display has no settings screen.
 Edit them and restart the app. For the installed services, run
 `sudo systemctl restart navbridge-core navbridge-ui`. The CD changer menu (see
-the I-Bus) also changes settings.toml's choices while the core runs, and
-writes the file again.
+the I-Bus) and the settings page on the phone also change settings.toml's
+choices while the core runs, and write the file again.
 
 | File in source checkout | Installed location | Controls |
 | --- | --- | --- |

@@ -144,6 +144,10 @@ pub(super) fn runner(
     while !stop.load(Ordering::Relaxed) {
         // Without a phone, queued keys must not replay into the next session.
         while inbox.commands.try_recv().is_ok() {}
+        if state.read().unwrap().held {
+            thread::park_timeout(Duration::from_millis(500));
+            continue;
+        }
         // A USB phone that gave the projection to an iPhone is left alone.
         let usb_waits = state
             .read()
@@ -273,8 +277,13 @@ pub(super) fn runner(
             let clock = Instant::now();
             let mut shown = false;
             while !stop.load(Ordering::Relaxed) {
-                if transport.wireless_ended() {
-                    info!("ending wireless Android Auto: wireless mode turned off");
+                let held = state.read().unwrap().held;
+                if held || transport.wireless_ended() {
+                    if held {
+                        info!("ending Android Auto: maintenance mode is on");
+                    } else {
+                        info!("ending wireless Android Auto: wireless mode turned off");
+                    }
                     // During negotiation there is no session to ask to stop.
                     if !session.discovered {
                         return Ok(());

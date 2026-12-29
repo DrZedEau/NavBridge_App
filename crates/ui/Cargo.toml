@@ -16,6 +16,8 @@ desktop = ["slint/backend-winit"]
 [dependencies]
 navbridge-common = { path = "../common" }
 libc = "0.2"
+# The settings page's address on the car's screen.
+qrcodegen = "1.8"
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

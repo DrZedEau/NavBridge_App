@@ -243,14 +243,70 @@ press the **Telephone** button to see it.
 - The phone's screen takes over as soon as a phone connects. The phone's own
   exit shows this menu again, and **AA - CarPlay** returns to the phone.
 - Settings, Audio, Video, GNSS and System are only in the board's menu. With a
-  real CD changer, change them in the settings file (see below).
+  real CD changer, change them from your phone or in the settings file (see
+  below).
 - The CD changer's input is taken by the real changer, so NavBridge's sound
   needs another input on the radio, such as AUX.
 
+## Settings and updates on your phone
+
+A paired Android phone can open NavBridge's settings in its own browser, and
+update NavBridge, over Bluetooth: neither device needs Wi-Fi, and there is
+nothing to install.
+
+1. On the phone, turn on **Bluetooth tethering**: in the settings, look under
+   Network & internet, **Hotspot & tethering**. The phone must be paired and
+   connected to NavBridge, and some phones ask for mobile data to be on.
+2. Within about 20 seconds, the car's screen shows a QR code and an address. If
+   the factory navigation is on the screen, press the **Telephone** button to
+   see them.
+3. Scan the QR code with the phone's camera, or type the address in its browser.
+   The QR code goes from the car's screen once the page is open.
+
+The page has the menu's settings, the colors, and the paired phones: pair
+another one, disconnect or forget one, or **Prefer** one, which NavBridge then
+calls alone for wireless mode. A choice applies at once, as in the menu, and
+both show it. Turn Bluetooth tethering off when you are done.
+
+- There is no code to type: the phone was trusted when you paired it. Only a
+  phone that shares its connection this way reaches the page.
+- Any button on the car, or a touch, sends the QR code away too. It does not
+  cover Android Auto, CarPlay or NavBridge's own menu while the car moves. To
+  see it again, turn Bluetooth tethering off and on.
+- While the car moves, NavBridge does not look for the phone's connection. Turn
+  tethering on with the car stopped.
+- The Pi uses the phone's internet only while the page's **Update** section is
+  open, or an update runs.
+- Not tested with an iPhone yet.
+
+### Updates
+
+The page's **Update** section updates NavBridge and the firmware of the board's
+microcontroller (MCU). Its buttons are grey until you turn on **Maintenance
+mode** at the top, with the car standing still and the ignition on.
+
+Maintenance mode ends Android Auto and CarPlay, and none starts while it is on.
+Turn it off when you are done. It also goes off by itself when NavBridge
+restarts for its update, when you turn Bluetooth tethering off, or 10 minutes
+after you closed the page. An update that runs goes on to its end.
+
+- **NavBridge.** The section looks for the newest release on GitHub, over the
+  phone's internet unless the Pi has Wi-Fi. **Update** downloads it, about
+  10 MB or a little over a minute over Bluetooth, checks it and installs it. Once it runs, you can
+  close the page. NavBridge restarts at the end, and the page comes back by
+  itself. If the new version does not start, the one before comes back. Your
+  settings are kept.
+- **Board firmware (MCU).** Each NavBridge comes with the firmware made for it.
+  When the board has another one, **Install** writes it in a few seconds. The
+  car's buttons and the CD changer input stop meanwhile. If it is cut short, the
+  board waits for its firmware: open the section and install it again. Update
+  NavBridge first, then the board.
+
+Keep the ignition on until the section says that the update is done.
+
 ## The settings file
 
-Every choice from the menus is saved in `/var/lib/navbridge/settings.toml` on
-the Pi, which also has a few settings with no menu row, such as the PDC
-colors. To change one by hand, edit the file over SSH, then run
+Every choice from the menus and the settings page is saved in
+`/var/lib/navbridge/settings.toml` on the Pi. To change one by hand, edit the file over SSH, then run
 `sudo systemctl restart navbridge-core`. See
 [Configuration](../README.md#configuration).

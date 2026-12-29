@@ -79,6 +79,7 @@ impl ProjectionService {
             speedometer: false,
             speed: None,
             low_beam: None,
+            held: false,
             failure: None,
             turns: Default::default(),
         }));
@@ -309,6 +310,13 @@ impl ProjectionService {
     /// cannot lose a mode change: the listener itself records it.
     pub fn set_wireless(&self, enabled: bool) {
         self.hotspot.set_enabled(enabled);
+        self.wake_worker();
+    }
+
+    /// Ends the running session, on USB too, and starts none, until held no
+    /// more. CarPlay's sessions end with wireless mode.
+    pub fn hold(&self, held: bool) {
+        self.state.write().unwrap().held = held;
         self.wake_worker();
     }
 

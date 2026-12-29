@@ -1,0 +1,35 @@
+[Unit]
+Description=NavBridge settings and update page, for a phone over Bluetooth
+Wants=navbridge-core.service
+After=navbridge-core.service NetworkManager.service bluetooth.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+# plugdev: the board's bootloader, on USB, for its firmware's update.
+SupplementaryGroups=plugdev
+ExecStart=/opt/navbridge/bin/navbridge-helper
+Restart=on-failure
+RestartSec=5
+Environment=RUST_LOG=info
+# Port 80, so that the page's address is short, and nothing else beyond the
+# account's own rights: the page has the core change the settings, and
+# navbridge-update.service install NavBridge's updates.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# Of the devices, only those on USB.
+DevicePolicy=closed
+DeviceAllow=char-usb_device rw
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

@@ -57,11 +57,18 @@ export component AppWindow inherits Window {
     in property <string> menu-title;
     in property <[MenuItem]> menu-items;
     in property <int> menu-selected;
+    // How to open the settings page from the phone, over all but the reverse
+    // view: its address, and that as a QR code, one pixel for each module.
+    in property <bool> show-web-code: false;
+    in property <string> web-address;
+    in property <image> web-qr;
 
     callback key-event(string, bool, bool);
     callback projection-touch(int, length, length);
     // A tap on the menu's tile or row.
     callback menu-tap(int);
+    // A tap on the settings page's code.
+    callback web-tap();
     // Invoked from Rust when the core has published a new projection frame.
     callback frame-ready();
     // And a new reverse camera frame.
@@ -195,6 +202,43 @@ export component AppWindow inherits Window {
                 }
             }
             moved => { root.projection-touch(1, self.mouse-x, self.mouse-y); }
+        }
+    }
+
+    if root.show-web-code && !root.reversing: Rectangle {
+        // Whole pixels for each module, as large as leaves the text its room.
+        property <length> qr-size: root.web-qr.width == 0 ? 0px
+            : root.web-qr.width * 1px * floor(min(200, root.page-width / 1px - 152) / root.web-qr.width);
+        property <length> text-x: 12px + self.qr-size + 14px;
+        property <length> text-width: root.page-width - self.text-x - 8px;
+        x: 0px; y: 0px; width: root.page-width; height: 240px;
+        background: black;
+        TouchArea { clicked => { root.web-tap(); } }
+        Image {
+            x: 12px; y: (240px - self.height) / 2;
+            width: parent.qr-size; height: parent.qr-size;
+            source: root.web-qr;
+            image-fit: fill;
+            image-rendering: pixelated;
+        }
+        Text {
+            x: parent.text-x; y: 56px; width: parent.text-width; height: 66px;
+            text: "Settings and updates on your phone";
+            font-family: "Carlito";
+            color: Palette.text; font-size: 17px; font-weight: 700;
+            wrap: word-wrap;
+        }
+        Text {
+            x: parent.text-x; y: 134px; width: parent.text-width; height: 20px;
+            text: "Scan, or open";
+            font-family: "Carlito";
+            color: Palette.text; font-size: 15px;
+        }
+        Text {
+            x: parent.text-x; y: 153px; width: parent.text-width; height: 22px;
+            text: root.web-address;
+            font-family: "Carlito";
+            color: Palette.text; font-size: 17px; font-weight: 700;
         }
     }
 

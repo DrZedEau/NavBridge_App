@@ -8,3 +8,4 @@ mod menu;
 mod navigation;
 mod preview;
 mod vehicle;
+mod web_page;

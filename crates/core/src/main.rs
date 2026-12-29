@@ -17,7 +17,7 @@ use config::{CoreConfig, IbusConfig};
 use ipc::IpcServer;
 use navbridge_common::{
     camera_frame_path, video_frame_path, AppSnapshot, Changer, ClientCommand, PhonesSnapshot,
-    ProjectionEvent, ReverseView, ServerEvent,
+    ProjectionEvent, ReverseView, ServerEvent, WebPage, WEB_PAGE_TIME,
 };
 use services::android_auto::{CarBluetooth, ProjectionService};
 use services::audio::calls::{CallService, CallVolume};
@@ -159,6 +159,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         car_clock: config.ibus.enabled && config.ibus.set_car_clock,
         powering_off: false,
         location,
+        web_page: None,
+        hold: None,
+        held: false,
     };
     core.camera = core.start_camera(saved.reverse_view);
 
@@ -285,6 +288,14 @@ struct Core {
     /// The car's position for CarPlay's iPhones, with CarPlay on: it takes
     /// the I-Bus's speed too.
     location: Option<Location>,
+    /// The settings page that navbridge-helper serves, and when it last said
+    /// so.
+    web_page: Option<(WebPage, Instant)>,
+    /// What the car's screen says while maintenance holds phones off, and when
+    /// navbridge-helper last said so.
+    hold: Option<(String, Instant)>,
+    /// Phones are held off now.
+    held: bool,
 }
 
 impl Core {
@@ -322,7 +333,56 @@ impl Core {
             ClientCommand::PhoneAction { action } => self.projection.phone_action(action),
             ClientCommand::Choose { choice } => self.choose(choice, server),
             ClientCommand::ListPhones => self.bluetooth.list_phones(),
+            ClientCommand::ListSettings => self.list_settings(server),
+            ClientCommand::Set { key, value } => self.set_from_page(&key, &value, server),
+            ClientCommand::ShowWebPage { page } => {
+                self.web_page = page.map(|page| (page, Instant::now()))
+            }
+            ClientCommand::HoldPhones { notice } => {
+                self.hold = notice.map(|notice| (notice, Instant::now()));
+                self.hold_phones();
+            }
+            ClientCommand::StartBootloader => self.ibus.start_bootloader(),
         }
+    }
+
+    /// What the car's screen says while maintenance holds phones off.
+    fn updating(&self) -> Option<&str> {
+        self.hold
+            .as_ref()
+            .filter(|(_, told)| told.elapsed() < WEB_PAGE_TIME)
+            .map(|(notice, _)| notice.as_str())
+    }
+
+    /// Ends phones' sessions, on USB and wireless, and starts none while
+    /// maintenance holds them off. Their Bluetooth stays connected, as the
+    /// page needs it, and so does the hotspot.
+    fn hold_phones(&mut self) {
+        let hold = self.updating().is_some();
+        if std::mem::replace(&mut self.held, hold) == hold {
+            return;
+        }
+        if hold {
+            info!("Android Auto and CarPlay stop for maintenance");
+        } else {
+            info!("Android Auto and CarPlay may start again");
+        }
+        self.projection.hold(hold);
+        self.follow_wireless();
+    }
+
+    /// Wireless Android Auto and CarPlay follow the Wi-Fi's mode, except
+    /// during maintenance.
+    fn follow_wireless(&self) {
+        let wireless = self.wifi.state();
+        let enabled = wireless.enabled && !self.held;
+        self.projection.set_wireless(enabled);
+        let phone = self.projection.snapshot();
+        self.bluetooth.update(
+            enabled,
+            wireless.hotspot,
+            phone.phone_connected || phone.streaming,
+        );
     }
 
     /// Gives the car's clock the Pi's local time, once, as soon as the Pi's
@@ -340,8 +400,9 @@ impl Core {
         let phone = self.projection.snapshot();
         let wireless = self.wifi.state();
         let session = phone.phone_connected || phone.streaming;
+        self.hold_phones();
         self.bluetooth
-            .update(wireless.enabled, wireless.hotspot, session);
+            .update(wireless.enabled && !self.held, wireless.hotspot, session);
         let vehicle = self.ibus.snapshot();
         self.projection.set_vehicle(&vehicle);
         if let Some(location) = &self.location {
@@ -375,7 +436,17 @@ impl Core {
                 pairing_left: self.bluetooth.pairing_left(),
                 wireless: wireless.enabled,
                 password: wireless.password,
+                preferred: saved
+                    .default_phone
+                    .as_deref()
+                    .map(services::bluetooth::phone_id),
             },
+            web_page: self
+                .web_page
+                .as_ref()
+                .filter(|(_, told)| told.elapsed() < WEB_PAGE_TIME)
+                .map(|(page, _)| page.clone()),
+            updating: self.updating().map(Into::into),
         }
     }
 
@@ -394,11 +465,15 @@ impl Core {
 }
 
 /// Whether the UI gets a snapshot as soon as a command is carried out, rather
-/// than at the next one: only when it asks for one.
+/// than at the next one: when it asks for one, or a choice may change it.
 fn shows_at_once(command: &ClientCommand) -> bool {
     matches!(
         command,
-        ClientCommand::RequestSnapshot | ClientCommand::Choose { .. }
+        ClientCommand::RequestSnapshot
+            | ClientCommand::Choose { .. }
+            | ClientCommand::Set { .. }
+            | ClientCommand::ShowWebPage { .. }
+            | ClientCommand::HoldPhones { .. }
     )
 }
 

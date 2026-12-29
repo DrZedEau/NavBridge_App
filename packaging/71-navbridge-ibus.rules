@@ -4,3 +4,5 @@
 # it appears. NavBridge reads its serial port through the dialout group.
 ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5740", ATTRS{product}=="NavBridge CM4", ENV{ID_MM_DEVICE_IGNORE}="1"
 ATTRS{idVendor}=="2341", ATTRS{idProduct}=="8037", ENV{ID_MM_DEVICE_IGNORE}="1"
+# The NavBridge CM4's bootloader, which takes new firmware from dfu-util.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0483", ATTR{idProduct}=="5741", MODE="0660", GROUP="plugdev", TAG+="uaccess"

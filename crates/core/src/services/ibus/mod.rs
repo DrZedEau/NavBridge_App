@@ -30,7 +30,7 @@ mod tests;
 
 use crate::config::IbusConfig;
 use crate::services::events::{self, EventReceiver, EventSender};
-use navbridge_common::{Ignition, InputAction, VehicleSnapshot};
+use navbridge_common::{Ignition, InputAction, Picture, VehicleSnapshot};
 pub use protocol::Button;
 use protocol::{Caps, ClockResult, Event, Hello, Line, Phase, Press, PROTOCOL};
 use std::{
@@ -115,7 +115,13 @@ enum Request {
     MenuValue { key: String, value: String },
     /// The factory navigation's picture.
     Navigation,
+    /// The microcontroller's bootloader, for new firmware.
+    Bootloader,
 }
+
+/// The board whose bootloader takes firmware over USB, in its reply to
+/// "HELLO".
+const UPDATED_BOARD: &str = "cm4";
 
 pub struct IbusService {
     state: Arc<Mutex<State>>,
@@ -214,6 +220,12 @@ impl IbusService {
     /// a phone that asks for the car's own screen.
     pub fn show_navigation(&self) {
         self.request(Request::Navigation);
+    }
+
+    /// Has a NavBridge CM4's microcontroller start its bootloader: its port
+    /// goes away, and a new session starts with the new firmware.
+    pub fn start_bootloader(&self) {
+        self.request(Request::Bootloader);
     }
 
     /// The ignition has been off for the shutdown delay, and stayed off: time
@@ -465,6 +477,13 @@ fn requested(
             info!("asking the board for the navigation's picture");
             session.send(port, "RGB NAV".into())?;
         }
+        Request::Bootloader if link.state.lock().unwrap().firmware.is_some() => {
+            info!("the board starts its bootloader, for new firmware");
+            // A firmware starts on the navigation's picture: NavBridge's comes
+            // back with the new one, if it is what the display shows.
+            link.auto_switch |= link.state.lock().unwrap().car.picture == Some(Picture::Pi);
+            session.send(port, "DFU".into())?;
+        }
         // The session it was for has ended.
         request => debug!(?request, "not sent: the board cannot take it now"),
     }
@@ -601,7 +620,7 @@ fn connected(
     );
     session.caps = Some(hello.caps);
     session.pdc = false;
-    link.state.lock().unwrap().connected(hello.caps);
+    link.state.lock().unwrap().connected(hello);
     session.tell_pdc(port, link.pdc)?;
     if hello.caps.menu {
         session.send(port, "MENU ON".into())?;
@@ -700,6 +719,8 @@ struct State {
     problem: Option<String>,
     /// What the board's firmware has, this session.
     caps: Caps,
+    /// Its version, on a board that can be updated.
+    firmware: Option<String>,
     /// The car, as the board last said: each reading holds until it says
     /// otherwise.
     car: VehicleSnapshot,
@@ -716,9 +737,13 @@ impl State {
         self.problem = Some(WAITING.into());
     }
 
-    fn connected(&mut self, caps: Caps) {
+    fn connected(&mut self, hello: &Hello) {
         self.problem = None;
-        self.caps = caps;
+        self.caps = hello.caps;
+        self.firmware = hello
+            .firmware
+            .filter(|_| hello.board == Some(UPDATED_BOARD))
+            .map(Into::into);
     }
 
     /// Off starts the shutdown delay; any other position ends it.
@@ -806,6 +831,7 @@ impl State {
             None => VehicleSnapshot {
                 status: "Connected".into(),
                 interface: true,
+                firmware: self.firmware.clone(),
                 ..self.car.clone()
             },
         };

@@ -7,7 +7,7 @@ Use 64-bit Raspberry Pi OS Lite on Pi 5 / CM5 with a working KMS display.
 | `install_build_deps.sh` | Native build tools, Rust, runtime libraries and USB udev rules. |
 | `build_kms.sh` | Build KMS binaries and assemble a publishable release archive. |
 | `run_kms.sh` | Run the locally built core and UI with temporary config and process cleanup. |
-| `install_systemd.sh` | Install prebuilt binaries, runtime dependencies, udev rules, two services and the boot splash, which start at the next boot (`--start`: now). Never compiles. |
+| `install_systemd.sh` | Install prebuilt binaries, runtime dependencies, udev rules, three services and the boot splash, which start at the next boot (`--start`: now). Never compiles. |
 | `reset_config.sh` | Load this version's default configuration files into an installed NavBridge, keeping the ones replaced. |
 | `install_runtime_deps.sh` | Runtime libraries, GPSD and udev rules only; no compiler or Rust. On a Pi, also chrony, which sets the clock from the GNSS receiver. |
 
@@ -29,13 +29,18 @@ The build produces `dist/navbridge-<bookworm-or-trixie>-arm64.tar.gz` and an unp
 ```text
 bin/navbridge-core
 bin/navbridge-ui
+bin/navbridge-helper
 bin/navbridge-splash
+firmware/navbridge-cm4-mcu.bin
+firmware/README.md
+firmware/LICENSE
 config/*.toml
 packaging/*.service
 packaging/70-navbridge-android.rules
 packaging/71-navbridge-ibus.rules
 packaging/50-navbridge-wifi.rules
 packaging/51-navbridge-power.rules
+packaging/52-navbridge-update.rules
 packaging/60-navbridge-splash.rules
 packaging/bluealsa-navbridge.conf
 packaging/chrony-navbridge-gnss.conf
@@ -52,6 +57,12 @@ LICENSE-LGPL-3.0
 
 Publish the complete archive. It contains the binaries, config and installation assets; users do not need source code, Cargo, Rust or development headers. Separate builds are required for Bookworm and Trixie because their FFmpeg/glibc versions differ. The installer checks the release's OS label, ARM64 ELF headers and available dynamic libraries. Existing unpacked bundles are moved aside on repeat builds, and the three newest of them are kept.
 
+NavBridge's update page offers each release from then on, betas too, so:
+
+- Keep the archive's name: the page looks for `navbridge-<codename>-arm64.tar.gz` for its own system, and passes over releases without it.
+- Commit and push before you build. The build notes its commit, and GitHub's comparison of that commit with the release's tag says whether the release is newer. Tagging after the build is fine. For a copy of the source without its git history, set `NAVBRIDGE_VERSION` and `NAVBRIDGE_COMMIT` for `build_kms.sh`.
+- For new board firmware, replace `firmware/navbridge-cm4-mcu.bin` first (see `firmware/README.md`).
+
 ## Install a published release
 
 ```bash
@@ -67,7 +78,9 @@ Installed layout:
 ```text
 /opt/navbridge/bin/navbridge-core
 /opt/navbridge/bin/navbridge-ui
+/opt/navbridge/bin/navbridge-helper
 /opt/navbridge/bin/navbridge-splash
+/opt/navbridge/firmware/navbridge-cm4-mcu.bin
 /opt/navbridge/splash.png
 /opt/navbridge/config/core.toml
 /opt/navbridge/config/frontend.toml
@@ -77,7 +90,7 @@ Installed layout:
 
 Systemd units are installed in `/etc/systemd/system/` with the invoking account as `User` and its primary group as `Group`, including when invoked through sudo. Direct root logins are rejected. Hardware groups are assigned through the services.
 
-The installer also adds `/etc/polkit-1/rules.d/50-navbridge-wifi.rules`, which lets that account switch the Wi-Fi between the wireless Android Auto hotspot and the home network through NetworkManager, and `51-navbridge-power.rules`, which lets it shut the Pi down once the car's ignition stays off. On a Pi, chrony replaces systemd-timesyncd and sets the clock from the GNSS receiver, through GPSD, as well as from the network when there is one: `/etc/chrony/conf.d/navbridge-gnss.conf`, and GPSD runs from boot (`GPSD_OPTIONS="-n"` in `/etc/default/gpsd`). `chronyc sources` shows whether `GPS` sets the clock. The preferences (wireless mode, the projection's DPI and video codec, the audio codec's volume and microphone gain, the call volume, the theme, the aspect ratio, the default phone, the automatic switch and the reverse view) are in `/var/lib/navbridge/settings.toml`: edit it and restart the core. The display has no settings screen; the CD changer menu also writes the file.
+The installer also adds `/etc/polkit-1/rules.d/50-navbridge-wifi.rules`, which lets that account switch the Wi-Fi between the wireless Android Auto hotspot and the home network through NetworkManager, `51-navbridge-power.rules`, which lets it shut the Pi down once the car's ignition stays off, and `52-navbridge-update.rules`, which lets it start `navbridge-update.service`. On a Pi, chrony replaces systemd-timesyncd and sets the clock from the GNSS receiver, through GPSD, as well as from the network when there is one: `/etc/chrony/conf.d/navbridge-gnss.conf`, and GPSD runs from boot (`GPSD_OPTIONS="-n"` in `/etc/default/gpsd`). `chronyc sources` shows whether `GPS` sets the clock. The preferences (wireless mode, the projection's DPI and video codec, the audio codec's volume and microphone gain, the call volume, the theme, the aspect ratio, the default phone, the automatic switch and the reverse view) are in `/var/lib/navbridge/settings.toml`: edit it and restart the core. The display has no settings screen; the CD changer menu and the settings page on the phone also write the file.
 
 Existing config under `/opt/navbridge/config` is preserved. For upgrades from the previous layout, existing `/etc/navbridge/*.toml` files are copied into the new directory if it has no corresponding file. Future edits belong under `/opt/navbridge/config`. Both core and frontend socket paths must be `/run/navbridge/core.sock`. Previous installed binaries and units are saved under `/var/backups/navbridge/`.
 
@@ -108,17 +121,21 @@ Use another image with `./scripts/install_systemd.sh --splash-image my-splash.pn
 ./scripts/install_systemd.sh --start
 ./scripts/install_runtime_deps.sh --dry-run
 sudo systemctl restart navbridge-core navbridge-ui
-sudo systemctl stop navbridge-ui navbridge-core
-systemctl status navbridge-core navbridge-ui
-journalctl -u navbridge-core -u navbridge-ui -f
+sudo systemctl stop navbridge-helper navbridge-ui navbridge-core
+systemctl status navbridge-core navbridge-ui navbridge-helper
+journalctl -u navbridge-core -u navbridge-ui -u navbridge-helper -f
 ```
+
+`navbridge-helper` serves the settings and update page to a phone over Bluetooth ("Settings and updates on your phone" in `docs/usage.md`). NavBridge runs without it: to leave it out, run `sudo systemctl disable --now navbridge-helper`. An update enables it again.
+
+`navbridge-update.service` installs the newest release from GitHub, and only the page starts it. It runs the release's own `install_systemd.sh --update`, which keeps the configuration and the splash chosen before, and downloads only the packages that are missing. If the installer fails, or the services do not keep running for 10 seconds within a minute, the version before comes back, with its settings. To follow it: `journalctl -u navbridge-update -f`. To update by hand instead, install the new release as above.
 
 For a 320x240 panel, choose **Video → Display** in the menu or set `aspect_ratio = "4:3"` in `/var/lib/navbridge/settings.toml`. Dry runs do not install or activate anything. Without `--start` the app is enabled for the next boot, and processes already running keep their old binaries until then; GPSD's socket is still enabled immediately. `--start` stops and starts the services at once, over SSH too: with wireless mode on, a session over the home Wi-Fi then drops. Stop manually launched apps before starting services. `--no-start`, the former option, is still taken and changes nothing. Optional Slint display settings belong in `/opt/navbridge/config/display.env`.
 
 To restore the tty1 login console:
 
 ```bash
-sudo systemctl disable --now navbridge-ui navbridge-core
+sudo systemctl disable --now navbridge-helper navbridge-ui navbridge-core
 sudo systemctl enable --now getty@tty1
 ```
 

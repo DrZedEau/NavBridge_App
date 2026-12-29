@@ -2,6 +2,7 @@
 members = [
     "crates/common",
     "crates/core",
+    "crates/helper",
     "crates/splash",
     "crates/ui",
 ]

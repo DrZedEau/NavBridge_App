@@ -1,3 +1,5 @@
+//! A connection to the core's socket that opens again whenever it closes, for
+//! the programs that show what the core does: the UI and the helper.
 use std::io::{ErrorKind, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -6,8 +8,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use navbridge_common::ipc_output::{MAX_COMMAND_BYTES, MAX_EVENT_BYTES};
-use navbridge_common::{ClientCommand, ServerEvent};
+use crate::ipc_output::{MAX_COMMAND_BYTES, MAX_EVENT_BYTES};
+use crate::{ClientCommand, ServerEvent};
 use tracing::{debug, warn};
 
 // Commands are written as soon as they are queued. This only bounds how long a
@@ -22,8 +24,8 @@ pub enum IpcEvent {
     Server(ServerEvent),
 }
 
-/// Queues events for the UI thread and calls `wake` after each one, so the UI
-/// takes them at once instead of on a timer.
+/// Queues events for the program's main thread and calls `wake` after each one,
+/// so that it takes them at once instead of on a timer.
 #[derive(Clone)]
 struct EventSender {
     events: Sender<IpcEvent>,
@@ -31,7 +33,7 @@ struct EventSender {
 }
 
 impl EventSender {
-    /// Returns false once the UI has stopped listening.
+    /// Returns false once the program has stopped listening.
     fn send(&self, event: IpcEvent) -> bool {
         if self.events.send(event).is_err() {
             return false;
@@ -41,7 +43,9 @@ impl EventSender {
     }
 }
 
+/// Connects as `client`, the name the core logs.
 pub fn spawn(
+    client: &'static str,
     socket_path: String,
     reconnect_ms: u64,
     wake: impl Fn() + Send + Sync + 'static,
@@ -55,7 +59,7 @@ pub fn spawn(
 
     thread::spawn(move || loop {
         let reason = match UnixStream::connect(&socket_path) {
-            Ok(stream) => serve(stream, &command_rx, &events),
+            Ok(stream) => serve(client, stream, &command_rx, &events),
             Err(err) => err.to_string(),
         };
         if !events.send(IpcEvent::Disconnected(reason)) {
@@ -71,6 +75,7 @@ pub fn spawn(
 /// reading events, so neither direction waits for the other. Returns why the
 /// connection ended, once no more events can arrive from it.
 fn serve(
+    client: &str,
     mut stream: UnixStream,
     commands: &Receiver<ClientCommand>,
     events: &EventSender,
@@ -85,7 +90,7 @@ fn serve(
     let reader = thread::spawn(move || read_until_closed(read_half, &reader_events));
 
     let hello = ClientCommand::Hello {
-        client: "navbridge-ui".into(),
+        client: client.into(),
     };
     let mut written =
         send(&mut stream, &hello).and_then(|()| send(&mut stream, &ClientCommand::RequestSnapshot));
@@ -177,7 +182,7 @@ fn read_events(reader: &mut impl Read, pending: &mut Vec<u8>) -> std::io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use navbridge_common::ProjectionEvent;
+    use crate::ProjectionEvent;
     struct Timeout;
     impl Read for Timeout {
         fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
@@ -233,7 +238,7 @@ mod tests {
         command_tx
             .send(ClientCommand::SetNightMode { enabled: true })
             .unwrap();
-        let serving = thread::spawn(move || serve(ui, &command_rx, &events));
+        let serving = thread::spawn(move || serve("navbridge-ui", ui, &command_rx, &events));
         // The core has sent nothing yet, so the reader is blocked throughout.
         let mut lines = std::io::BufReader::new(core.try_clone().unwrap()).lines();
         for kind in ["hello", "request_snapshot", "set_night_mode"] {

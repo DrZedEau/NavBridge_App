@@ -4,8 +4,14 @@
 # development.
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+MISSING=false
 case "${1:-}" in
-  --help|-h) echo "Usage: $0 [--dry-run]"; exit 0 ;;
+  --help|-h)
+    echo "Usage: $0 [--dry-run | --missing]"
+    echo "--missing: install only the packages that are not there yet, and download nothing"
+    echo "  when all are, as for an update over a phone's connection."
+    exit 0 ;;
+  --missing) MISSING=true ;;
   --dry-run|'') ;;
   *) echo "Unknown argument: $1" >&2; exit 2 ;;
 esac
@@ -20,8 +26,8 @@ runtime_of() {
   apt-cache depends "$1" 2>/dev/null \
     | awk -v name="$2" '$1 ~ /^[|]?Depends:$/ && $2 ~ "^" name "[0-9]" { print $2; exit }'
 }
-# Fresh package lists, unless only looking.
-[[ ${1:-} == --dry-run ]] || apt-get update
+# Fresh package lists, unless only looking, or perhaps installing nothing.
+[[ ${1:-} == --dry-run ]] || $MISSING || apt-get update
 case "$CODENAME" in
   trixie) MEDIA=(libssl3t64 libasound2t64 libavcodec61 libavutil59 libswscale8) ;;
   bookworm) MEDIA=(libssl3 libasound2 libavcodec59 libavutil57 libswscale6) ;;
@@ -36,10 +42,11 @@ case "$CODENAME" in
     done ;;
 esac
 # The KMS UI renders in software: no X11, Wayland, EGL or GBM libraries.
-# Carlito, Calibri's free look-alike, is the splash's status font.
+# Carlito, Calibri's free look-alike, is the splash's status font. The settings
+# page's updates use curl, and dfu-util for the board's firmware.
 PACKAGES=("${MEDIA[@]}" libc6 libstdc++6 libgcc-s1 libusb-1.0-0 libudev1 libinput10
   libxkbcommon0 libdrm2 libfontconfig1 libfreetype6 fonts-dejavu-core fonts-crosextra-carlito
-  gpsd gpsd-clients udev procps)
+  gpsd gpsd-clients udev procps ca-certificates curl dfu-util)
 RULES=(70-navbridge-android.rules 71-navbridge-ibus.rules)
 # On the Pi in the car, the clock follows the GNSS receiver: chrony, which
 # replaces systemd-timesyncd, takes GPSD's time as well as network time. A
@@ -69,7 +76,18 @@ if $GNSS_TIME && [[ ! -f $ROOT/packaging/$CHRONY_CONF ]]; then
   echo "Missing packaging/$CHRONY_CONF" >&2
   exit 1
 fi
-apt-get install -y --no-install-recommends "${PACKAGES[@]}"
+if $MISSING; then
+  WANTED=()
+  for package in "${PACKAGES[@]}"; do
+    [[ $(dpkg-query -W -f '${db:Status-Status}' "$package" 2>/dev/null) == installed ]] || WANTED+=("$package")
+  done
+  if (( ${#WANTED[@]} )); then
+    apt-get update
+    apt-get install -y --no-install-recommends "${WANTED[@]}"
+  fi
+else
+  apt-get install -y --no-install-recommends "${PACKAGES[@]}"
+fi
 for group in plugdev audio video render input; do
   getent group "$group" >/dev/null || groupadd --system "$group"
 done

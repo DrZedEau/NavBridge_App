@@ -1,0 +1,22 @@
+[Unit]
+Description=NavBridge update to its newest release
+# Never at boot: the settings page starts it, which 52-navbridge-update.rules
+# lets its helper do. What gets installed is decided here, not by the page.
+
+[Service]
+Type=exec
+ExecStart=/opt/navbridge/bin/navbridge-helper --install-update
+# Whom the release's installer sets the services up for.
+Environment=SUDO_USER=@USER@
+Environment=DEBIAN_FRONTEND=noninteractive
+Environment=RUST_LOG=info
+# How far it is, for the page, also once it has ended.
+RuntimeDirectory=navbridge-update
+RuntimeDirectoryPreserve=yes
+# The package, and the version before.
+StateDirectory=navbridge-update
+StateDirectoryMode=0700
+# A shutdown waits for an installation under way, whose own programs it leaves
+# alone.
+KillMode=mixed
+TimeoutStopSec=180
