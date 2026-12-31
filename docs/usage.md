@@ -138,6 +138,31 @@ order. Press one to open its page:
   hotspot from a computer (see
   [Wireless Android Auto](../README.md#wireless-android-auto)).
 
+### Choose the hotspot's password
+
+NavBridge makes a random password the first time wireless mode is on. To set
+your own, you need a computer that reaches the Pi over SSH:
+
+1. Turn **Enable** on once, so that the hotspot exists. Turn it off again if the
+   computer reaches the Pi over your home network.
+2. On the computer, run this command. In place of `user@pi`, put the Pi's
+   account that NavBridge was installed with, and the Pi's name or address. On
+   NavBridge's hotspot, the address is 10.42.0.1.
+
+   ```bash
+   ssh -t user@pi 'read -rsp Password: P; echo; nmcli connection modify navbridge-hotspot wifi-sec.psk $P && sudo reboot'
+   ```
+
+3. At `Password:`, type the new password, which does not show, and press Enter.
+   Use 8 to 14 letters and digits. NavBridge replaces a longer one with a random
+   one, as the car's screen could not show it.
+4. Type your password for the Pi if `sudo` asks for it. The Pi restarts, and
+   **Password** shows the new one.
+
+Phones get the new password over Bluetooth. A computer that joined the hotspot
+before needs it typed again. Updates of NavBridge keep it; a new installation of
+Raspberry Pi OS does not.
+
 ## The car's buttons with a phone
 
 With the phone's screen showing, the car's buttons control it:
