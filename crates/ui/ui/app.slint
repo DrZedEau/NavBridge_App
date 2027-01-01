@@ -102,7 +102,8 @@ export component AppWindow inherits Window {
             source: Palette.theme == Theme.blue ? @image-url("../../../packaging/splash-blue.png")
                 : Palette.theme == Theme.red ? @image-url("../../../packaging/splash-red.png")
                 : @image-url("../../../packaging/splash.png");
-            image-fit: fill;
+            // A 4:3 page has the middle of it, as the boot splash does.
+            image-fit: cover;
         }
         status := Text {
             x: 12px; y: 118px; width: root.page-width - 24px; height: 60px;

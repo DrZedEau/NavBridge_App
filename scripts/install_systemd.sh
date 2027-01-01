@@ -40,8 +40,8 @@ while (( $# )); do
       echo "--update: as --start, for a NavBridge already installed: keeps its splash, and downloads"
       echo "  only the packages that are missing."
       echo "--splash-image: show FILE.png while the Pi boots, whatever the theme (default:"
-      echo "  packaging/splash.png, 400x240, or the theme's own beside it), stretched to the"
-      echo "  panel's size if it differs."
+      echo "  packaging/splash.png, 400x240, or the theme's own beside it), cropped and scaled"
+      echo "  to the panel's size if it differs."
       echo "--no-splash: install without the boot splash, and remove an installed one."
       echo "--force: install on a machine whose desktop (display manager) uses tty1."
       exit 0 ;;
@@ -326,7 +326,7 @@ if (( PRESERVED )); then
 fi
 if (( SPLASH )); then
   if [[ -r /sys/class/graphics/fb0/virtual_size ]]; then
-    echo "Boot splash: the panel's framebuffer is $(tr ',' 'x' < /sys/class/graphics/fb0/virtual_size); the splash is stretched to it."
+    echo "Boot splash: the panel's framebuffer is $(tr ',' 'x' < /sys/class/graphics/fb0/virtual_size); the splash fills it."
   fi
   echo "Boot splash installed: /opt/navbridge/splash.png, from the next boot."
 else

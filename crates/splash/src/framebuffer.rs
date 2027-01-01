@@ -209,10 +209,10 @@ impl Framebuffer {
         })
     }
 
-    /// Shows `picture`, stretched to the panel's size.
+    /// Shows `picture`, filling the panel.
     pub fn show(&self, picture: &Picture) -> Result<(), String> {
         let layout = &self.layout;
-        let bytes = layout.render(&picture.scaled(layout.width, layout.height));
+        let bytes = layout.render(&picture.filling(layout.width, layout.height));
         if layout.offset + bytes.len() as u64 > self.size {
             return Err("the shown area lies outside the framebuffer".into());
         }

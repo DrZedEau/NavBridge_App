@@ -147,6 +147,58 @@ fn pictures_are_stretched_to_the_panel() {
 }
 
 #[test]
+fn a_4_3_panel_has_the_pictures_middle() {
+    let splash = Picture::decode(include_bytes!("../../../packaging/splash.png")).unwrap();
+    assert_eq!(splash.filling(400, 240), splash);
+    assert_eq!(splash.filling(800, 480), splash.scaled(800, 480));
+    // Pixel for pixel, without 40 columns on each side.
+    let narrow = splash.filling(320, 240);
+    assert_eq!((narrow.width, narrow.height), (320, 240));
+    for y in 0..240 {
+        let (row, whole) = (y * 320 * 3, y * 400 * 3);
+        assert_eq!(
+            narrow.rgb[row..row + 320 * 3],
+            splash.rgb[whole + 40 * 3..whole + 360 * 3],
+            "row {y}"
+        );
+    }
+}
+
+#[test]
+fn no_panel_crops_more_than_a_fifth() {
+    // Each pixel has its column and row.
+    let picture = Picture {
+        width: 20,
+        height: 10,
+        rgb: (0..10)
+            .flat_map(|y| (0..20).flat_map(move |x| [x, y, 0]))
+            .collect(),
+    };
+    let corners = |width: u32, height: u32| {
+        let shown = picture.filling(width, height);
+        assert_eq!((shown.width, shown.height), (width, height));
+        assert_eq!(shown.rgb.len(), (width * height * 3) as usize);
+        let last = shown.rgb.len() - 3;
+        [
+            (shown.rgb[0], shown.rgb[1]),
+            (shown.rgb[last], shown.rgb[last + 1]),
+        ]
+    };
+    assert_eq!(corners(20, 10), [(0, 0), (19, 9)]);
+    assert_eq!(corners(18, 10), [(1, 0), (18, 9)]);
+    assert_eq!(corners(20, 8), [(0, 1), (19, 8)]);
+    // Upright, or very wide: the rest is stretched.
+    assert_eq!(corners(100, 400), [(2, 0), (17, 9)]);
+    assert_eq!(corners(400, 20), [(0, 1), (19, 8)]);
+    let pixel = Picture {
+        width: 1,
+        height: 1,
+        rgb: vec![1, 2, 3],
+    };
+    assert_eq!(pixel.filling(2, 1).rgb, [1, 2, 3, 1, 2, 3]);
+}
+
+#[test]
 fn colours_are_packed_into_the_framebuffers_fields() {
     let layout = rgb565();
     assert_eq!(layout.pixel([255, 255, 255]), 0xFFFF);

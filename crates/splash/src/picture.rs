@@ -1,4 +1,4 @@
-//! The splash image: read from a PNG and scaled to the panel's size.
+//! The splash image: read from a PNG, and cropped and scaled to the panel.
 
 use std::io::Cursor;
 
@@ -55,6 +55,36 @@ impl Picture {
             f32::from(self.rgb[i + 1]),
             f32::from(self.rgb[i + 2]),
         ]
+    }
+
+    /// The picture filling `width` x `height`: its middle, in that shape,
+    /// scaled to that size. At most a fifth of a side is cropped, as from
+    /// 400x240 to a 4:3 panel, which leaves the title whole; a shape further
+    /// off stretches what is left.
+    pub fn filling(&self, width: u32, height: u32) -> Self {
+        // How much of a side is in the shape, when the whole other side is.
+        let part = |side: u32, other: u32, to: u32, to_other: u32| {
+            let fits = (f64::from(other) * f64::from(to) / f64::from(to_other)).round() as u32;
+            fits.clamp((side * 4).div_ceil(5), side)
+        };
+        self.middle(
+            part(self.width, self.height, width, height),
+            part(self.height, self.width, height, width),
+        )
+        .scaled(width, height)
+    }
+
+    /// The `width` x `height` in the picture's middle.
+    fn middle(&self, width: u32, height: u32) -> Self {
+        let (left, top) = ((self.width - width) / 2, (self.height - height) / 2);
+        let rows = self.rgb.chunks_exact(self.width as usize * 3);
+        let rgb = rows
+            .skip(top as usize)
+            .take(height as usize)
+            .flat_map(|row| &row[left as usize * 3..][..width as usize * 3])
+            .copied()
+            .collect();
+        Self { width, height, rgb }
     }
 
     /// The picture stretched to `width` x `height`, sampling between pixels

@@ -18,8 +18,8 @@ const USAGE: &str = "\
 Usage: navbridge-splash [--framebuffer PATH] [--settings PATH] [--keep-console] IMAGE.png
        navbridge-splash --check IMAGE.png
 
-Shows IMAGE.png on the framebuffer (default /dev/fb0), stretched to the
-panel's size, and stops the text console drawing over it.
+Shows IMAGE.png on the framebuffer (default /dev/fb0), cropped and scaled to
+fill the panel, and stops the text console drawing over it.
 --settings      settings.toml, whose theme chooses IMAGE-blue.png or
                 IMAGE-red.png beside IMAGE.png, where there is one.
 --keep-console  leave the text console as it is.
