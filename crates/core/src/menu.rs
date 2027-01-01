@@ -73,9 +73,9 @@ const SECTIONS: [(&str, &[&str]); 7] = [
 /// The settings page's settings, in its order: every setting of the menu, and
 /// the UI's colours, which have no row there.
 const PAGE_KEYS: [&str; 12] = [
+    "AUTO_SWITCH",
     "REVERSE",
     "BODY_TYPE",
-    "AUTO_SWITCH",
     "GNSS_RATE",
     "SPEAKERS",
     "MIC",
