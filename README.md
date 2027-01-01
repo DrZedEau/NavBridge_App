@@ -110,9 +110,7 @@ On Raspberry Pi OS Lite Trixie, with the Pi online, as your normal user:
 
 ```bash
 cd ~
-curl -fsSL https://api.github.com/repos/DrZedEau/NavBridge_App/releases |
-  grep -o 'https://[^"]*/navbridge-trixie-arm64.tar.gz' | head -n 1 |
-  xargs curl -fLO
+curl -fLO https://github.com/DrZedEau/NavBridge_App/releases/latest/download/navbridge-trixie-arm64.tar.gz
 tar -xzf navbridge-trixie-arm64.tar.gz
 cd navbridge
 ./scripts/install_systemd.sh

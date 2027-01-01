@@ -18,9 +18,7 @@ The releases are for Raspberry Pi OS Lite **Trixie**, 64-bit. Download the newes
 
 ```bash
 cd ~
-curl -fsSL https://api.github.com/repos/DrZedEau/NavBridge_App/releases |
-  grep -o 'https://[^"]*/navbridge-trixie-arm64.tar.gz' | head -n 1 |
-  xargs curl -fLO
+curl -fLO https://github.com/DrZedEau/NavBridge_App/releases/latest/download/navbridge-trixie-arm64.tar.gz
 tar -xzf navbridge-trixie-arm64.tar.gz
 cd navbridge
 ./scripts/install_systemd.sh
@@ -32,7 +30,7 @@ Then restart the Pi, and NavBridge starts:
 sudo reboot
 ```
 
-The `curl` lines find the newest archive on [NavBridge's releases page](https://github.com/DrZedEau/NavBridge_App/releases). You can also download it there on a computer, copy it to the Pi with `scp navbridge-trixie-arm64.tar.gz user@pi:`, and go on from `tar`.
+You can also download the archive from [NavBridge's releases page](https://github.com/DrZedEau/NavBridge_App/releases) on a computer, copy it to the Pi with `scp navbridge-trixie-arm64.tar.gz user@pi:`, and go on from `tar`.
 
 To update later, use the [Update section of the settings page on your phone](usage.md#updates), or run the same commands again. Your settings are kept.
 
@@ -178,9 +176,10 @@ LICENSE-LGPL-3.0
 
 Publish the complete archive. It contains the binaries, config and installation assets; users do not need source code, Cargo, Rust or development headers. Separate builds are required for Bookworm and Trixie because their FFmpeg/glibc versions differ. The installer checks the release's OS label, ARM64 ELF headers and available dynamic libraries. Existing unpacked bundles are moved aside on repeat builds, and the three newest of them are kept.
 
-NavBridge's update page offers each release from then on, betas too, so:
+NavBridge's update page offers each release from then on, betas too, and the [install command](#install-the-latest-release-recommended) downloads the latest one, so:
 
 - Keep the archive's name: the page looks for `navbridge-<codename>-arm64.tar.gz` for its own system, and passes over releases without it. An archive sent from the phone may have any name.
+- On GitHub, leave **Set as a pre-release** unticked and tick **Set as the latest release**, for a beta too. Otherwise the install command keeps giving the release before.
 - Commit and push before you build. The build notes its commit, and GitHub's comparison of that commit with the release's tag says whether the release is newer. Tagging after the build is fine. For a copy of the source without its git history, set `NAVBRIDGE_VERSION` and `NAVBRIDGE_COMMIT` for `build_kms.sh`.
 - For new board firmware, replace `firmware/navbridge-cm4-mcu.bin` first (see `firmware/README.md`).
 
