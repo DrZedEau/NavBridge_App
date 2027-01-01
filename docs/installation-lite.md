@@ -58,6 +58,11 @@ Build as your normal user, without sudo. The dependency installer requests sudo 
 
 To update, run `git pull`, then `build_kms.sh` and `install_systemd.sh` again. An update from the phone's page replaces your build with a release.
 
+## Next steps
+
+- [Connect a phone for the first time](usage.md#connect-a-phone-for-the-first-time), with Android Auto or CarPlay.
+- [Change the settings](../README.md#configuration). The everyday ones are also in the CD changer menu and on the [settings page on your phone](usage.md#settings-and-updates-on-your-phone).
+
 ## Scripts
 
 | Script | Purpose |
@@ -182,27 +187,3 @@ NavBridge's update page offers each release from then on, betas too, and the [in
 - On GitHub, leave **Set as a pre-release** unticked and tick **Set as the latest release**, for a beta too. Otherwise the install command keeps giving the release before.
 - Commit and push before you build. The build notes its commit, and GitHub's comparison of that commit with the release's tag says whether the release is newer. Tagging after the build is fine. For a copy of the source without its git history, set `NAVBRIDGE_VERSION` and `NAVBRIDGE_COMMIT` for `build_kms.sh`.
 - For new board firmware, replace `firmware/navbridge-cm4-mcu.bin` first (see `firmware/README.md`).
-
-## Android Auto
-
-Connect the Android phone directly to the Pi USB host port using a data cable.
-Wireless mode is on as shipped (`wireless_android_auto = true` in
-`/var/lib/navbridge/settings.toml`), so paired phones reconnect through the
-hotspot, and so is wireless CarPlay (`[carplay]` in core.toml). The CD changer
-menu's Wireless, Enable turns wireless mode off and on. Pair new phones with
-the menu's Pair phone, or from a terminal with `bluetoothctl`.
-Set `reverse_view` to `"camera"`, `"pdc"` or `"none"` in the same file.
-Restart the services after editing configuration. Configure `[projection]` and `[android_auto]`
-in core.toml; unknown settings stop
-the core with an error. Music, navigation and assistant audio use the USB codec.
-A paired phone's calls play on the car's speakers and microphone over Bluetooth
-hands-free: the installer runs bluez-alsa for that profile only. A connected
-GNSS receiver's position is sent to Android Auto.
-
-The core reads the car's I-Bus from the carrier board's microcontroller through the
-`dialout` group; `[ibus] device` in core.toml names its serial port.
-
-The Android USB rules grant plugdev access to AOA, to any device showing a
-file-transfer or ADB interface, and to common phone vendors; for a phone that is
-still refused, add its vendor, then replug the phone.
-OpenSSL runtime libraries are included in the runtime dependency installer.
