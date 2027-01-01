@@ -364,6 +364,9 @@ struct Session {
     foreign: bool,
     /// The firmware is from before UI_SIZE, and calls it DPI.
     dpi_key: bool,
+    /// The menu's keys whose refusal was logged: one the firmware is from
+    /// before, such as THEME, is refused every 2 seconds while its page shows.
+    refused: HashSet<String>,
 }
 
 impl Session {
@@ -554,6 +557,10 @@ fn received(
                 // Refused for another reason, then: back to the new key.
                 Some((OLD_UI_SIZE, _)) => session.dpi_key = false,
                 _ => {}
+            }
+            if menu_value_sent(&sent).is_some_and(|(key, _)| !session.refused.insert(key.into())) {
+                debug!(%sent, reply = line, "the board refused a menu value again");
+                return Ok(());
             }
             warn!(%sent, reply = line, "the board did not do a command");
             if first_word(&sent) == "HELLO" && command.eq_ignore_ascii_case("HELLO") {

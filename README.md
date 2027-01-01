@@ -215,8 +215,8 @@ otherwise reads the installed settings file. For example, set
 `reverse_view = "camera"` to display a camera in reverse, `"pdc"` for the
 parking sensors, or `"none"` to keep projection visible. `theme` is the
 interface's colour, and the splash's: `"amber"`, the default, `"blue"` or
-`"red"`. The phone's settings page has it as **Theme**, under **Video**; the CD
-changer menu does not.
+`"red"`. The CD changer menu and the phone's settings page have it as **Theme**,
+under **Video**.
 
 From `config/core.toml`, whose comments explain every setting:
 
@@ -683,14 +683,15 @@ a section's values as it shows it (`EVT MENU_GET section=AUDIO`), and the core
 answers each with `MENU VALUE`, such as `MENU VALUE CALLS +3 dB`. A choice
 made there (`EVT MENU_SET key=REVERSE value=PDC`) is applied, and saved to
 settings.toml; the core logs `a choice in the CD changer menu`, then sends the
-value as it now is. For `REVERSE`, `BODY_TYPE`, `GNSS_RATE`, `UI_SIZE` and `CODEC`
-the board sends `value=Next`, and the core picks the next of its own choices:
+value as it now is. For `REVERSE`, `BODY_TYPE`, `GNSS_RATE`, `UI_SIZE`, `CODEC`
+and `THEME` the board sends `value=Next`, and the core picks the next of its own
+choices:
 
 | Section | Keys |
 | --- | --- |
 | SETTINGS | `REVERSE` (`reverse_view`), `BODY_TYPE` (`car_model`), `AUTO_SWITCH`, `GNSS_RATE` (`gnss_rate_hz`: 1, 2, 5 or 10 Hz) |
 | AUDIO | `SPEAKERS` and `MIC` (`volume`, `microphone`), `CALLS` (`call_volume_db`) |
-| VIDEO | `UI_SIZE` (`ui_size`: `Small` or `Normal`; as `DPI` with a firmware from before it), `CODEC` (`H264`, `H265` or `AUTO`), `FORMAT` (`aspect_ratio`) |
+| VIDEO | `UI_SIZE` (`ui_size`: `Small` or `Normal`; as `DPI` with a firmware from before it), `CODEC` (`H264`, `H265` or `AUTO`), `FORMAT` (`aspect_ratio`), `THEME` (`theme`: `Amber`, `Blue` or `Red`; a firmware from before it has no such row) |
 | GNSS | `FIX`, `SATS`, `LAT`, `LON` |
 | SYSTEM | `MODEL`, `CPU`, `TEMP`, `RAM` |
 | PHONES | `PAIRING` (seconds left, `On` opens pairing, `Off` closes it), `PHONE1` to `PHONE4` (paired phones, `Disconnect`, or `Forget` to unpair) |

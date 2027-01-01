@@ -8,8 +8,8 @@
 //! navbridge-helper serves make the same choices.
 //!
 //! Sections, keys and values are spelled as the board's firmware/protocol.md
-//! gives them. For REVERSE, BODY_TYPE, GNSS_RATE, UI_SIZE and CODEC the board sends `Next`
-//! and shows what comes back: their choices are only here.
+//! gives them. For REVERSE, BODY_TYPE, GNSS_RATE, UI_SIZE, CODEC and THEME the
+//! board sends `Next` and shows what comes back: their choices are only here.
 use crate::services::audio::mixer::Gain;
 use crate::services::ibus::MenuRequest;
 use crate::{ipc::IpcServer, Core};
@@ -63,15 +63,14 @@ const SECTIONS: [(&str, &[&str]); 7] = [
         &["REVERSE", "BODY_TYPE", "AUTO_SWITCH", "GNSS_RATE"],
     ),
     ("AUDIO", &["SPEAKERS", "MIC", "CALLS"]),
-    ("VIDEO", &["UI_SIZE", "CODEC", "FORMAT"]),
+    ("VIDEO", &["UI_SIZE", "CODEC", "FORMAT", "THEME"]),
     ("GNSS", &["FIX", "SATS", "LAT", "LON"]),
     ("SYSTEM", &["MODEL", "CPU", "TEMP", "RAM"]),
     ("PHONES", PHONE_KEYS),
     ("WIRELESS", &["WIRELESS", "PASSWORD"]),
 ];
 
-/// The settings page's settings, in its order: every setting of the menu, and
-/// the UI's colours, which have no row there.
+/// The settings page's settings, in its order: every setting of the menu.
 const PAGE_KEYS: [&str; 12] = [
     "AUTO_SWITCH",
     "REVERSE",
@@ -445,7 +444,15 @@ const CODECS: [CodecChoice; 3] = [CodecChoice::H264, CodecChoice::H265, CodecCho
 /// last or a value not in the list, such as a GNSS rate of the receiver's own.
 /// None for a key whose choices the board has.
 fn next(key: &str, current: &str) -> Option<String> {
-    if !["REVERSE", "BODY_TYPE", "GNSS_RATE", "UI_SIZE", "CODEC"].contains(&key) {
+    const STEPPED: [&str; 6] = [
+        "REVERSE",
+        "BODY_TYPE",
+        "GNSS_RATE",
+        "UI_SIZE",
+        "CODEC",
+        "THEME",
+    ];
+    if !STEPPED.contains(&key) {
         return None;
     }
     let choices = choices(key);
@@ -633,6 +640,7 @@ mod tests {
             choice("CODEC", "H265"),
             Some(Choice::VideoCodec(CodecChoice::H265))
         );
+        assert_eq!(choice("THEME", "Blue"), Some(Choice::Theme(Theme::Blue)));
         assert_eq!(choice("PAIRING", "On"), Some(Choice::Pairing(true)));
         assert_eq!(choice("PAIRING", "Off"), Some(Choice::Pairing(false)));
         assert_eq!(choice("WIRELESS", "On"), Some(Choice::Wireless(true)));
@@ -792,6 +800,9 @@ mod tests {
         assert_eq!(next("CODEC", "H264"), "H265");
         assert_eq!(next("CODEC", "H265"), "AUTO");
         assert_eq!(next("CODEC", "AUTO"), "H264");
+        assert_eq!(next("THEME", "Amber"), "Blue");
+        assert_eq!(next("THEME", "Blue"), "Red");
+        assert_eq!(next("THEME", "Red"), "Amber");
         assert_eq!(super::next("FORMAT", "16:9"), None);
         // Each is a choice, and fits the board's 14 characters after its label.
         for (key, label) in [
@@ -800,6 +811,7 @@ mod tests {
             ("GNSS_RATE", "GNSS rate"),
             ("UI_SIZE", "UI size"),
             ("CODEC", "Codec"),
+            ("THEME", "Theme"),
         ] {
             let mut value = String::new();
             for _ in 0..12 {
@@ -854,7 +866,10 @@ mod tests {
             ["PAIRING", "PHONE1", "PHONE2", "PHONE3", "PHONE4"]
         );
         assert_eq!(keys("WIRELESS").unwrap(), ["WIRELESS", "PASSWORD"]);
-        assert_eq!(keys("VIDEO").unwrap(), ["UI_SIZE", "CODEC", "FORMAT"]);
+        assert_eq!(
+            keys("VIDEO").unwrap(),
+            ["UI_SIZE", "CODEC", "FORMAT", "THEME"]
+        );
         assert_eq!(
             keys("SETTINGS").unwrap(),
             ["REVERSE", "BODY_TYPE", "AUTO_SWITCH", "GNSS_RATE"]

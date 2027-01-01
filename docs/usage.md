@@ -45,7 +45,7 @@ the Pi is off. You can browse the menu while the Pi boots, but values show
 | NavBridge | **AA - CarPlay**, **Wireless**, **Pair phone** and **Paired phones** |
 | Settings | The reverse screen, the car's drawing, the switch to NavBridge at start, the GPS receiver's rate |
 | Audio | Speaker, microphone and call levels |
-| Video | The phone's picture: UI size, codec and the display's shape |
+| Video | The phone's picture: UI size, codec and the display's shape; and NavBridge's color theme |
 | GNSS | The GPS receiver: fix, satellites, position |
 | System | The Pi: model, CPU, temperature, memory |
 
@@ -216,6 +216,7 @@ saved at once.
 | Video | UI size | How large the phone draws its text and icons: **Normal** or **Small** (more fits), in Android Auto and CarPlay. A change restarts the active session immediately. Older board firmware names this row DPI |
 | Video | Codec | H264, H265 or AUTO. Changing the preference immediately restarts active CarPlay or USB/wireless Android Auto. AUTO prefers hardware H.264, then hardware H.265, then software H.264. The phone can always use H.264. |
 | Video | Display | **16:9** or **4:3**, the screen's shape, at once: the phone's screen starts again in it |
+| Video | Theme | The color of NavBridge's own screens: **Amber**, **Blue** or **Red**, at once, and of the splash from the next start. Older board firmware has no such row |
 | GNSS | Fix, Sats, Lat, Lon | Whether the receiver has a fix (3D, 2D, No fix, No receiver…), satellites used/seen, and the position |
 | System | Pi, CPU, Temp, RAM | The Pi's model, CPU use, temperature and memory |
 
@@ -293,10 +294,10 @@ nothing to install.
 3. Scan the QR code with the phone's camera, or type the address in its browser.
    The QR code goes from the car's screen once the page is open.
 
-The page has the menu's settings, the color theme, and the paired phones: pair
-another one, disconnect or forget one, or **Prefer** one, which NavBridge then
-calls alone for wireless mode. A choice applies at once, as in the menu, and
-both show it. Turn Bluetooth tethering off when you are done.
+The page has the menu's settings and the paired phones: pair another one,
+disconnect or forget one, or **Prefer** one, which NavBridge then calls alone
+for wireless mode. A choice applies at once, as in the menu, and both show it.
+Turn Bluetooth tethering off when you are done.
 
 - There is no code to type: the phone was trusted when you paired it. Only a
   phone that shares its connection this way reaches the page.
