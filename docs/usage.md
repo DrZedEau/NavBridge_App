@@ -293,7 +293,7 @@ nothing to install.
 3. Scan the QR code with the phone's camera, or type the address in its browser.
    The QR code goes from the car's screen once the page is open.
 
-The page has the menu's settings, the colors, and the paired phones: pair
+The page has the menu's settings, the color theme, and the paired phones: pair
 another one, disconnect or forget one, or **Prefer** one, which NavBridge then
 calls alone for wireless mode. A choice applies at once, as in the menu, and
 both show it. Turn Bluetooth tethering off when you are done.

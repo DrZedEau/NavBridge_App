@@ -215,7 +215,7 @@ otherwise reads the installed settings file. For example, set
 `reverse_view = "camera"` to display a camera in reverse, `"pdc"` for the
 parking sensors, or `"none"` to keep projection visible. `theme` is the
 interface's colour: `"amber"`, the default, `"green"` or `"blue"`. The phone's
-settings page has it as **Colors**; the CD changer menu does not.
+settings page has it as **Theme**, under **Video**; the CD changer menu does not.
 
 From `config/core.toml`, whose comments explain every setting:
 

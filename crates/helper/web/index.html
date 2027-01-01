@@ -82,8 +82,7 @@ const SECTIONS = [
     ["REVERSE", "Screen in reverse", { None: "Nothing" }],
     ["BODY_TYPE", "Car drawn on the parking view"],
     ["AUTO_SWITCH", "Switch to NavBridge at start", null, "From the next start."],
-    ["GNSS_RATE", "GPS positions per second"],
-    ["THEME", "Colors"]]],
+    ["GNSS_RATE", "GPS positions per second"]]],
   ["Audio", [
     ["SPEAKERS", "Speakers"],
     ["MIC", "Microphone"],
@@ -91,8 +90,9 @@ const SECTIONS = [
   ["Video", [
     ["UI_SIZE", "Text and icon size"],
     ["CODEC", "Video format", { AUTO: "Auto", H264: "H.264", H265: "H.265" }],
-    ["FORMAT", "Screen shape"]],
-    "A change here restarts the phone's picture."],
+    ["FORMAT", "Screen shape"],
+    ["THEME", "Theme"]],
+    "A change here, except the theme, restarts the phone's picture."],
   ["Phones", [
     ["WIRELESS", "Wireless Android Auto and CarPlay", null, "NavBridge leaves the home Wi-Fi while this is on."]]],
 ];

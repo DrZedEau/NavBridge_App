@@ -77,13 +77,13 @@ const PAGE_KEYS: [&str; 12] = [
     "BODY_TYPE",
     "AUTO_SWITCH",
     "GNSS_RATE",
-    "THEME",
     "SPEAKERS",
     "MIC",
     "CALLS",
     "UI_SIZE",
     "CODEC",
     "FORMAT",
+    "THEME",
     "WIRELESS",
 ];
 
