@@ -28,8 +28,8 @@ pub(crate) struct UiState {
     pub(crate) touch_moved_at: Option<Instant>,
     /// NavBridge's own menu, in a car with a real CD changer.
     pub(crate) menu: Menu,
-    /// The phone asked for the car's own screen: the menu, until AA -
-    /// CarPlay is chosen or a phone starts anew.
+    /// The phone asked for the car's own screen: the menu, or the splash once
+    /// that is closed, until AA - CarPlay is chosen or a phone starts anew.
     pub(crate) host_ui: bool,
     /// The settings page the core last had.
     pub(crate) web_page: Option<WebPage>,
@@ -74,6 +74,7 @@ impl UiState {
         self.core_connected = false;
         self.snapshot = AppSnapshot::default();
         self.clear_projection();
+        self.menu = Menu::default();
         self.camera_sequence.set(None);
     }
 
@@ -110,14 +111,25 @@ impl UiState {
         self.core_connected && self.snapshot.vehicle.changer == Some(Changer::Real)
     }
 
-    /// The menu shows while no phone's picture or reverse view does.
-    pub(crate) fn show_menu(&self) -> bool {
+    /// While no phone's picture or reverse view shows, the buttons are the
+    /// menu's, or those of the splash, whose Connections opens it.
+    pub(crate) fn menu_has_keys(&self) -> bool {
         self.own_menu() && !self.reversing() && !self.show_projection() && !self.updating()
     }
 
+    /// The menu is open, in place of the splash.
+    pub(crate) fn show_menu(&self) -> bool {
+        self.menu_has_keys() && self.menu.shown
+    }
+
+    /// The splash has its Connections button.
+    pub(crate) fn show_connections(&self) -> bool {
+        self.menu_has_keys() && !self.menu.shown
+    }
+
     /// Takes the snapshot's settings page, whose code shows whenever a phone
-    /// starts to share its connection. Once the car moves, the phone's picture
-    /// or the menu comes back for good, not only until the next stop.
+    /// starts to share its connection. Once the car moves, what it covers
+    /// comes back for good, not only until the next stop.
     pub(crate) fn refresh_web_page(&mut self) {
         let now = self.snapshot.web_page.clone();
         let address = |page: &Option<WebPage>| page.as_ref().map(|page| page.address.clone());
@@ -129,13 +141,14 @@ impl UiState {
         self.web_hidden |= moving && self.web_code_covers();
     }
 
-    /// The settings page's code would hide more than the splash.
+    /// The settings page's code would hide more than the splash: the phone's
+    /// picture, the menu, or the button that opens it.
     pub(crate) fn web_code_covers(&self) -> bool {
-        self.show_projection() || self.show_menu()
+        self.show_projection() || self.menu_has_keys()
     }
 
     /// How to open the settings page shows until the phone has opened it; over
-    /// the phone's picture or the menu, a button sends it away too.
+    /// more than the splash, a button sends it away too.
     pub(crate) fn show_web_code(&self) -> bool {
         let waiting = self.web_page.as_ref().is_some_and(|page| !page.opened);
         self.core_connected

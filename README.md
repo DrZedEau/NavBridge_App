@@ -16,8 +16,9 @@ that connects while a GNSS receiver is connected gets the car's position too
 At launch the display shows the connected phone's projection as soon as its
 first frame is available. Until then it shows the boot splash, with the phone
 link's state under it: `Waiting for a phone`, `Connecting to Pixel 10`, or
-the error that stops it. In a car with its own CD changer, NavBridge's menu
-shows in its place (see [CD changer menu](#cd-changer-menu)). Reverse gear
+the error that stops it. In a car with its own CD changer, a **Connections**
+button under it opens NavBridge's menu (see
+[CD changer menu](#cd-changer-menu)). Reverse gear
 takes priority, including when the app starts in reverse or no phone is
 connected. Leaving reverse restores the latest projection frame automatically.
 
@@ -418,7 +419,7 @@ until it sends them again, and are unknown while it shows dashes, or in miles or
 mpg (the board sends `-`). The ignition (`EVT IGN`) going off clears the speeds
 and starts the shutdown (see Shutdown). The CD changer emulator's state
 (`EVT CHANGER`) is `real` when the car has its own CD changer, which keeps the
-emulator off: the UI then shows its own menu (see
+emulator off: the UI then has its own menu (see
 [CD changer menu](#cd-changer-menu)).
 
 A changed reading goes out at once, in a snapshot of its own. How often one
@@ -716,15 +717,19 @@ saves it to settings.toml, as `wireless_android_auto`. **Password** is the
 hotspot's, `-` until wireless mode has been on once.
 
 In a car with its own CD changer, the radio plays that one and the board's
-menu cannot show (`EVT CHANGER state=real`). The UI then shows the NavBridge
-page itself, on the Pi's picture, in place of the splash: four tiles, **AA -
-CarPlay** and **Pair phone** on top, **Wireless** and **Paired phones** below,
-with room above and below them, whose pages are the board's. Turning the knob
-moves through the tiles and rows (up and down change row), pressing it
-chooses, and Back, or a page's last row, goes back;
-the core logs `a choice in the UI's menu`. A phone's picture takes over as soon
-as it streams, and the phone's own way back to the car's screen shows the menu
-again; **AA - CarPlay** shows the phone once more.
+menu cannot show (`EVT CHANGER state=real`). The UI then has the NavBridge
+page itself, on the Pi's picture. The splash, with the phone link's state,
+gets a **Connections** button, which a press of the knob chooses. It opens four
+tiles: **AA - CarPlay** and **Pair phone** on top, **Wireless** and **Paired
+phones** below, with room above and below them, whose pages are the board's.
+Turning the knob right goes round the tiles clockwise, as in the car's own
+menus, and down a page's rows; turning it left goes back the same way. Up and
+down change row, pressing the knob chooses, and Back, or a page's last row,
+goes back; the core logs `a choice in the UI's menu`. Back from the tiles, or
+**AA - CarPlay** while no phone streams, returns to the splash. A phone's
+picture takes over as soon as it streams, and the splash is back once it has
+gone. The phone's own way back to the car's screen opens the tiles, where
+**AA - CarPlay** shows the phone once more.
 
 ### Shutdown
 

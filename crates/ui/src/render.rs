@@ -1,6 +1,6 @@
 //! Render the active projection or reverse view, or until a phone's picture
-//! shows, the splash, or with a real CD changer NavBridge's own menu; over
-//! them, how to open the settings page.
+//! shows, the splash, from which NavBridge's own menu opens with a real CD
+//! changer; over them, how to open the settings page.
 
 use crate::pdc;
 use crate::projection::{refresh_camera, refresh_projection};
@@ -20,6 +20,7 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
             navbridge_common::Theme::Green => Theme::Green,
         });
     ui.set_idle_status(idle_text(state).into());
+    ui.set_show_connections(state.show_connections());
     ui.set_show_menu(state.show_menu());
     if state.show_menu() {
         let view = state.menu.view(&state.snapshot.phones);
@@ -119,6 +120,14 @@ pub(crate) fn idle_text(state: &UiState) -> String {
     }
     if let Some(notice) = &state.snapshot.updating {
         return notice.clone();
+    }
+    // Its picture is ready, but it asked for the car's own screen.
+    if projection.streaming {
+        return if projection.phone_name.is_empty() {
+            "Phone connected".into()
+        } else {
+            format!("Connected to {}", projection.phone_name)
+        };
     }
     match projection.phase {
         ProjectionPhase::WaitingForPhone => "Waiting for a phone".into(),

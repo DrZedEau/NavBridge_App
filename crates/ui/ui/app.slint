@@ -50,8 +50,10 @@ export component AppWindow inherits Window {
     in property <int> car-model: 9;
     // What the phone link does, until a phone's picture shows.
     in property <string> idle-status;
-    // NavBridge's own menu, in a car with a real CD changer, in place of the
-    // splash: its tiles, or a page's rows under its title.
+    // In a car with a real CD changer, the splash's button that opens
+    // NavBridge's own menu, and that menu, in place of the splash: its tiles,
+    // or a page's rows under its title.
+    in property <bool> show-connections: false;
     in property <bool> show-menu: false;
     in property <bool> menu-grid: true;
     in property <string> menu-title;
@@ -65,7 +67,7 @@ export component AppWindow inherits Window {
 
     callback key-event(string, bool, bool);
     callback projection-touch(int, length, length);
-    // A tap on the menu's tile or row.
+    // A tap on the menu's tile or row, or on the button that opens it.
     callback menu-tap(int);
     // A tap on the settings page's code.
     callback web-tap();
@@ -100,7 +102,7 @@ export component AppWindow inherits Window {
             source: @image-url("../../../packaging/splash.png");
             image-fit: fill;
         }
-        Text {
+        status := Text {
             x: 12px; y: 118px; width: root.page-width - 24px; height: 60px;
             text: root.idle-status;
             // Calibri's look-alike, from install_runtime_deps.sh.
@@ -108,6 +110,25 @@ export component AppWindow inherits Window {
             color: Palette.text; font-size: 17px; font-weight: 700;
             horizontal-alignment: center; vertical-alignment: top;
             wrap: word-wrap;
+        }
+        // Just below the status, however many lines that takes. It is the only
+        // button, so it is always the one the knob's press chooses.
+        if root.show-connections: Rectangle {
+            x: (root.page-width - self.width) / 2;
+            y: status.y + min(status.preferred-height, status.height) + 12px;
+            width: 150px; height: 36px;
+            border-radius: 6px;
+            background: Palette.selected-surface;
+            border-width: 2px;
+            border-color: Palette.text;
+            Text {
+                width: 100%; height: 100%;
+                text: "Connections";
+                font-family: "Carlito";
+                color: Palette.text; font-size: 17px; font-weight: 700;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+            TouchArea { clicked => { root.menu-tap(0); } }
         }
     }
 

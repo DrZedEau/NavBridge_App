@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use crate::{render::render_state, state::UiState, AppWindow};
+use crate::{menu::Menu, render::render_state, state::UiState, AppWindow};
 use navbridge_common::{
     AspectRatio, Changer, PdcDistances, ProjectionPhase, ReverseView, WebPage, UI_HEIGHT, UI_WIDTH,
 };
@@ -38,11 +38,28 @@ fn preview() {
     state.snapshot.projection.phone_name = "Pixel 10".into();
     render_state(&ui, &state);
     capture(&ui, &window, "splash", (UI_WIDTH, UI_HEIGHT));
-    // In a car with a real CD changer, NavBridge's own menu, with pairing
-    // open and Pair phone selected.
+    // In a car with a real CD changer, the splash's Connections button; on a
+    // 4:3 panel too, under a long status.
     state.snapshot.vehicle.changer = Some(Changer::Real);
+    render_state(&ui, &state);
+    capture(&ui, &window, "connections", (UI_WIDTH, UI_HEIGHT));
+    state.snapshot.projection.phase = ProjectionPhase::Error;
+    state.snapshot.projection.status =
+        "The phone refused the connection: turn its Bluetooth off and on, then wait a little"
+            .into();
+    state.set_aspect_ratio(AspectRatio::FourThree);
+    window.set_size(slint::PhysicalSize::new(320, UI_HEIGHT));
+    render_state(&ui, &state);
+    capture(&ui, &window, "connections-4-3", (320, UI_HEIGHT));
+    state.snapshot.projection.phase = ProjectionPhase::Starting;
+    state.set_aspect_ratio(AspectRatio::Wide);
+    window.set_size(slint::PhysicalSize::new(UI_WIDTH, UI_HEIGHT));
+    // The menu it opens, with pairing open and Pair phone selected.
     state.snapshot.phones.pairing_left = Some(118);
-    state.menu.selected = 1;
+    state.menu = Menu {
+        selected: 1,
+        ..Menu::opened()
+    };
     render_state(&ui, &state);
     capture(&ui, &window, "menu", (UI_WIDTH, UI_HEIGHT));
     // The settings page, while a phone shares its connection; on a 4:3 panel

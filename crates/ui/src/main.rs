@@ -114,17 +114,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             // no keys for them, so none acts twice.
             let mut state = state.borrow_mut();
             let code = state.show_web_code();
+            let menu = state.menu_has_keys();
             handle_key_event(&mut state, action, pressed, repeat, &command_tx);
-            // The menu moves at once, not at the core's next message, and the
-            // settings page's code goes.
-            let changed = state.show_menu() || state.show_web_code() != code;
+            // The menu opens, moves and closes at once, not at the core's next
+            // message, and the settings page's code goes.
+            let changed = menu || state.show_web_code() != code;
             if let Some(ui) = weak.upgrade().filter(|_| changed) {
                 render_state(&ui, &state);
             }
         });
     }
 
-    // A tap on the menu selects as the knob's press would.
+    // A tap on the menu, or on the button that opens it, selects as the
+    // knob's press would.
     {
         let state = Rc::clone(&state);
         let commands = command_tx.clone();
@@ -227,7 +229,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         ProjectionEvent::RequestHostUi if state.own_menu() => {
                             release_navigation(&mut state, &commands);
                             state.host_ui = true;
-                            state.menu = Menu::default();
+                            state.menu = Menu::opened();
                         }
                         // Otherwise there is no host menu here: the core shows the
                         // factory navigation, and the phone gets video focus back.

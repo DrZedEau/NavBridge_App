@@ -1,8 +1,8 @@
 //! NavBridge's own menu, in a car with a real CD changer, where the board's CD
 //! changer menu cannot show: its NavBridge page as four tiles, and their
-//! pages as the CD changer menu has them. The car's knob and keys move
-//! through it, as keyboard.toml's and core.toml's up, down, left, right,
-//! select and back.
+//! pages as the CD changer menu has them. It opens from the splash, with its
+//! Connections button. The car's knob and keys move through it, as
+//! keyboard.toml's and core.toml's up, down, left, right, select and back.
 
 use crate::input::KeyAction;
 use navbridge_common::{ClientCommand, MenuChoice, PhoneId, PhonesSnapshot};
@@ -13,6 +13,9 @@ const AA_CARPLAY: usize = 0;
 const PAIR_PHONE: usize = 1;
 const WIRELESS: usize = 2;
 const PAIRED_PHONES: usize = 3;
+/// The tiles in the order that the knob goes through them, turned right:
+/// clockwise, as in the car's own menus.
+const CLOCKWISE: [usize; 4] = [AA_CARPLAY, PAIR_PHONE, PAIRED_PHONES, WIRELESS];
 /// The phones the list has room for, as on the CD changer menu.
 const PHONE_ROWS: usize = 4;
 
@@ -30,6 +33,8 @@ pub(crate) enum Page {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Menu {
+    /// Open, in place of the splash and its Connections button.
+    pub(crate) shown: bool,
     pub(crate) page: Page,
     /// The tile or row selected.
     pub(crate) selected: usize,
@@ -58,6 +63,14 @@ pub(crate) struct View {
 }
 
 impl Menu {
+    /// Open at its home page.
+    pub(crate) fn opened() -> Self {
+        Self {
+            shown: true,
+            ..Self::default()
+        }
+    }
+
     /// Keep the highlight on the same device as names and sort order change.
     /// If it leaves the list, move to Back so the next press is harmless.
     pub(crate) fn refresh_phones(&mut self, old: &PhonesSnapshot, new: &PhonesSnapshot) {
@@ -76,6 +89,16 @@ impl Menu {
         }
     }
 
+    /// The tile after the selected one as the knob turns, right or left.
+    fn next_tile(&self, right: bool) -> usize {
+        let tiles = CLOCKWISE.len();
+        let at = CLOCKWISE
+            .iter()
+            .position(|tile| *tile == self.selected)
+            .unwrap_or(0);
+        CLOCKWISE[(at + if right { 1 } else { tiles - 1 }) % tiles]
+    }
+
     fn open(&mut self, page: Page, selected: usize) {
         self.page = page;
         self.selected = selected;
@@ -84,11 +107,21 @@ impl Menu {
 
     /// A key's press on the menu, and what it asks for.
     pub(crate) fn press(&mut self, key: KeyAction, phones: &PhonesSnapshot) -> Option<Outcome> {
+        if !self.shown {
+            // The splash has one button, Connections.
+            if key == KeyAction::Select {
+                *self = Self::opened();
+            }
+            return None;
+        }
         let rows = self.rows();
         match key {
-            // On the tiles, up and down change row, left and right go
-            // through all four, as the knob turns.
+            // On the tiles, up and down change row, and the knob, left and
+            // right, goes round all four.
             KeyAction::Up | KeyAction::Down if self.page == Page::Home => self.selected ^= 2,
+            KeyAction::Left | KeyAction::Right if self.page == Page::Home => {
+                self.selected = self.next_tile(key == KeyAction::Right)
+            }
             KeyAction::Up | KeyAction::Left => self.selected = (self.selected + rows - 1) % rows,
             KeyAction::Down | KeyAction::Right => self.selected = (self.selected + 1) % rows,
             KeyAction::Back => self.back(phones),
@@ -100,7 +133,7 @@ impl Menu {
 
     fn back(&mut self, phones: &PhonesSnapshot) {
         match &self.page {
-            Page::Home => {}
+            Page::Home => *self = Self::default(),
             Page::Wireless => self.open(Page::Home, WIRELESS),
             Page::Phones => self.open(Page::Home, PAIRED_PHONES),
             Page::Phone(id) => self.open(Page::Phones, phone_row(phones, id)),
@@ -110,7 +143,11 @@ impl Menu {
     fn select(&mut self, phones: &PhonesSnapshot) -> Option<Outcome> {
         let choose = |choice| Some(Outcome::Command(ClientCommand::Choose { choice }));
         match (&self.page, self.selected) {
-            (Page::Home, AA_CARPLAY) => Some(Outcome::Projection),
+            // The splash tells of the phone until its picture shows.
+            (Page::Home, AA_CARPLAY) => {
+                *self = Self::default();
+                Some(Outcome::Projection)
+            }
             (Page::Home, WIRELESS) => {
                 self.open(Page::Wireless, 0);
                 None

@@ -37,6 +37,7 @@ fn projecting() -> AppSnapshot {
     snapshot
 }
 
+/// With the splash's button, and the menu that it opens.
 fn with_menu() -> AppSnapshot {
     let mut snapshot = AppSnapshot {
         web_page: page(),
@@ -102,6 +103,18 @@ fn over_a_phones_picture_the_code_goes_with_any_button_which_does_nothing_else()
 }
 
 #[test]
+fn a_button_sends_the_code_away_before_it_opens_the_menu() {
+    let (tx, rx) = mpsc::channel();
+    let mut state = with(&with_menu());
+    assert!(state.show_web_code() && state.show_connections());
+    handle_key_event(&mut state, KeyAction::Select, true, false, &tx);
+    assert!(!state.show_web_code() && !state.show_menu());
+    handle_key_event(&mut state, KeyAction::Select, true, false, &tx);
+    assert!(state.show_menu());
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
 fn on_the_road_the_phones_picture_and_the_menu_come_back_for_good() {
     for mut snapshot in [projecting(), with_menu()] {
         let mut state = with(&snapshot);
@@ -134,14 +147,14 @@ fn an_update_shows_in_place_of_the_phones_picture_and_the_menu() {
         snapshot.web_page = None;
         snapshot.updating = Some("Updating".into());
         let mut state = with(&snapshot);
-        assert!(!state.show_projection() && !state.show_menu());
+        assert!(!state.show_projection() && !state.menu_has_keys());
         assert_eq!(idle_text(&state), "Updating");
         // The menu, unseen, takes no button.
-        let selected = state.menu.selected;
+        let menu = state.menu.clone();
         snapshot.projection.phone_connected = false;
         take(&mut state, &snapshot);
-        handle_key_event(&mut state, KeyAction::Down, true, false, &tx);
-        assert_eq!(state.menu.selected, selected);
+        handle_key_event(&mut state, KeyAction::Select, true, false, &tx);
+        assert_eq!(state.menu, menu);
         assert!(rx.try_recv().is_err());
         // The reverse view stays what the car needs most.
         snapshot.vehicle.reverse = Some(true);

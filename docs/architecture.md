@@ -68,9 +68,10 @@ temporary directory in tmpfs instead.
   when the phone requests the host UI, for which the core has the board show
   the navigation's picture (`RGB NAV`); CarPlay's requestUI is the same event.
   In a car with a real CD changer (`CHANGER` `real`), the display draws the CD
-  changer menu's NavBridge page itself instead: while no phone streams, and
-  from the phone's host UI request until its AA - CarPlay, for which the core
-  does not switch the picture. Its choices go to the core as `choose` commands,
+  changer menu's NavBridge page itself instead: once the splash's Connections
+  button opens it while no phone streams, and at the phone's host UI request,
+  for which the core does not switch the picture. Its AA - CarPlay, or Back,
+  closes it. Its choices go to the core as `choose` commands,
   applied as the CD changer menu's, and `list_phones` as its phones' page opens.
 - The core sends geometry in its hello (and again at once when the menu
   chooses another shape), projection lifecycle and I-Bus input

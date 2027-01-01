@@ -1,7 +1,7 @@
 //! Forward display input to the active phone.
 
 use crate::input::KeyAction;
-use crate::menu::Outcome;
+use crate::menu::{Menu, Outcome};
 use crate::state::{Commands, UiState};
 use navbridge_common::{AppSnapshot, AspectRatio, ClientCommand, NavigationKey, TouchKind};
 
@@ -63,6 +63,10 @@ pub(crate) fn apply_snapshot(state: &mut UiState, snapshot: AppSnapshot, command
     } else if state.reversing() {
         release_navigation(state, commands);
     }
+    // Once the phone's picture has taken the screen, the splash is next.
+    if state.show_projection() {
+        state.menu = Menu::default();
+    }
     state.refresh_web_page();
 }
 
@@ -96,8 +100,9 @@ pub(crate) fn handle_key_event(
             state.web_hidden = true;
             return;
         }
-        // The menu takes the keys the phone's picture would.
-        _ if state.show_menu() && navigation_key(action).is_some() => {
+        // The menu, or the splash with its button, takes the keys the phone's
+        // picture would.
+        _ if state.menu_has_keys() && navigation_key(action).is_some() => {
             match state.menu.press(action, &state.snapshot.phones) {
                 Some(Outcome::Command(command)) => command,
                 Some(Outcome::Projection) => {

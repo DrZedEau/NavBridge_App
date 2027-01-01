@@ -256,17 +256,22 @@ clock alone, set `set_car_clock = false` under `[ibus]` in
 ## A car with its own CD changer
 
 With a real CD changer, the radio's CD mode plays that one, so the board's menu
-cannot show on the factory screen. NavBridge then shows its own menu on its
-picture, where the logo would be. If the factory navigation is on the screen,
-press the **Telephone** button to see it.
+cannot show on the factory screen. NavBridge then has its own menu, on its
+picture: under the logo and the phone's state, a **Connections** button opens
+it. If the factory navigation is on the screen, press the **Telephone** button
+to see it.
 
-- Four tiles: **AA - CarPlay** and **Pair phone** on top, **Wireless** and
-  **Paired phones** below. Their pages work as in the CD changer menu above.
-- Turn the knob to move between tiles and rows, and press it to choose.
-  Presets 5 and 6 move up and down. Preset 2, or a page's **Back** row, goes
-  back.
+- Press the knob to choose **Connections**. Four tiles show: **AA - CarPlay**
+  and **Pair phone** on top, **Wireless** and **Paired phones** below. Their
+  pages work as in the CD changer menu above.
+- Turn the knob right to go round the tiles clockwise, as in the car's own
+  menus, or left to go the other way. On a page, it moves through the rows.
+  Press it to choose. Presets 5 and 6 move up and down. Preset 2, or a page's
+  **Back** row, goes back.
+- From the tiles, preset 2 or **AA - CarPlay** goes back to the logo and the
+  phone's state.
 - The phone's screen takes over as soon as a phone connects. The phone's own
-  exit shows this menu again, and **AA - CarPlay** returns to the phone.
+  exit shows the tiles, and **AA - CarPlay** returns to the phone.
 - Settings, Audio, Video, GNSS and System are only in the board's menu. With a
   real CD changer, change them from your phone or in the settings file (see
   below).
