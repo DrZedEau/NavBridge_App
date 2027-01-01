@@ -38,7 +38,8 @@ changer mode. The radio then plays NavBridge's sound.
 The top-right corner shows NavBridge's state. **Ready** means NavBridge is
 running. **Wait** means the Pi is on and NavBridge is starting. **Off** means
 the Pi is off. You can browse the menu while the Pi boots, but values show
-`--` until NavBridge answers.
+`--` until NavBridge answers. Those under **IBUS** come from the car itself, so
+they do not wait for the Pi.
 
 | Entry | What it has |
 | --- | --- |
@@ -48,6 +49,7 @@ the Pi is off. You can browse the menu while the Pi boots, but values show
 | Video | The phone's picture: UI size, codec and the display's shape; and NavBridge's color theme |
 | GNSS | The GPS receiver: fix, satellites, position |
 | System | The Pi: model, CPU, temperature, memory |
+| IBUS | The car's own readings: **Car**, **Engine**, **Warnings** and **Request**. Older board firmware has no such entry |
 
 ### NavBridge
 
@@ -55,6 +57,25 @@ the Pi is off. You can browse the menu while the Pi boots, but values show
 | --- | --- |
 | **AA - CarPlay**: switches the screen to NavBridge, with the phone's screen in front | **Pair phone**: lets a new phone pair, for 2 minutes |
 | **Wireless**: wireless Android Auto and CarPlay, and the hotspot's password | **Paired phones**: up to four paired phones |
+
+### IBUS
+
+These come from the car, and show `--` when it does not send them.
+
+| Page | What it shows |
+| --- | --- |
+| Car | Speed, outside temperature, handbrake, and lights: **Off**, **Parking**, **Low** or **High** |
+| Engine | RPM, coolant temperature, average consumption (**Avg**) and range. The last two show `--` when the car is set to miles or mpg |
+| Warnings | Oil pressure and oil level: **OK** or **Low**. Engine and gearbox: **OK** or **Fault** |
+| Request | Battery voltage and oil temperature, which the car gives only when asked: press a row to read it, and again to refresh it |
+
+- With the ignition off, speed, RPM and the warnings show `--`.
+- **Oil press Low** is normal with the ignition on and the engine stopped.
+- Older cars do not send the oil level and engine warnings. Trust the car's own
+  warning lamps and messages first: these rows have not been checked on every
+  model.
+- The oil temperature is only in the E38, E39, E52 and E53, with an oil sensor.
+  The E46 and the Z4 show `--`.
 
 ## Connect a phone for the first time
 
@@ -273,9 +294,9 @@ to see it.
   phone's state.
 - The phone's screen takes over as soon as a phone connects. The phone's own
   exit shows the tiles, and **AA - CarPlay** returns to the phone.
-- Settings, Audio, Video, GNSS and System are only in the board's menu. With a
-  real CD changer, change them from your phone or in the settings file (see
-  below).
+- Settings, Audio, Video, GNSS, System and IBUS are only in the board's menu.
+  With a real CD changer, change the settings from your phone or in the settings
+  file (see below).
 - The CD changer's input is taken by the real changer, so NavBridge's sound
   needs another input on the radio, such as AUX.
 

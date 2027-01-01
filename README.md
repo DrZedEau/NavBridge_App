@@ -697,6 +697,9 @@ choices:
 | PHONES | `PAIRING` (seconds left, `On` opens pairing, `Off` closes it), `PHONE1` to `PHONE4` (paired phones, `Disconnect`, or `Forget` to unpair) |
 | WIRELESS | `WIRELESS` (`wireless_android_auto`), `PASSWORD` (the hotspot's) |
 
+The **IBUS** pages are the board's own: it fills them from the car's I-Bus and asks
+the core for nothing.
+
 Choosing NavBridge in the menu (`EVT MENU_OPEN`) switches the screen to the
 Pi's picture, and the core brings the phone's projection back to the front.
 `FORMAT` applies at once, to the running UI and the phone's session.

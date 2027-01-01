@@ -6,7 +6,7 @@ to the board, and so that the two always match.
 
 It is a program of its own, under the GPL-2.0-only license, built from the
 `firmware` folder of [NavBridge_CM4](https://github.com/DrZedEau/NavBridge_CM4)
-at commit `9323d18`, the version it says itself. That repository has its source,
+at commit `d20d107`, the version it says itself. That repository has its source,
 its license and the same file, in `firmware/bin`.
 
 To take another version, copy that repository's

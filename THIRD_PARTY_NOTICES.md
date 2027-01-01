@@ -5,7 +5,7 @@
 `firmware/navbridge-cm4-mcu.bin` is a separate program for the board's own
 microcontroller, which NavBridge comes with and can write to the board. It is
 under GPL-2.0-only (`firmware/LICENSE`). Its source is in the `firmware` folder
-of NavBridge_CM4 at commit 9323d18c4f7225135e9a830f5af62c14303ea47d.
+of NavBridge_CM4 at commit d20d1073b91daf1c65c660aae801fd121b6ed930.
 
 https://github.com/DrZedEau/NavBridge_CM4
 
