@@ -25,6 +25,8 @@ connected. Leaving reverse restores the latest projection frame automatically.
 
 Browse the [NavBridge documentation](https://drzedeau.github.io/NavBridge_Docs/) online.
 
+To put NavBridge on a Raspberry Pi, see [Install](#install).
+
 For help with the CD changer menu, settings and updates from your phone, wireless
 mode, phone pairing and the car's buttons, see [Using NavBridge in the car](docs/usage.md).
 
@@ -88,16 +90,52 @@ itself out in it, and the phone's session starts again with its margins.
   session; a second signal exits at once. A phone left in accessory mode by an
   earlier run is reset at startup, so its first session starts cleanly.
 
-## Build and run
+## Install
 
-Use native 64-bit Raspberry Pi OS Lite (Bookworm or Trixie):
+There are two ways to install NavBridge on 64-bit Raspberry Pi OS Lite:
+
+1. **[Install the latest release](#install-the-latest-release-recommended)**
+   (recommended). It is ready to run, with nothing to compile.
+2. **[Build it from source](#build-from-source-for-development)**. This is for
+   developing NavBridge, and not recommended for everyday use.
+
+Wireless mode is on as shipped, so once NavBridge runs, the Pi's Wi-Fi is its
+own hotspot and no longer on your home network. The
+[installation guide](docs/installation-lite.md) says how to reach the Pi then,
+or how to keep the home Wi-Fi, and covers updates and the services.
+
+### Install the latest release (recommended)
+
+On Raspberry Pi OS Lite Trixie, with the Pi online, as your normal user:
 
 ```bash
-cd ~/NavBridge_App
+cd ~
+curl -fsSL https://api.github.com/repos/DrZedEau/NavBridge_App/releases |
+  grep -o 'https://[^"]*/navbridge-trixie-arm64.tar.gz' | head -n 1 |
+  xargs curl -fLO
+tar -xzf navbridge-trixie-arm64.tar.gz
+cd navbridge
+./scripts/install_systemd.sh
+```
+
+Then restart the Pi with `sudo reboot`, and NavBridge starts. The archive is
+also on the [releases page](https://github.com/DrZedEau/NavBridge_App/releases).
+
+### Build from source (for development)
+
+On Raspberry Pi OS Lite, Bookworm or Trixie:
+
+```bash
+cd ~
+git clone https://github.com/DrZedEau/NavBridge_App.git
+cd NavBridge_App
 ./scripts/install_build_deps.sh
 ./scripts/build_kms.sh
 ./scripts/run_kms.sh
 ```
+
+`run_kms.sh` runs the build without installing it, and
+`./scripts/install_systemd.sh` installs it as a service.
 
 Build as your normal user. On Raspberry Pi OS the build enables
 `navbridge-core/rpi-ffmpeg` and `navbridge-ui/direct-kms`; Raspberry Pi FFmpeg
@@ -148,7 +186,8 @@ display manager unless given `--force`, for a dedicated kiosk PC.
 | `reset_config.sh` | Load this version's default configuration files into an installed NavBridge, keeping the ones replaced. `--dry-run` shows what would change. |
 | `install_runtime_deps.sh` | Runtime packages, GPSD and udev rules only; on a Pi, also the clock from GNSS (chrony). |
 
-See [installation guide](docs/installation-lite.md) for releases and systemd.
+See the [installation guide](docs/installation-lite.md) for systemd and for
+publishing a release.
 
 ## Configuration
 

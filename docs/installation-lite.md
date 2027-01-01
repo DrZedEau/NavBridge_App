@@ -1,6 +1,66 @@
 # NavBridge on Raspberry Pi OS Lite
 
-Use 64-bit Raspberry Pi OS Lite on a Raspberry Pi 4 or 5, or a Compute Module 4 or 5, with a working KMS display.
+Use 64-bit Raspberry Pi OS Lite on a Raspberry Pi 4 or 5, or a Compute Module 4 or 5, with a working KMS display. On the NavBridge CM4 board, [set up the Pi](https://github.com/DrZedEau/NavBridge_CM4/blob/dev/documentation/setup.md) first.
+
+There are two ways to install NavBridge:
+
+1. **[Install the latest release](#install-the-latest-release-recommended)** (recommended). It is ready to run, with nothing to compile.
+2. **[Build it from source](#build-from-source-for-development)**. This is for developing NavBridge, and not recommended for everyday use: it adds a compiler and Rust to the Pi, takes much longer, and the source can hold changes that are not in a release yet.
+
+Either way, the Pi must be online. Work as your normal user, not as `root`; the scripts ask for your password when they need `sudo`.
+
+> [!NOTE]
+> Wireless mode is on as shipped: once NavBridge runs, the Pi's Wi-Fi is its own hotspot, `NavBridge-XXXX`, and no longer on your home network. To reach the Pi over SSH then, join the hotspot with the password that the CD changer menu shows (**Wireless**, **Password**), and use 10.42.0.1. To keep the home Wi-Fi instead, set `wireless_android_auto = false` in `config/settings.toml`, in the folder you install from, before the first install.
+
+## Install the latest release (recommended)
+
+The releases are for Raspberry Pi OS Lite **Trixie**, 64-bit. Download the newest one and install it:
+
+```bash
+cd ~
+curl -fsSL https://api.github.com/repos/DrZedEau/NavBridge_App/releases |
+  grep -o 'https://[^"]*/navbridge-trixie-arm64.tar.gz' | head -n 1 |
+  xargs curl -fLO
+tar -xzf navbridge-trixie-arm64.tar.gz
+cd navbridge
+./scripts/install_systemd.sh
+```
+
+Then restart the Pi, and NavBridge starts:
+
+```bash
+sudo reboot
+```
+
+The `curl` lines find the newest archive on [NavBridge's releases page](https://github.com/DrZedEau/NavBridge_App/releases). You can also download it there on a computer, copy it to the Pi with `scp navbridge-trixie-arm64.tar.gz user@pi:`, and go on from `tar`.
+
+To update later, use the [Update section of the settings page on your phone](usage.md#updates), or run the same commands again. Your settings are kept.
+
+## Build from source (for development)
+
+This needs `git`: if the Pi does not have it, run `sudo apt-get install git`.
+
+```bash
+cd ~
+git clone https://github.com/DrZedEau/NavBridge_App.git
+cd NavBridge_App
+./scripts/install_build_deps.sh
+./scripts/build_kms.sh
+./scripts/run_kms.sh
+```
+
+`run_kms.sh` runs the build on the display without installing it; stop it with Ctrl+C. To install it as a service, and restart the Pi:
+
+```bash
+./scripts/install_systemd.sh
+sudo reboot
+```
+
+Build as your normal user, without sudo. The dependency installer requests sudo but installs Rust for the invoking account. Missing `Cargo.lock` is generated on the first build; retain it with the source. Subsequent builds use `--locked`. The manual runner escalates for direct KMS/input access, refuses to compete with another NavBridge process, and stops both children when either exits.
+
+To update, run `git pull`, then `build_kms.sh` and `install_systemd.sh` again. An update from the phone's page replaces your build with a release.
+
+## Scripts
 
 | Script | Purpose |
 | --- | --- |
@@ -11,67 +71,9 @@ Use 64-bit Raspberry Pi OS Lite on a Raspberry Pi 4 or 5, or a Compute Module 4 
 | `reset_config.sh` | Load this version's default configuration files into an installed NavBridge, keeping the ones replaced. |
 | `install_runtime_deps.sh` | Runtime libraries, GPSD and udev rules only; no compiler or Rust. On a Pi, also chrony, which sets the clock from the GNSS receiver. |
 
-## Build and run from source
+## What the installer does
 
-```bash
-cd ~/NavBridge_App
-./scripts/install_build_deps.sh
-./scripts/build_kms.sh
-./scripts/run_kms.sh
-```
-
-Build as your normal user, without sudo. The dependency installer requests sudo but installs Rust for the invoking account. Missing `Cargo.lock` is generated on the first build; retain it with the source. Subsequent builds use `--locked`. The manual runner escalates for direct KMS/input access, refuses to compete with another NavBridge process, and stops both children when either exits.
-
-## Publish a release
-
-The build produces `dist/navbridge-<bookworm-or-trixie>-arm64.tar.gz` and an unpacked `dist/navbridge/` containing:
-
-```text
-bin/navbridge-core
-bin/navbridge-ui
-bin/navbridge-helper
-bin/navbridge-splash
-firmware/navbridge-cm4-mcu.bin
-firmware/README.md
-firmware/LICENSE
-config/*.toml
-packaging/*.service
-packaging/70-navbridge-android.rules
-packaging/71-navbridge-ibus.rules
-packaging/50-navbridge-wifi.rules
-packaging/51-navbridge-power.rules
-packaging/52-navbridge-update.rules
-packaging/60-navbridge-splash.rules
-packaging/bluealsa-navbridge.conf
-packaging/chrony-navbridge-gnss.conf
-packaging/splash.png
-scripts/install_systemd.sh
-scripts/install_runtime_deps.sh
-scripts/reset_config.sh
-release.info
-README.md
-THIRD_PARTY_NOTICES.md
-LICENSE
-LICENSE-LGPL-3.0
-```
-
-Publish the complete archive. It contains the binaries, config and installation assets; users do not need source code, Cargo, Rust or development headers. Separate builds are required for Bookworm and Trixie because their FFmpeg/glibc versions differ. The installer checks the release's OS label, ARM64 ELF headers and available dynamic libraries. Existing unpacked bundles are moved aside on repeat builds, and the three newest of them are kept.
-
-NavBridge's update page offers each release from then on, betas too, so:
-
-- Keep the archive's name: the page looks for `navbridge-<codename>-arm64.tar.gz` for its own system, and passes over releases without it. An archive sent from the phone may have any name.
-- Commit and push before you build. The build notes its commit, and GitHub's comparison of that commit with the release's tag says whether the release is newer. Tagging after the build is fine. For a copy of the source without its git history, set `NAVBRIDGE_VERSION` and `NAVBRIDGE_COMMIT` for `build_kms.sh`.
-- For new board firmware, replace `firmware/navbridge-cm4-mcu.bin` first (see `firmware/README.md`).
-
-## Install a published release
-
-```bash
-tar -xzf navbridge-trixie-arm64.tar.gz
-cd navbridge
-./scripts/install_systemd.sh
-```
-
-The installer enables the services for the next boot and does not start them, so an SSH session stays up: reboot when ready (`sudo reboot`). A NavBridge already running keeps its old binaries until then; `--start` stops and starts the services at once instead. Wireless mode is on as shipped, so once the core starts the Pi's Wi-Fi becomes the NavBridge-XXXX hotspot, and the home Wi-Fi is gone: join the hotspot and reach the Pi at 10.42.0.1, or set `wireless_android_auto = false` in `config/settings.toml` before the first install to keep the home Wi-Fi. The installer takes binaries from `bin/` in a release, or `target/release/` in a checkout. Override with `--binary-dir /path/to/binaries` when needed. It never builds or downloads the application binaries. It installs runtime apt packages from the OS repositories; shared system libraries remain in the OS library directories.
+Both ways install with `install_systemd.sh`. It enables the services for the next boot and does not start them, so an SSH session stays up: reboot when ready. A NavBridge already running keeps its old binaries until then; `--start` stops and starts the services at once instead. The installer takes binaries from `bin/` in a release, or `target/release/` in a checkout. Override with `--binary-dir /path/to/binaries` when needed. It never builds or downloads the application binaries. It installs runtime apt packages from the OS repositories; shared system libraries remain in the OS library directories.
 
 Installed layout:
 
@@ -140,6 +142,47 @@ sudo systemctl enable --now getty@tty1
 ```
 
 Package installation requires internet access. A full clean-OS install and reboot test remains necessary before publishing a release.
+
+## Publish a release
+
+The build produces `dist/navbridge-<bookworm-or-trixie>-arm64.tar.gz` and an unpacked `dist/navbridge/` containing:
+
+```text
+bin/navbridge-core
+bin/navbridge-ui
+bin/navbridge-helper
+bin/navbridge-splash
+firmware/navbridge-cm4-mcu.bin
+firmware/README.md
+firmware/LICENSE
+config/*.toml
+packaging/*.service
+packaging/70-navbridge-android.rules
+packaging/71-navbridge-ibus.rules
+packaging/50-navbridge-wifi.rules
+packaging/51-navbridge-power.rules
+packaging/52-navbridge-update.rules
+packaging/60-navbridge-splash.rules
+packaging/bluealsa-navbridge.conf
+packaging/chrony-navbridge-gnss.conf
+packaging/splash.png
+scripts/install_systemd.sh
+scripts/install_runtime_deps.sh
+scripts/reset_config.sh
+release.info
+README.md
+THIRD_PARTY_NOTICES.md
+LICENSE
+LICENSE-LGPL-3.0
+```
+
+Publish the complete archive. It contains the binaries, config and installation assets; users do not need source code, Cargo, Rust or development headers. Separate builds are required for Bookworm and Trixie because their FFmpeg/glibc versions differ. The installer checks the release's OS label, ARM64 ELF headers and available dynamic libraries. Existing unpacked bundles are moved aside on repeat builds, and the three newest of them are kept.
+
+NavBridge's update page offers each release from then on, betas too, so:
+
+- Keep the archive's name: the page looks for `navbridge-<codename>-arm64.tar.gz` for its own system, and passes over releases without it. An archive sent from the phone may have any name.
+- Commit and push before you build. The build notes its commit, and GitHub's comparison of that commit with the release's tag says whether the release is newer. Tagging after the build is fine. For a copy of the source without its git history, set `NAVBRIDGE_VERSION` and `NAVBRIDGE_COMMIT` for `build_kms.sh`.
+- For new board firmware, replace `firmware/navbridge-cm4-mcu.bin` first (see `firmware/README.md`).
 
 ## Android Auto
 
