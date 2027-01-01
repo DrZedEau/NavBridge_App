@@ -72,7 +72,11 @@ impl UiState {
 
     pub(crate) fn disconnect_projection(&mut self) {
         self.core_connected = false;
-        self.snapshot = AppSnapshot::default();
+        // The splash keeps its colours until the core is back.
+        self.snapshot = AppSnapshot {
+            theme: self.snapshot.theme,
+            ..AppSnapshot::default()
+        };
         self.clear_projection();
         self.menu = Menu::default();
         self.camera_sequence.set(None);

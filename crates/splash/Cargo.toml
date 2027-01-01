@@ -8,5 +8,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+navbridge-common = { path = "../common" }
 libc = "0.2"
 png = "0.18"

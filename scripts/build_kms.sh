@@ -43,7 +43,7 @@ trap 'rm -rf -- "$STAGE"' EXIT
 mkdir -p "$STAGE"/{bin,config,firmware,packaging,scripts}
 install -m 0755 target/release/navbridge-{core,ui,helper,splash} "$STAGE/bin/"
 install -m 0644 config/*.toml "$STAGE/config/"
-install -m 0644 packaging/*.service packaging/*.rules packaging/*.conf packaging/splash.png "$STAGE/packaging/"
+install -m 0644 packaging/*.service packaging/*.rules packaging/*.conf packaging/splash*.png "$STAGE/packaging/"
 install -m 0644 firmware/navbridge-cm4-mcu.bin firmware/README.md firmware/LICENSE "$STAGE/firmware/"
 install -m 0755 scripts/install_systemd.sh scripts/install_runtime_deps.sh scripts/reset_config.sh "$STAGE/scripts/"
 install -m 0644 docs/installation-lite.md "$STAGE/README.md"

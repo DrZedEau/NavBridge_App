@@ -50,7 +50,7 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let (ui_config_path, keyboard_path) = parse_args()?;
+    let (ui_config_path, keyboard_path, settings_path) = parse_args()?;
     let ui_config = UiConfig::load(&ui_config_path)?;
     let keyboard_config = KeyboardConfig::load(&keyboard_path)?;
     let keymap = Rc::new(KeyMap::new(&keyboard_config)?);
@@ -81,12 +81,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let frame_path = video_frame_path(&ui_config.socket_path);
     let camera_path = camera_frame_path(&ui_config.socket_path);
-    let state = Rc::new(RefCell::new(UiState {
+    let mut state = UiState {
         frame_size,
         frame_path: frame_path.clone(),
         camera_path: camera_path.clone(),
         ..UiState::default()
-    }));
+    };
+    // The boot splash's colours, until the core says them.
+    if let Some(path) = &settings_path {
+        state.snapshot.theme = navbridge_common::Theme::saved(path);
+    }
+    let state = Rc::new(RefCell::new(state));
     render_state(&ui, &state.borrow());
 
     let weak = ui.as_weak();
@@ -307,22 +312,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn parse_args() -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {
+/// The paths of frontend.toml, keyboard.toml and, if given, settings.toml.
+fn parse_args() -> Result<(PathBuf, PathBuf, Option<PathBuf>), Box<dyn std::error::Error>> {
     let mut ui = PathBuf::from("config/frontend.toml");
     let mut keyboard = PathBuf::from("config/keyboard.toml");
+    let mut settings = None;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--config" => ui = PathBuf::from(args.next().ok_or("--config needs a path")?),
             "--keyboard" => keyboard = PathBuf::from(args.next().ok_or("--keyboard needs a path")?),
+            "--settings" => settings = Some(args.next().ok_or("--settings needs a path")?.into()),
             "-h" | "--help" => {
                 println!(
-                    "NavBridge UI\n\nUsage: navbridge-ui [--config PATH] [--keyboard PATH]\n\nUI: 400x240, or 320x240 by settings.toml's aspect_ratio; media session: 800x480; DPI from settings.toml's ui_size"
+                    "NavBridge UI\n\nUsage: navbridge-ui [--config PATH] [--keyboard PATH] [--settings PATH]\n\n--settings: settings.toml, for its theme until the core runs\n\nUI: 400x240, or 320x240 by settings.toml's aspect_ratio; media session: 800x480; DPI from settings.toml's ui_size"
                 );
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument: {other}").into()),
         }
     }
-    Ok((ui, keyboard))
+    Ok((ui, keyboard, settings))
 }

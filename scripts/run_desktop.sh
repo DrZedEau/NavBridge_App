@@ -53,7 +53,7 @@ if [[ -n $SHAPE ]]; then
 fi
 export SLINT_BACKEND=${SLINT_BACKEND:-winit-software}
 "$ROOT/target/release/navbridge-core" --config "$RUN_DIR/core.toml" --settings "$SETTINGS" & CORE_PID=$!
-"$ROOT/target/release/navbridge-ui" --config "$RUN_DIR/frontend.toml" --keyboard "$ROOT/config/keyboard.toml" & UI_PID=$!
+"$ROOT/target/release/navbridge-ui" --config "$RUN_DIR/frontend.toml" --keyboard "$ROOT/config/keyboard.toml" --settings "$SETTINGS" & UI_PID=$!
 set +e
 wait -n "$CORE_PID" "$UI_PID"
 STATUS=$?

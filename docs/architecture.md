@@ -81,10 +81,11 @@ temporary directory in tmpfs instead.
 - The core loads operational preferences from settings.toml at startup. The IPC
   carries no settings: only the CD changer menu (see the I-Bus below), or the
   display's in its place, changes them while the core runs, and writes the
-  file again. The snapshot carries only what the UI draws: the projection's
-  state, the car's readings, the reverse view, the camera's state, the PDC's
-  car and colours, and for the display's menu the paired phones, pairing,
-  wireless mode and the hotspot's password.
+  file again. The boot splash and the display read its theme themselves, for
+  the splash's picture before the core runs. The snapshot carries only what the
+  UI draws: the projection's state, the car's readings, the reverse view, the
+  camera's state, the PDC's car and colours, and for the display's menu the
+  paired phones, pairing, wireless mode and the hotspot's password.
 
 The core's main loop sleeps in `poll()` on the listening socket, its clients and
 two internal sockets that signal projection events and stop requests, so a

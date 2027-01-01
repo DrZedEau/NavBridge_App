@@ -3,8 +3,9 @@ use std::mem::{offset_of, size_of};
 use std::path::Path;
 
 use super::framebuffer::*;
-use super::options;
 use super::picture::Picture;
+use super::{options, themed};
+use navbridge_common::Theme;
 
 fn encode(
     width: u32,
@@ -73,16 +74,32 @@ fn xrgb8888() -> Layout {
 }
 
 #[test]
-fn the_bundled_splash_is_the_panels_size() {
-    let picture = Picture::decode(include_bytes!("../../../packaging/splash.png")).unwrap();
-    assert_eq!((picture.width, picture.height), (400, 240));
-    assert_eq!(picture.rgb.len(), 400 * 240 * 3);
-    // Drawn on black, like the UI.
-    assert!(
-        picture.rgb[..3].iter().all(|&c| c < 16),
-        "{:?}",
-        &picture.rgb[..3]
-    );
+fn every_themes_bundled_splash_is_the_panels_size() {
+    let amber = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/splash.png");
+    let images = Theme::ALL.map(|theme| themed(&amber, theme));
+    let names = images.each_ref().map(|image| image.file_name().unwrap());
+    assert_eq!(names, ["splash.png", "splash-blue.png", "splash-red.png"]);
+    for image in images {
+        let picture = Picture::decode(&fs::read(&image).unwrap()).unwrap();
+        assert_eq!((picture.width, picture.height), (400, 240), "{image:?}");
+        assert_eq!(picture.rgb.len(), 400 * 240 * 3);
+        // Drawn on black, like the UI.
+        assert!(picture.rgb[..3].iter().all(|&c| c < 16), "{image:?}");
+    }
+}
+
+#[test]
+fn an_image_of_the_owners_shows_with_every_theme() {
+    let dir = std::env::temp_dir().join(format!("navbridge-splash-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let image = dir.join("splash.png");
+    for theme in Theme::ALL {
+        assert_eq!(themed(&image, theme), image, "{theme:?}");
+    }
+    fs::write(dir.join("splash-blue.png"), "").unwrap();
+    assert_eq!(themed(&image, Theme::Blue), dir.join("splash-blue.png"));
+    assert_eq!(themed(&image, Theme::Red), image);
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -263,6 +280,7 @@ fn options_name_the_image_and_the_framebuffer() {
     let args = |list: &[&str]| options(list.iter().map(|s| s.to_string()));
     let parsed = args(&["--framebuffer", "/dev/fb1", "--keep-console", "logo.png"]).unwrap();
     assert_eq!(parsed.framebuffer, Path::new("/dev/fb1"));
+    assert_eq!(parsed.settings, None);
     assert!(parsed.keep_console && !parsed.check);
     assert_eq!(parsed.image, Path::new("logo.png"));
 
@@ -270,7 +288,12 @@ fn options_name_the_image_and_the_framebuffer() {
     assert_eq!(parsed.framebuffer, Path::new("/dev/fb0"));
     assert!(parsed.check);
 
+    let parsed = args(&["--settings", "settings.toml", "logo.png"]).unwrap();
+    assert_eq!(parsed.settings.as_deref(), Some(Path::new("settings.toml")));
+    assert_eq!(parsed.image, Path::new("logo.png"));
+
     assert!(args(&[]).is_err());
+    assert!(args(&["--settings"]).is_err());
     assert!(args(&["--fast", "logo.png"]).is_err());
     assert!(args(&["a.png", "b.png"]).is_err());
     assert_eq!(args(&["--help"]).err(), Some(String::new()));

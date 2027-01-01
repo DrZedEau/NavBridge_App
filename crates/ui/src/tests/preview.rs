@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use crate::{menu::Menu, render::render_state, state::UiState, AppWindow};
 use navbridge_common::{
-    AspectRatio, Changer, PdcDistances, ProjectionPhase, ReverseView, WebPage, UI_HEIGHT, UI_WIDTH,
+    AspectRatio, Changer, PdcDistances, ProjectionPhase, ReverseView, Theme, WebPage, UI_HEIGHT,
+    UI_WIDTH,
 };
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
@@ -43,6 +44,12 @@ fn preview() {
     state.snapshot.vehicle.changer = Some(Changer::Real);
     render_state(&ui, &state);
     capture(&ui, &window, "connections", (UI_WIDTH, UI_HEIGHT));
+    for (theme, name) in [(Theme::Blue, "splash-blue"), (Theme::Red, "splash-red")] {
+        state.snapshot.theme = theme;
+        render_state(&ui, &state);
+        capture(&ui, &window, name, (UI_WIDTH, UI_HEIGHT));
+    }
+    state.snapshot.theme = Theme::Amber;
     state.snapshot.projection.phase = ProjectionPhase::Error;
     state.snapshot.projection.status =
         "The phone refused the connection: turn its Bluetooth off and on, then wait a little"

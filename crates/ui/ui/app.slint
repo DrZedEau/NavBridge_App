@@ -1,9 +1,9 @@
-export enum Theme { amber, blue, green }
+export enum Theme { amber, blue, red }
 
 export global Palette {
     in property <Theme> theme;
-    out property <color> text: theme == Theme.blue ? #9cd2ff : theme == Theme.green ? #a8f5bf : #ffc65c;
-    out property <color> selected-surface: theme == Theme.blue ? #061a30 : theme == Theme.green ? #062a12 : #2a1804;
+    out property <color> text: theme == Theme.blue ? #9cd2ff : theme == Theme.red ? #ff6257 : #ffc65c;
+    out property <color> selected-surface: theme == Theme.blue ? #061a30 : theme == Theme.red ? #2e0806 : #2a1804;
 }
 
 // A shape of the PDC's page, as SVG path commands in the page's pixels: a
@@ -99,7 +99,9 @@ export component AppWindow inherits Window {
         x: 0px; y: 0px; width: root.page-width; height: 240px;
         Image {
             x: 0px; y: 0px; width: root.page-width; height: 240px;
-            source: @image-url("../../../packaging/splash.png");
+            source: Palette.theme == Theme.blue ? @image-url("../../../packaging/splash-blue.png")
+                : Palette.theme == Theme.red ? @image-url("../../../packaging/splash-red.png")
+                : @image-url("../../../packaging/splash.png");
             image-fit: fill;
         }
         status := Text {

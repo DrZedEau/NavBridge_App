@@ -8,7 +8,7 @@
 # --- Display and video -------------------------------------------------------
 
 # Interface colour
-#   "amber" | "green" | "blue"
+#   "amber" | "blue" | "red"
 theme = "amber"
 
 # Screen layout. Leave commented for 16:9.

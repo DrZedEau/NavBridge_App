@@ -12,7 +12,7 @@ User=@USER@
 Group=@GROUP@
 SupplementaryGroups=video render input
 WorkingDirectory=/opt/navbridge
-ExecStart=/opt/navbridge/bin/navbridge-ui --config /opt/navbridge/config/frontend.toml --keyboard /opt/navbridge/config/keyboard.toml
+ExecStart=/opt/navbridge/bin/navbridge-ui --config /opt/navbridge/config/frontend.toml --keyboard /opt/navbridge/config/keyboard.toml --settings /var/lib/navbridge/settings.toml
 Restart=on-failure
 RestartSec=2
 Environment=RUST_LOG=info

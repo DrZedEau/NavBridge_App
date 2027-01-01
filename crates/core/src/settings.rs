@@ -341,6 +341,13 @@ mod tests {
         fs::write(&path, "video_codec = \"h265\"\n").unwrap();
         let saved = Settings::new(&path).saved();
         assert_eq!(saved.video_codec, Some(CodecChoice::H265));
+        // The green theme, which red replaced, still reads, as red.
+        fs::write(&path, "theme = \"green\"\n").unwrap();
+        let settings = Settings::new(&path);
+        assert_eq!(settings.saved().theme, Theme::Red);
+        settings.update(|saved| saved.auto_switch = true);
+        let file = fs::read_to_string(&path).unwrap();
+        assert!(file.contains("theme = \"red\""), "{file}");
         // A body type, for a car the list has no model of.
         fs::write(&path, "car_model = \"suv\"\n").unwrap();
         assert_eq!(Settings::new(&path).saved().car_model, CarModel::Suv);

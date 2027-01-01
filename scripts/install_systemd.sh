@@ -12,6 +12,9 @@ FORCE=0
 UPDATE=0
 SPLASH=1
 SPLASH_IMAGE="$ROOT/packaging/splash.png"
+# The themes with an image of their own beside it, such as splash-blue.png.
+# An image of the owner's has none, and shows with every theme.
+SPLASH_THEMES=(blue red)
 BIN_DIR="$ROOT/bin"
 [[ -d $BIN_DIR ]] || BIN_DIR="$ROOT/target/release"
 ARGS=("$@")
@@ -26,7 +29,7 @@ while (( $# )); do
     # a machine with a desktop, no splash, or another picture for it.
     --update) UPDATE=1; START=1; FORCE=1; shift ;;
     --no-splash) SPLASH=0; shift ;;
-    --splash-image) [[ $# -ge 2 ]] || { echo 'Missing image file' >&2; exit 2; }; SPLASH_IMAGE=$(realpath -m -- "$2"); shift 2 ;;
+    --splash-image) [[ $# -ge 2 ]] || { echo 'Missing image file' >&2; exit 2; }; SPLASH_IMAGE=$(realpath -m -- "$2"); SPLASH_THEMES=(); shift 2 ;;
     --binary-dir) [[ $# -ge 2 ]] || { echo 'Missing binary directory' >&2; exit 2; }; BIN_DIR=$(realpath -m -- "$2"); shift 2 ;;
     --help|-h)
       echo "Usage: $0 [--binary-dir DIR] [--splash-image FILE.png | --no-splash] [--start] [--update] [--dry-run] [--force]"
@@ -36,8 +39,9 @@ while (( $# )); do
       echo "  the hotspot, and an SSH session over the home Wi-Fi drops."
       echo "--update: as --start, for a NavBridge already installed: keeps its splash, and downloads"
       echo "  only the packages that are missing."
-      echo "--splash-image: show FILE.png while the Pi boots (default: packaging/splash.png, 400x240),"
-      echo "  stretched to the panel's size if it differs."
+      echo "--splash-image: show FILE.png while the Pi boots, whatever the theme (default:"
+      echo "  packaging/splash.png, 400x240, or the theme's own beside it), stretched to the"
+      echo "  panel's size if it differs."
       echo "--no-splash: install without the boot splash, and remove an installed one."
       echo "--force: install on a machine whose desktop (display manager) uses tty1."
       exit 0 ;;
@@ -47,7 +51,14 @@ done
 
 if (( UPDATE )); then
   [[ -x /opt/navbridge/bin/navbridge-core ]] || { echo "No NavBridge to update: install it first." >&2; exit 1; }
-  if [[ -f /opt/navbridge/splash.png ]]; then SPLASH_IMAGE=/opt/navbridge/splash.png; else SPLASH=0; fi
+  if [[ ! -f /opt/navbridge/splash.png ]]; then
+    SPLASH=0
+  elif [[ ! -f /opt/navbridge/splash-blue.png ]] && ! cmp -s "$SPLASH_IMAGE" /opt/navbridge/splash.png; then
+    # The owner's. NavBridge's has the themes' beside it, or is the one that
+    # every version before them had.
+    SPLASH_IMAGE=/opt/navbridge/splash.png
+    SPLASH_THEMES=()
+  fi
 fi
 
 INSTALL_USER=$(id -un)
@@ -90,7 +101,10 @@ if (( SPLASH )); then APPS+=(navbridge-splash); fi
 # The boot splash: the image on the panel from the moment the display driver
 # starts until the UI takes the display.
 SPLASH_FILES=(/etc/udev/rules.d/60-navbridge-splash.rules /etc/systemd/system/navbridge-splash.service
-  /opt/navbridge/bin/navbridge-splash /opt/navbridge/splash.png)
+  /opt/navbridge/bin/navbridge-splash /opt/navbridge/splash.png
+  /opt/navbridge/splash-blue.png /opt/navbridge/splash-red.png)
+SPLASH_IMAGES=("$SPLASH_IMAGE")
+for theme in "${SPLASH_THEMES[@]}"; do SPLASH_IMAGES+=("${SPLASH_IMAGE%.png}-$theme.png"); done
 if (( DRY_RUN )); then
   echo "User: $INSTALL_USER; group: $INSTALL_GROUP; home: $INSTALL_HOME"
   echo "Source: $ROOT; binaries: /opt/navbridge/bin; configuration: /opt/navbridge/config"
@@ -103,6 +117,7 @@ if (( DRY_RUN )); then
   echo "Will install ${CALL_PACKAGES[*]} and run bluez-alsa as the hands-free device for calls only (no A2DP); bluealsa-aplay off."
   if (( SPLASH )); then
     echo "Will show $SPLASH_IMAGE on the panel while the Pi boots: navbridge-splash.service, started by udev when /dev/fb0 appears."
+    if (( ${#SPLASH_THEMES[@]} )); then echo "With these themes, the image of their own beside it: ${SPLASH_THEMES[*]}."; fi
   else
     echo "Will not install the boot splash, and will remove ${SPLASH_FILES[*]} if there."
   fi
@@ -151,8 +166,10 @@ for app in "${APPS[@]}"; do
 done
 [[ -f $FIRMWARE ]] || { echo "Missing the board's firmware, $FIRMWARE" >&2; exit 1; }
 if (( SPLASH )); then
-  [[ -f $SPLASH_IMAGE ]] || { echo "Missing splash image $SPLASH_IMAGE" >&2; exit 1; }
-  "$BIN_DIR/navbridge-splash" --check "$SPLASH_IMAGE"
+  for image in "${SPLASH_IMAGES[@]}"; do
+    [[ -f $image ]] || { echo "Missing splash image $image" >&2; exit 1; }
+    "$BIN_DIR/navbridge-splash" --check "$image"
+  done
 fi
 if [[ -f $ROOT/release.info ]]; then
   expected=$(sed -n 's/^os_codename=//p' "$ROOT/release.info")
@@ -263,6 +280,10 @@ if (( SPLASH )); then
   mv -f /opt/navbridge/bin/navbridge-splash.new /opt/navbridge/bin/navbridge-splash
   install -m 0644 "$SPLASH_IMAGE" /opt/navbridge/splash.png.new
   mv -f /opt/navbridge/splash.png.new /opt/navbridge/splash.png
+  rm -f -- /opt/navbridge/splash-blue.png /opt/navbridge/splash-red.png
+  for theme in "${SPLASH_THEMES[@]}"; do
+    install -m 0644 "${SPLASH_IMAGE%.png}-$theme.png" "/opt/navbridge/splash-$theme.png"
+  done
   install -m 0644 "$ROOT/packaging/navbridge-splash.service" /etc/systemd/system/navbridge-splash.service
   install -m 0644 "$ROOT/packaging/60-navbridge-splash.rules" /etc/udev/rules.d/60-navbridge-splash.rules
   systemd-analyze verify /etc/systemd/system/navbridge-splash.service

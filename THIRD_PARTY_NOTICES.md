@@ -67,7 +67,8 @@ https://github.com/f-io/LIVI
 ## Boot splash
 
 The boot splash image, `packaging/splash.png`, was supplied by the project
-owner.
+owner. `splash-blue.png` and `splash-red.png` are that image in the other
+themes' colours.
 
 ## Accessory TLS identity
 

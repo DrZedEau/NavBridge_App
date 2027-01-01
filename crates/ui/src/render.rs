@@ -17,7 +17,7 @@ pub(crate) fn render_state(ui: &AppWindow, state: &UiState) {
         .set_theme(match state.snapshot.theme {
             navbridge_common::Theme::Amber => Theme::Amber,
             navbridge_common::Theme::Blue => Theme::Blue,
-            navbridge_common::Theme::Green => Theme::Green,
+            navbridge_common::Theme::Red => Theme::Red,
         });
     ui.set_idle_status(idle_text(state).into());
     ui.set_show_connections(state.show_connections());

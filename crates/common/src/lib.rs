@@ -624,26 +624,44 @@ pub struct PdcDistances {
     pub rear: [u8; 4],
 }
 
-/// The UI's colours: amber, blue or green on black.
+/// The UI's colours: amber, blue or red on black.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
     #[default]
     Amber,
     Blue,
-    Green,
+    /// In place of the green that versions up to v0.5.1 had: a settings.toml
+    /// with that one still loads.
+    #[serde(alias = "green")]
+    Red,
 }
 
 impl Theme {
     /// As settings.toml lists them.
-    pub const ALL: [Theme; 3] = [Theme::Amber, Theme::Blue, Theme::Green];
+    pub const ALL: [Theme; 3] = [Theme::Amber, Theme::Blue, Theme::Red];
 
     pub fn name(self) -> &'static str {
         match self {
             Theme::Amber => "Amber",
             Theme::Blue => "Blue",
-            Theme::Green => "Green",
+            Theme::Red => "Red",
         }
+    }
+
+    /// The one settings.toml has, for what draws before the core says it: the
+    /// default if the file cannot be read.
+    pub fn saved(settings: &Path) -> Self {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Saved {
+            theme: Theme,
+        }
+        std::fs::read_to_string(settings)
+            .ok()
+            .and_then(|raw| toml::from_str::<Saved>(&raw).ok())
+            .unwrap_or_default()
+            .theme
     }
 }
 
@@ -980,13 +998,34 @@ mod tests {
 
     #[test]
     fn settings_lists_each_theme_and_reverse_view_once() {
-        assert_eq!(Theme::ALL.map(Theme::name), ["Amber", "Blue", "Green"]);
+        assert_eq!(Theme::ALL.map(Theme::name), ["Amber", "Blue", "Red"]);
         assert_eq!(
             ReverseView::ALL.map(ReverseView::name),
             ["None", "Camera", "PDC"]
         );
         assert_eq!(Theme::ALL[0], Theme::default());
         assert_eq!(ReverseView::ALL[0], ReverseView::default());
+    }
+
+    #[test]
+    fn the_saved_theme_is_read_without_the_core() {
+        let path = std::env::temp_dir().join(format!("navbridge-theme-{}", std::process::id()));
+        assert_eq!(Theme::saved(&path), Theme::Amber, "no file");
+        for (file, theme) in [
+            ("wireless = true\ntheme = \"blue\"\n", Theme::Blue),
+            ("theme = \"red\"\n", Theme::Red),
+            ("theme = \"green\"\n", Theme::Red),
+            ("wireless = true\n", Theme::Amber),
+            ("theme = \"pink\"\n", Theme::Amber),
+            ("theme = \n", Theme::Amber),
+        ] {
+            std::fs::write(&path, file).unwrap();
+            assert_eq!(Theme::saved(&path), theme, "{file}");
+        }
+        std::fs::remove_file(path).unwrap();
+        // The file NavBridge comes with.
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/settings.toml");
+        assert_eq!(Theme::saved(&bundled), Theme::Amber);
     }
 
     #[test]

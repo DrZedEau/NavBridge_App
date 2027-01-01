@@ -87,6 +87,8 @@ Installed layout:
 /opt/navbridge/bin/navbridge-splash
 /opt/navbridge/firmware/navbridge-cm4-mcu.bin
 /opt/navbridge/splash.png
+/opt/navbridge/splash-blue.png
+/opt/navbridge/splash-red.png
 /opt/navbridge/config/core.toml
 /opt/navbridge/config/frontend.toml
 /opt/navbridge/config/keyboard.toml
@@ -115,9 +117,9 @@ The UI reserves tty1 and disables its login console. SSH and other terminals rem
 
 ## Boot splash
 
-The installer also shows `packaging/splash.png` (400x240) on the panel from the moment the display driver starts, a few seconds into the boot, until the UI draws over it. It installs `/opt/navbridge/bin/navbridge-splash` and `/opt/navbridge/splash.png`, `navbridge-splash.service`, and a udev rule (`60-navbridge-splash.rules`) that starts it as soon as `/dev/fb0` appears. The program reads the framebuffer's size and pixel format, stretches the image to fill the panel, and stops the kernel's text console from drawing over it. The image stays in the framebuffer, so it should also come back whenever the UI gives the display up, such as while the Pi shuts down.
+The installer also shows `packaging/splash.png` (400x240) on the panel from the moment the display driver starts, a few seconds into the boot, until the UI draws over it. With the blue or red theme, it is `splash-blue.png` or `splash-red.png`, from the next boot after the theme changes. It installs `/opt/navbridge/bin/navbridge-splash`, the images in `/opt/navbridge`, `navbridge-splash.service`, and a udev rule (`60-navbridge-splash.rules`) that starts it as soon as `/dev/fb0` appears. The program reads the framebuffer's size and pixel format, stretches the image to fill the panel, and stops the kernel's text console from drawing over it. The image stays in the framebuffer, so it should also come back whenever the UI gives the display up, such as while the Pi shuts down.
 
-Use another image with `./scripts/install_systemd.sh --splash-image my-splash.png`; make it the panel's size (320x240 for a 4:3 panel) so that it is not stretched. To see it without rebooting, over SSH: `sudo systemctl stop navbridge-ui`, `sudo systemctl start navbridge-splash`, then `sudo systemctl start navbridge-ui`. `./scripts/install_systemd.sh --no-splash` installs without it, and removes an installed one, so the text console draws on the panel again.
+Use another image with `./scripts/install_systemd.sh --splash-image my-splash.png`; make it the panel's size (320x240 for a 4:3 panel) so that it is not stretched. It then shows at boot with every theme, and updates keep it. To see it without rebooting, over SSH: `sudo systemctl stop navbridge-ui`, `sudo systemctl start navbridge-splash`, then `sudo systemctl start navbridge-ui`. `./scripts/install_systemd.sh --no-splash` installs without it, and removes an installed one, so the text console draws on the panel again.
 
 ## Preview, start at once, and manage services
 
@@ -169,6 +171,8 @@ packaging/60-navbridge-splash.rules
 packaging/bluealsa-navbridge.conf
 packaging/chrony-navbridge-gnss.conf
 packaging/splash.png
+packaging/splash-blue.png
+packaging/splash-red.png
 scripts/install_systemd.sh
 scripts/install_runtime_deps.sh
 scripts/reset_config.sh

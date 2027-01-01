@@ -214,8 +214,9 @@ existing preferences. A manually launched core accepts `--settings PATH` and
 otherwise reads the installed settings file. For example, set
 `reverse_view = "camera"` to display a camera in reverse, `"pdc"` for the
 parking sensors, or `"none"` to keep projection visible. `theme` is the
-interface's colour: `"amber"`, the default, `"green"` or `"blue"`. The phone's
-settings page has it as **Theme**, under **Video**; the CD changer menu does not.
+interface's colour, and the splash's: `"amber"`, the default, `"blue"` or
+`"red"`. The phone's settings page has it as **Theme**, under **Video**; the CD
+changer menu does not.
 
 From `config/core.toml`, whose comments explain every setting:
 

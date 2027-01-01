@@ -1,6 +1,6 @@
 use crate::render::idle_text;
 use crate::state::*;
-use navbridge_common::{NavigationKey, ProjectionPhase};
+use navbridge_common::{NavigationKey, ProjectionPhase, Theme};
 
 #[test]
 fn the_splash_says_what_the_phone_link_does() {
@@ -29,11 +29,14 @@ fn reconnect_requires_a_fresh_snapshot_before_showing_projection() {
         ..Default::default()
     };
     state.snapshot.projection.streaming = true;
+    state.snapshot.theme = Theme::Blue;
     state.video_sequence.set(Some(42));
     state.held_navigation = Some(NavigationKey::Up);
     assert!(state.show_projection());
     state.disconnect_projection();
     assert!(!state.show_projection());
+    // The splash's colours stay.
+    assert_eq!(state.snapshot.theme, Theme::Blue);
     assert!(state.held_navigation.is_none());
     assert_eq!(state.video_sequence.get(), None);
     state.core_connected = true;

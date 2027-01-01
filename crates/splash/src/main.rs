@@ -11,19 +11,23 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use framebuffer::{release_console, Framebuffer};
+use navbridge_common::Theme;
 use picture::Picture;
 
 const USAGE: &str = "\
-Usage: navbridge-splash [--framebuffer PATH] [--keep-console] IMAGE.png
+Usage: navbridge-splash [--framebuffer PATH] [--settings PATH] [--keep-console] IMAGE.png
        navbridge-splash --check IMAGE.png
 
 Shows IMAGE.png on the framebuffer (default /dev/fb0), stretched to the
 panel's size, and stops the text console drawing over it.
+--settings      settings.toml, whose theme chooses IMAGE-blue.png or
+                IMAGE-red.png beside IMAGE.png, where there is one.
 --keep-console  leave the text console as it is.
 --check         only read the image and print its size.";
 
 struct Options {
     framebuffer: PathBuf,
+    settings: Option<PathBuf>,
     keep_console: bool,
     check: bool,
     image: PathBuf,
@@ -31,11 +35,15 @@ struct Options {
 
 fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut framebuffer = PathBuf::from("/dev/fb0");
-    let (mut keep_console, mut check, mut image) = (false, false, None);
+    let (mut settings, mut image) = (None, None);
+    let (mut keep_console, mut check) = (false, false);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--framebuffer" => {
                 framebuffer = args.next().ok_or("--framebuffer needs a path")?.into();
+            }
+            "--settings" => {
+                settings = Some(args.next().ok_or("--settings needs a path")?.into());
             }
             "--keep-console" => keep_console = true,
             "--check" => check = true,
@@ -47,23 +55,35 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     }
     Ok(Options {
         framebuffer,
+        settings,
         keep_console,
         check,
         image: image.ok_or("no image given")?,
     })
 }
 
+/// The theme's own image, such as splash-blue.png beside splash.png. The
+/// default theme's is `image` itself, and so is a theme's that has none: an
+/// image of the owner's shows with every theme.
+fn themed(image: &Path, theme: Theme) -> PathBuf {
+    let stem = image.file_stem().unwrap_or_default().to_string_lossy();
+    let own = image.with_file_name(format!("{stem}-{}.png", theme.name().to_lowercase()));
+    if theme != Theme::default() && own.is_file() {
+        own
+    } else {
+        image.into()
+    }
+}
+
 fn run(options: &Options) -> Result<(), String> {
-    let bytes = std::fs::read(&options.image)
-        .map_err(|e| format!("read {}: {e}", options.image.display()))?;
+    let image = match &options.settings {
+        Some(settings) => themed(&options.image, Theme::saved(settings)),
+        None => options.image.clone(),
+    };
+    let bytes = std::fs::read(&image).map_err(|e| format!("read {}: {e}", image.display()))?;
     let picture = Picture::decode(&bytes)?;
     if options.check {
-        println!(
-            "{}: {}x{}",
-            options.image.display(),
-            picture.width,
-            picture.height
-        );
+        println!("{}: {}x{}", image.display(), picture.width, picture.height);
         return Ok(());
     }
     if !options.keep_console {
@@ -76,7 +96,8 @@ fn run(options: &Options) -> Result<(), String> {
     framebuffer.show(&picture)?;
     let layout = &framebuffer.layout;
     println!(
-        "Splash shown at {}x{}, {} bits per pixel",
+        "{} shown at {}x{}, {} bits per pixel",
+        image.display(),
         layout.width,
         layout.height,
         layout.bytes_per_pixel * 8
