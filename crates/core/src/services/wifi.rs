@@ -32,6 +32,10 @@ pub const HOTSPOT_IP: Ipv4Addr = Ipv4Addr::new(10, 42, 0, 1);
 const ADDRESS: &str = "10.42.0.1/24";
 /// The hotspot's IPv6: a link-local address only.
 const IPV6_METHOD: &str = "link-local";
+/// No WPS on the hotspot, as nmcli takes and prints it. wpa_supplicant
+/// announces WPS by default, and Windows then asks for a PIN, which the hotspot
+/// does not have, before its password.
+const WPS_DISABLED: &str = "0x1";
 const REFRESH: Duration = Duration::from_secs(10);
 /// A hotspot that failed or dropped is started again after this long, doubled
 /// up to `RETRY_MAX` while it keeps failing. Short at first: at boot, the
@@ -413,11 +417,13 @@ impl Wifi {
     }
 
     /// Moves a profile created earlier to core.toml's interface and channel,
-    /// if they have changed since, and gives it an IPv6 link-local address if
-    /// it was made without. Its network name and password stay.
+    /// if they have changed since, gives it an IPv6 link-local address if it was
+    /// made without, and turns WPS off if it was made with. Its network name and
+    /// password stay.
     fn follow_config(&self) {
         let (interface, channel) = (&self.config.interface, self.config.channel.to_string());
-        let fields = "connection.interface-name,802-11-wireless.channel,ipv6.method";
+        let fields = "connection.interface-name,802-11-wireless.channel,\
+                      802-11-wireless-security.wps-method,ipv6.method";
         let Ok(kept) = self
             .nmcli
             .run(&["-t", "-g", fields, "connection", "show", PROFILE])
@@ -428,6 +434,7 @@ impl Wifi {
         let kept: Vec<&str> = kept.lines().map(str::trim).collect();
         if kept.contains(&interface.as_str())
             && kept.contains(&channel.as_str())
+            && kept.contains(&WPS_DISABLED)
             && kept.contains(&IPV6_METHOD)
         {
             return;
@@ -440,6 +447,8 @@ impl Wifi {
             interface,
             "802-11-wireless.channel",
             &channel,
+            "802-11-wireless-security.wps-method",
+            WPS_DISABLED,
             "ipv6.method",
             IPV6_METHOD,
         ];
@@ -561,6 +570,8 @@ fn profile_args(config: &WirelessConfig, ssid: &str, password: &str) -> Vec<Stri
         "ccmp",
         "wifi-sec.psk",
         password,
+        "wifi-sec.wps-method",
+        WPS_DISABLED,
         // NetworkManager's DHCP server hands phones an address.
         "ipv4.method",
         "shared",
@@ -667,6 +678,7 @@ fe800000000000000000000000000002 04 40 20 80     eth0
         assert_eq!(value("802-11-wireless.channel"), "36");
         assert_eq!(value("wifi-sec.key-mgmt"), "wpa-psk");
         assert_eq!(value("wifi-sec.psk"), "secret");
+        assert_eq!(value("wifi-sec.wps-method"), "0x1");
         assert_eq!(value("ipv4.method"), "shared");
         assert_eq!(value("ipv6.method"), "link-local");
         assert!(ADDRESS.starts_with(&format!("{HOTSPOT_IP}/")));
@@ -709,16 +721,17 @@ fe800000000000000000000000000002 04 40 20 80     eth0
 
     /// Stands in for nmcli: logs each call and keeps the interface's
     /// connection in a file, as NetworkManager would. Its hotspot profile is
-    /// on wlan0 and channel 36.
+    /// on wlan0 and channel 36, without WPS unless there is a file `wps`.
     const FAKE_NMCLI: &str = r#"cd "$(dirname "$0")"
 echo "$*" >> calls
 case "$*" in
   "-t -g GENERAL.CONNECTION device show wlan0") cat active ;;
   "-t -g GENERAL.CONNECTION device show wlan1") cat active ;;
-  "-t -g connection.interface-name,802-11-wireless.channel,ipv6.method connection show navbridge-hotspot")
-    printf 'wlan0\n36\nlink-local\n' ;;
+  "-t -g connection.interface-name,802-11-wireless.channel,802-11-wireless-security.wps-method,ipv6.method connection show navbridge-hotspot")
+    if [ -f wps ]; then printf 'wlan0\n36\n0x0\nlink-local\n'; else
+      printf 'wlan0\n36\n0x1\nlink-local\n'; fi ;;
   "connection modify navbridge-hotspot 802-11-wireless-security.psk "*) echo "$5" > psk ;;
-  "connection modify navbridge-hotspot "*) ;;
+  "connection modify navbridge-hotspot "*) rm -f wps ;;
   "-s -t -g 802-11-wireless-security.psk connection show navbridge-hotspot")
     if [ ! -f created ]; then
       echo "Error: navbridge-hotspot - no such connection profile." >&2; exit 10
@@ -1003,9 +1016,45 @@ esac
         // Moved, not created again: phones keep its name and password.
         assert!(!calls.contains("connection add "), "{calls}");
         let moved = "connection modify navbridge-hotspot connection.interface-name wlan1 \
-                     802-11-wireless.channel 149 ipv6.method link-local\n";
+                     802-11-wireless.channel 149 \
+                     802-11-wireless-security.wps-method 0x1 ipv6.method link-local\n";
         assert_eq!(calls.matches(moved).count(), 1, "{calls}");
         assert!(calls.contains("device show wlan1"), "{calls}");
+        assert!(!calls.contains("unexpected"), "{calls}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_hotspot_created_earlier_loses_wps_once_and_keeps_its_password() {
+        let dir =
+            std::env::temp_dir().join(format!("navbridge-wifi-wps-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("nmcli"), FAKE_NMCLI).unwrap();
+        fs::write(dir.join("active"), "home\n").unwrap();
+        // The profile exists, made by a NavBridge that left WPS on.
+        fs::write(dir.join("created"), "").unwrap();
+        fs::write(dir.join("wps"), "").unwrap();
+        let settings = Arc::new(Settings::new(dir.join("state/settings.toml")));
+        for _ in 0..2 {
+            let script = dir.join("nmcli").into_os_string();
+            let wifi = WifiService::with(
+                Nmcli(vec!["sh".into(), script]),
+                settings.clone(),
+                true,
+                WirelessConfig::default(),
+            );
+            wait_for(&wifi, |s| s.status.starts_with("Hotspot NavBridge"));
+            assert_eq!(wifi.state().password.as_deref(), Some("Secret-TEST"));
+        }
+
+        let calls = fs::read_to_string(dir.join("calls")).unwrap();
+        // Before the hotspot comes up, and not again at the next start.
+        let off = calls.find("802-11-wireless-security.wps-method 0x1 ");
+        assert!(off.is_some(), "{calls}");
+        assert!(off < calls.find("connection up "), "{calls}");
+        assert_eq!(calls.matches("connection modify").count(), 1, "{calls}");
+        assert!(!calls.contains("connection add "), "{calls}");
         assert!(!calls.contains("unexpected"), "{calls}");
         fs::remove_dir_all(dir).unwrap();
     }

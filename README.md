@@ -826,10 +826,8 @@ each time, up to 5 minutes. To start with wireless mode on whatever was saved,
 pass `--wireless` to `navbridge-core` or `./scripts/run_kms.sh`. While
 wireless mode is on, the Pi is off the home network and SSH drops. A computer
 can join the hotspot instead, with the password from `sudo nmcli -s -g 802-11-wireless-security.psk connection show navbridge-hotspot`, and
-reach the Pi at 10.42.0.1; Windows asks for a PIN first, and "Connect using a
-security key instead" takes the password. To start NavBridge from SSH on the
-home network, start it with `--detach` so that it keeps running without the
-SSH session:
+reach the Pi at 10.42.0.1. To start NavBridge from SSH on the home network,
+start it with `--detach` so that it keeps running without the SSH session:
 
 ```bash
 ./scripts/run_kms.sh --wireless --detach
